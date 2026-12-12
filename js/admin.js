@@ -238,11 +238,14 @@ function importCSV(){
     const data = parseCSV(await e.target.files[0].text()); const head = data[0].map(h => h.trim().toLowerCase());
     const col = (...names) => head.findIndex(h => names.includes(h));
     const ix = { name: col('name_ar','name','item name','item','الاسم'), en: col('name_en','english'), bc: col('barcode','الباركود'), sku: col('sku'), cat: col('category','القسم'),
-      price: col('price','retail price','السعر'), cost: col('cost','cost price','التكلفة'), stock: col('stock','quantity','qty'), unit: col('unit','sold by'), ppc: col('pieces_per_carton','carton'), img: col('image_url','image') };
+      price: col('price','retail price','السعر'), cost: col('cost','cost price','التكلفة'), stock: col('stock','quantity','qty'), unit: col('unit','sold by'), ppc: col('pieces_per_carton','carton'), img: col('image_url','image'),
+      sup: col('supplier','المورد'), min: col('min_stock','low stock'), track: col('track_stock'), cafe: col('is_cafe') };
     rows = data.slice(1).map(r => ({ name_ar: r[ix.name]?.trim(), name_en: ix.en >= 0 ? r[ix.en] : null, barcode: ix.bc >= 0 ? r[ix.bc]?.trim() || null : null, sku: ix.sku >= 0 ? r[ix.sku] : null,
       cat: ix.cat >= 0 ? r[ix.cat]?.trim() : '', price: ix.price >= 0 ? parseFloat(r[ix.price]) || 0 : 0, cost: ix.cost >= 0 ? parseFloat(r[ix.cost]) || 0 : 0,
       stock: ix.stock >= 0 ? parseFloat(r[ix.stock]) : null, unit: ix.unit >= 0 && /kg|weight|وزن|كيلو/i.test(r[ix.unit]) ? 'kg' : 'piece',
-      ppc: ix.ppc >= 0 ? parseFloat(r[ix.ppc]) || 1 : null, img: ix.img >= 0 ? r[ix.img] || null : null })).filter(r => r.name_ar);
+      ppc: ix.ppc >= 0 ? parseFloat(r[ix.ppc]) || 1 : null, img: ix.img >= 0 ? r[ix.img] || null : null,
+      sup: ix.sup >= 0 ? r[ix.sup]?.trim() : '', min: ix.min >= 0 ? parseFloat(r[ix.min]) || 0 : null,
+      track: ix.track >= 0 ? r[ix.track] === '1' || /true|yes/i.test(r[ix.track]) : null, cafe: ix.cafe >= 0 ? r[ix.cafe] === '1' || /true|yes/i.test(r[ix.cafe]) : null })).filter(r => r.name_ar);
     m.el.querySelector('#imOut').textContent = `${rows.length} ${L('صنف جاهز','items ready')}${ix.name < 0 ? ' — ' + L('مفيش عمود اسم!','no name column!') : ''}`;
     m.el.querySelector('[data-ok]').disabled = !rows.length;
   };
@@ -250,10 +253,14 @@ function importCSV(){
     const out = m.el.querySelector('#imOut'); let n = 0;
     const cats = {}; for (const c of S.categories) cats[c.name_ar] = c.id;
     for (const name of [...new Set(rows.map(r => r.cat).filter(Boolean))]) if (!cats[name]){ const { data } = await sb.from('categories').insert({ name_ar: name, sort: Object.keys(cats).length }).select().single(); if (data) cats[name] = data.id; }
+    const sups = {}; for (const s of S.suppliers) sups[s.name] = s.id;
+    for (const name of [...new Set(rows.map(r => r.sup).filter(Boolean))]) if (!sups[name]){ const { data } = await sb.from('suppliers').insert({ name }).select().single(); if (data) sups[name] = data.id; }
     for (const r of rows){
       const ex = S.products.find(p => (r.barcode && p.barcode === r.barcode) || p.name_ar === r.name_ar);
       const row = { name_ar: r.name_ar, name_en: r.name_en || null, barcode: r.barcode, sku: r.sku || null, category_id: cats[r.cat] || null, price: r.price, cost: r.cost, unit: r.unit };
       if (r.ppc) row.pieces_per_carton = r.ppc; if (r.img) row.image_url = r.img;
+      if (r.sup && sups[r.sup]) row.supplier_id = sups[r.sup]; if (r.min != null) row.min_stock = r.min;
+      if (r.track != null) row.track_stock = r.track; if (r.cafe != null) row.is_cafe = r.cafe;
       const res = ex ? await sb.from('products').update(row).eq('id', ex.id).select().single() : await sb.from('products').insert(row).select().single();
       if (res.error){ console.warn(res.error, r); continue; }
       if (r.stock != null && !isNaN(r.stock)){ const cur = ex ? +ex.stock : 0; if (r.stock !== cur) await sb.from('stock_moves').insert({ product_id: res.data.id, qty_change: r.stock - cur, reason: 'import' }); }
