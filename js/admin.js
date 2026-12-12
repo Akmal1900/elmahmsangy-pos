@@ -1,0 +1,422 @@
+/* Shift & cash, items, offers, customers, staff & log, settings. */
+
+/* ---------- Shift ---------- */
+function shiftTotalsLocal(shiftId){
+  const sales = store.get('todaySales', []).filter(s => s.shift_id === shiftId);
+  const cashEntries = store.get('shiftCash', []).filter(c => c.shift_id === shiftId);
+  const sum = (arr, f) => r2(arr.reduce((a, x) => a + f(x), 0));
+  const sale = sales.filter(s => s.kind === 'sale'), ret = sales.filter(s => s.kind === 'return'), ex = sales.filter(s => s.kind === 'exchange');
+  return {
+    count: sale.length,
+    salesCash: sum(sale.filter(s => s.payment === 'cash'), s => s.total), salesInsta: sum(sale.filter(s => s.payment === 'instapay'), s => s.total),
+    refundsCash: sum(ret.filter(s => s.payment === 'cash'), s => -s.total), refundsInsta: sum(ret.filter(s => s.payment === 'instapay'), s => -s.total),
+    exchangeCash: sum(ex.filter(s => s.payment === 'cash'), s => s.total), exchangeInsta: sum(ex.filter(s => s.payment === 'instapay'), s => s.total),
+    income: sum(cashEntries.filter(c => c.kind === 'income'), c => c.amount), expense: sum(cashEntries.filter(c => c.kind === 'expense'), c => c.amount),
+  };
+}
+function viewShift(el){
+  el.className = 'view';
+  if (!S.shift){
+    el.innerHTML = `<div class="card" style="max-width:440px;display:grid;gap:12px"><h2>${t('openShift')}</h2>
+      <label>${t('openingCash')}<input id="opCash" type="number" inputmode="decimal" value="0" autofocus></label>
+      <button class="btn ok" id="opGo">${t('openShift')}</button></div><div id="daySum" style="margin-top:20px"></div>`;
+    $('#opGo').onclick = () => {
+      const sh = { id: uuid(), staff_id: S.user.id, device: S.device, opened_at: new Date().toISOString(), opening_cash: +$('#opCash').value || 0 };
+      queue({ type:'insert', table:'shifts', row: sh }); S.shift = { ...sh, staff_name: S.user.name }; store.set('shift', S.shift);
+      logAct('shift_open', { opening_cash: sh.opening_cash }); toast(t('saved')); go('sell');
+    };
+    daySummary($('#daySum'));
+    return;
+  }
+  const x = shiftTotalsLocal(S.shift.id);
+  const expected = r2(+S.shift.opening_cash + x.salesCash - x.refundsCash + x.exchangeCash + x.income - x.expense);
+  el.innerHTML = `<h2>${t('shift')}: ${esc(S.shift.staff_name || '')} · ${timeFmt(S.shift.opened_at)}</h2>
+    <div class="kpis">
+      <div class="kpi"><div class="k">${t('openingCash')}</div><div class="v num">${money(S.shift.opening_cash)}</div></div>
+      <div class="kpi"><div class="k">${L('مبيعات كاش','Cash sales')} (${x.count})</div><div class="v num">${money(x.salesCash)}</div></div>
+      <div class="kpi"><div class="k">${L('مبيعات إنستاباي','InstaPay sales')}</div><div class="v num">${money(x.salesInsta)}</div></div>
+      <div class="kpi"><div class="k">${L('مرتجعات كاش','Cash refunds')}</div><div class="v num down">${money(x.refundsCash)}</div></div>
+      <div class="kpi"><div class="k">${L('فرق استبدال كاش','Exchange cash diff')}</div><div class="v num">${money(x.exchangeCash)}</div></div>
+      <div class="kpi"><div class="k">${t('income')} / ${t('expense')}</div><div class="v num">${money(x.income)} / ${money(x.expense)}</div></div>
+      <div class="kpi" style="border-color:var(--olive)"><div class="k">${t('expected')}</div><div class="v num">${money(expected)}</div></div>
+    </div>
+    <div class="grid2">
+      <div class="card" style="display:grid;gap:10px"><h3>${t('expense')} / ${t('income')}</h3>
+        <div class="row"><select id="ceK" style="width:auto"><option value="expense">${t('expense')}</option><option value="income">${t('income')}</option></select>
+        <input id="ceA" type="number" placeholder="${t('amount')}" style="width:120px"></div>
+        <input id="ceR" placeholder="${t('reason')}" list="ceDl"><datalist id="ceDl"><option value="${L('مرتب','Salary')}"><option value="${L('كهرباء','Electricity')}"><option value="${L('شاي وقهوة للمحل','Shop tea/coffee')}"><option value="${L('نقل بضاعة','Delivery fare')}"><option value="${L('أكياس','Bags')}"></datalist>
+        <button class="btn" id="ceSave">${t('save')}</button></div>
+      <div class="card" style="display:grid;gap:10px"><h3>${t('closeShift')}</h3>
+        <label>${t('counted')}<input id="clCnt" type="number" inputmode="decimal"></label><div id="clDiff" class="tot big"></div>
+        <label>${L('ملاحظة','Note')}<input id="clNote"></label>
+        <button class="btn warn" id="clGo">${t('closeShift')}</button>
+        <div class="muted" style="font-size:13px">${L('عند القفل بيتنزل ملف مبيعات اليوم (CSV) تلقائياً.','On close, today\'s sales file (CSV) downloads automatically.')}</div></div>
+    </div><div id="daySum" style="margin-top:20px"></div>`;
+  $('#clCnt').oninput = e => { const d = r2(+e.target.value - expected); $('#clDiff').innerHTML = e.target.value === '' ? '' : `<span>${t('difference')}</span><span class="num ${d < 0 ? 'down' : d > 0 ? 'up' : ''}">${d > 0 ? '+' : ''}${money(d)}</span>`; };
+  $('#ceSave').onclick = () => {
+    const row = { id: uuid(), kind: $('#ceK').value, amount: +$('#ceA').value, reason: $('#ceR').value.trim(), staff_id: S.user.id, shift_id: S.shift.id, created_at: new Date().toISOString() };
+    if (!(row.amount > 0) || !row.reason) return toast(L('اكتب المبلغ والسبب','Enter amount and reason'), true);
+    queue({ type:'insert', table:'cash_entries', row }); const l = store.get('shiftCash', []); l.push(row); store.set('shiftCash', l);
+    logAct(row.kind, { amount: row.amount, reason: row.reason }); toast(t('saved')); viewShift(el);
+  };
+  $('#clGo').onclick = async () => {
+    if ($('#clCnt').value === '') return toast(L('اكتب المعدود فعلاً','Enter the counted cash'), true);
+    const counted = +$('#clCnt').value;
+    if (!(await confirmBox(`${t('closeShift')}? ${t('difference')}: ${money(counted - expected)}`, t('closeShift')))) return;
+    queue({ type:'update', table:'shifts', id: S.shift.id, row:{ closed_at: new Date().toISOString(), expected_cash: expected, counted_cash: counted, note: $('#clNote').value || null } });
+    logAct('shift_close', { expected, counted, diff: r2(counted - expected) });
+    const sid = S.shift.id; S.shift = null; store.set('shift', null);
+    store.set('shiftCash', store.get('shiftCash', []).filter(c => c.shift_id !== sid));
+    await flush(); exportDaySales(localDate()).catch(() => {});
+    toast(t('saved')); go('shift');
+  };
+  daySummary($('#daySum'));
+}
+
+async function daySummary(box, day = localDate()){
+  if (!box) return;
+  try {
+    const from = startOfDay(new Date(day)), to = addDays(from, 1);
+    const [sales, cash] = await Promise.all([
+      fetchAll('sales', 'kind,payment,total,discount', q => q.gte('created_at', from.toISOString()).lt('created_at', to.toISOString())),
+      fetchAll('cash_entries', 'kind,amount', q => q.gte('created_at', from.toISOString()).lt('created_at', to.toISOString())),
+    ]);
+    const sum = (f, arr = sales) => r2(arr.filter(f).reduce((a, s) => a + +s.total, 0));
+    const inc = r2(cash.filter(c => c.kind === 'income').reduce((a, c) => a + +c.amount, 0)), exp = r2(cash.filter(c => c.kind === 'expense').reduce((a, c) => a + +c.amount, 0));
+    const cashIn = sum(s => s.payment === 'cash');
+    box.innerHTML = `<h3>${L('ملخص اليوم (كل الأجهزة)','Today, all tills')} · ${day}</h3><div class="kpis">
+      <div class="kpi"><div class="k">${L('المبيعات','Sales')} (${sales.filter(s => s.kind === 'sale').length})</div><div class="v num">${money(sum(s => s.kind === 'sale'))}</div></div>
+      <div class="kpi"><div class="k">${L('خصومات','Discounts')}</div><div class="v num">${money(sales.filter(s => s.kind === 'sale').reduce((a, s) => a + +s.discount, 0))}</div></div>
+      <div class="kpi"><div class="k">${L('مرتجعات','Returns')}</div><div class="v num down">${money(-sum(s => s.kind === 'return'))}</div></div>
+      <div class="kpi"><div class="k">${L('إنستاباي','InstaPay')}</div><div class="v num">${money(sum(s => s.payment === 'instapay'))}</div></div>
+      <div class="kpi"><div class="k">${t('income')} / ${t('expense')}</div><div class="v num">${money(inc)} / ${money(exp)}</div></div>
+      <div class="kpi"><div class="k">${L('صافي الكاش','Net cash')}</div><div class="v num">${money(cashIn + inc - exp)}</div></div></div>`;
+  } catch { box.innerHTML = `<p class="muted">${t('offline')}</p>`; }
+}
+
+async function exportDaySales(day){
+  const from = startOfDay(new Date(day)), to = addDays(from, 1);
+  const rows = await fetchAll('sale_items', 'product_id,name,qty,unit_price,unit_cost,discount,line_total,sales!inner(created_at,kind,payment,bill_no)',
+    q => q.gte('sales.created_at', from.toISOString()).lt('sales.created_at', to.toISOString()));
+  const by = {};
+  for (const r of rows){
+    const k = r.product_id || r.name; const p = prodById(r.product_id);
+    const o = by[k] ||= { name: p ? p.name_ar : r.name, category: p ? catName(S.categories.find(c => c.id === p.category_id)) : '', qty: 0, sales: 0, cost: 0, returned: 0 };
+    if (+r.qty < 0) o.returned += -r.qty; else o.qty += +r.qty;
+    o.sales += +r.line_total; o.cost += +r.qty * +r.unit_cost;
+  }
+  const lines = [csvRow(['date','item','category','qty_sold','qty_returned','net_sales','cost','profit'])]
+    .concat(Object.values(by).map(o => csvRow([day, o.name, o.category, r2(o.qty), r2(o.returned), r2(o.sales), r2(o.cost), r2(o.sales - o.cost)])));
+  downloadFile(`sales-by-item-${day}.csv`, lines.join('\n'));
+}
+
+/* ---------- Items ---------- */
+const itemsTab = { q: '', cat: 'all' };
+function viewProducts(el){
+  el.className = 'view';
+  if (!isOwner()) { el.innerHTML = `<p>${t('notAllowed')}</p>`; return; }
+  el.innerHTML = `<div class="row" style="margin-bottom:10px"><input id="ipQ" class="grow" placeholder="${t('search')}" value="${esc(itemsTab.q)}">
+    <select id="ipC" style="width:auto"><option value="all">${t('all')}</option><option value="nocost">${L('بدون تكلفة','No cost')}</option>${S.categories.map(c => `<option value="${c.id}">${esc(catName(c))}</option>`).join('')}</select>
+    <button class="btn" id="ipAdd">+ ${L('صنف جديد','New item')}</button><button class="btn alt" id="ipCats">${L('الأقسام','Categories')}</button><button class="btn alt" id="ipImp">${L('استيراد CSV','Import CSV')}</button></div>
+    <div class="scroll" id="ipList"></div>`;
+  $('#ipC').value = itemsTab.cat;
+  const draw = () => {
+    const nq = norm(itemsTab.q);
+    const list = S.products.filter(p => (!nq || norm(p.name_ar).includes(nq) || norm(p.name_en).includes(nq) || (p.barcode || '').includes(nq))
+      && (itemsTab.cat === 'all' || (itemsTab.cat === 'nocost' ? !(+p.cost) && !p.is_cafe : p.category_id === itemsTab.cat)));
+    $('#ipList').innerHTML = `<table><thead><tr><th>${t('name')}</th><th>${t('category')}</th><th>${t('price')}</th><th>${t('cost')}</th><th>${L('ربح','Margin')}</th><th>${t('barcode')}</th><th>${t('stockQty')}</th></tr></thead><tbody>
+      ${list.map(p => { const m = +p.price ? (p.price - p.cost) / p.price * 100 : 0;
+        return `<tr class="click" data-p="${p.id}"><td>${esc(pName(p))} ${p.active ? '' : `<span class="tag">${L('موقوف','inactive')}</span>`} ${p.is_cafe ? '☕' : ''}${p.unit === 'kg' ? '⚖' : ''}</td>
+        <td>${esc(catName(S.categories.find(c => c.id === p.category_id)))}</td><td class="num">${money(p.price)}</td>
+        <td class="num">${+p.cost ? money(p.cost) : `<span class="tag red">${t('noCostWarn')}</span>`}</td><td class="num">${+p.cost ? Math.round(m) + '%' : ''}</td>
+        <td class="num">${esc(p.barcode || '')}</td><td class="num">${p.track_stock ? r2(p.stock) : '—'}</td></tr>`; }).join('')}</tbody></table>`;
+    $$('[data-p]').forEach(r => r.onclick = () => editProduct(prodById(r.dataset.p), draw));
+  };
+  $('#ipQ').oninput = e => { itemsTab.q = e.target.value; draw(); };
+  $('#ipC').onchange = e => { itemsTab.cat = e.target.value; draw(); };
+  $('#ipAdd').onclick = () => editProduct(null, draw);
+  $('#ipCats').onclick = editCategories;
+  $('#ipImp').onclick = importCSV;
+  draw();
+}
+
+function editProduct(p, after){
+  p = p || { name_ar:'', unit:'piece', price:0, cost:0, pieces_per_carton:1, min_stock:0, track_stock:true, active:true };
+  const opts = p.id ? S.options.filter(o => o.product_id === p.id).map(o => ({ ...o })) : [];
+  const rec = p.id ? S.recipes.filter(r => r.product_id === p.id).map(r => ({ ...r })) : [];
+  const m = modal(`<h3>${p.id ? t('edit') : t('add')}</h3>
+    <div class="grid2"><label>${L('الاسم بالعربي','Arabic name')}<input id="pA" value="${esc(p.name_ar)}"></label><label>${L('الاسم بالإنجليزي','English name')}<input id="pE" value="${esc(p.name_en || '')}"></label>
+    <label>${t('barcode')}<input id="pB" value="${esc(p.barcode || '')}"></label><label>SKU<input id="pS" value="${esc(p.sku || '')}"></label>
+    <label>${t('category')}<select id="pC"><option value="">—</option>${S.categories.map(c => `<option value="${c.id}">${esc(catName(c))}</option>`).join('')}</select></label>
+    <label>${t('supplier')}<select id="pSu"><option value="">—</option>${S.suppliers.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>
+    <label>${t('unit')}<select id="pU"><option value="piece">${t('piece')}</option><option value="kg">${L('كيلو (بالوزن)','Kg (by weight)')}</option></select></label>
+    <label>${t('price')}<input id="pP" type="number" step="any" value="${+p.price}"></label><label>${t('cost')}<input id="pCo" type="number" step="any" value="${+p.cost}"></label>
+    <label>${t('ppc')}<input id="pPc" type="number" step="any" value="${+p.pieces_per_carton || 1}"></label><label>${t('minStock')}<input id="pMin" type="number" step="any" value="${+p.min_stock || 0}"></label></div>
+    <div class="row"><label class="row"><input type="checkbox" id="pT" ${p.track_stock ? 'checked' : ''} style="width:auto;min-height:0">${L('تتبع المخزون','Track stock')}</label>
+      <label class="row"><input type="checkbox" id="pCf" ${p.is_cafe ? 'checked' : ''} style="width:auto;min-height:0">☕ ${L('مشروب كافيه','Café drink')}</label>
+      <label class="row"><input type="checkbox" id="pIng" ${p.is_ingredient ? 'checked' : ''} style="width:auto;min-height:0">${L('خامة (مش بتتباع)','Ingredient (not sold)')}</label>
+      <label class="row"><input type="checkbox" id="pAc" ${p.active ? 'checked' : ''} style="width:auto;min-height:0">${L('شغال','Active')}</label></div>
+    <label>${L('صورة','Photo')}<input type="file" id="pImg" accept="image/*"></label>${p.image_url ? `<img src="${esc(p.image_url)}" style="max-width:120px;border-radius:8px">` : ''}
+    <div class="card" style="padding:12px"><b>${t('options')}</b> <span class="muted">${L('(مثلاً الحجم: صغير +0، كبير +5)','(e.g. Size: Small +0, Large +5)')}</span><div id="pOpts"></div><button class="btn alt sm" id="pOptAdd">+ ${t('add')}</button></div>
+    <div class="card" style="padding:12px"><b>${L('الوصفة (للمشروبات)','Recipe (drinks)')}</b> <span class="muted">${L('كل كوباية بتستهلك كام من كل خامة','How much of each ingredient one drink uses')}</span><div id="pRec"></div>
+      <div class="row"><input id="pRecAdd" list="pRecDl" placeholder="${L('أضف خامة','Add ingredient')}" class="grow"><datalist id="pRecDl">${S.products.filter(x => x.is_ingredient || x.track_stock).map(x => `<option value="${esc(x.name_ar)}">`).join('')}</datalist></div>
+      <div class="muted" id="pRecCost"></div></div>
+    <div class="foot">${p.id ? `<button class="btn alt" id="pHist">${L('تاريخ الأسعار','Price history')}</button>` : ''}<button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`, { wide: true });
+  const E = s => m.el.querySelector(s);
+  E('#pC').value = p.category_id || ''; E('#pSu').value = p.supplier_id || ''; E('#pU').value = p.unit;
+  const drawOpts = () => {
+    E('#pOpts').innerHTML = opts.map((o, i) => `<div class="row" style="margin:4px 0"><input data-oi="${i}" data-k="group_name" value="${esc(o.group_name)}" placeholder="${L('المجموعة (الحجم، السكر)','Group (Size, Sugar)')}" class="grow">
+      <input data-oi="${i}" data-k="name" value="${esc(o.name)}" placeholder="${L('الاختيار','Choice')}" class="grow"><input data-oi="${i}" data-k="price_delta" type="number" value="${+o.price_delta || 0}" style="width:90px">
+      <button class="btn alt sm" data-od="${i}">✕</button></div>`).join('');
+    $$('[data-oi]', E('#pOpts')).forEach(i => i.oninput = () => opts[+i.dataset.oi][i.dataset.k] = i.dataset.k === 'price_delta' ? +i.value : i.value);
+    $$('[data-od]', E('#pOpts')).forEach(b => b.onclick = () => { opts.splice(+b.dataset.od, 1); drawOpts(); });
+  };
+  const drawRec = () => {
+    E('#pRec').innerHTML = rec.map((r, i) => { const ing = prodById(r.ingredient_id); return `<div class="row" style="margin:4px 0"><span class="grow">${esc(pName(ing))}</span>
+      <input type="number" step="any" data-ri="${i}" value="${+r.qty}" style="width:110px"><span class="muted">${ing?.unit === 'kg' ? L('كيلو','kg') : L('قطعة','pc')}</span><button class="btn alt sm" data-rd="${i}">✕</button></div>`; }).join('');
+    const cost = rec.reduce((a, r) => a + +r.qty * +(prodById(r.ingredient_id)?.cost || 0), 0);
+    E('#pRecCost').textContent = rec.length ? `${L('تكلفة الكوباية من الوصفة','Cost per drink from recipe')}: ${money(cost)}` : '';
+    $$('[data-ri]', E('#pRec')).forEach(i => i.oninput = () => { rec[+i.dataset.ri].qty = +i.value; drawRec(); });
+    $$('[data-rd]', E('#pRec')).forEach(b => b.onclick = () => { rec.splice(+b.dataset.rd, 1); drawRec(); });
+  };
+  E('#pOptAdd').onclick = () => { opts.push({ group_name: opts.at(-1)?.group_name || L('الحجم','Size'), name:'', price_delta:0 }); drawOpts(); };
+  E('#pRecAdd').onkeydown = e => { if (e.key !== 'Enter') return; const ing = S.products.find(x => x.name_ar === e.target.value.trim()); if (!ing) return; rec.push({ ingredient_id: ing.id, qty: ing.unit === 'kg' ? 0.01 : 1 }); e.target.value = ''; drawRec(); };
+  drawOpts(); drawRec();
+  if (p.id) E('#pHist').onclick = async () => {
+    const { data } = await sb.from('price_history').select('*').eq('product_id', p.id).order('changed_at', { ascending:false }).limit(30);
+    modal(`<h3>${L('تاريخ الأسعار','Price history')}</h3><table><thead><tr><th>${L('التاريخ','Date')}</th><th>${t('price')}</th><th>${t('cost')}</th></tr></thead><tbody>
+      ${(data || []).map(h => `<tr><td>${timeFmt(h.changed_at)}</td><td class="num">${+h.old_price} → ${+h.new_price}</td><td class="num">${+h.old_cost} → ${+h.new_cost}</td></tr>`).join('')}</tbody></table>`);
+  };
+  E('[data-x]').onclick = () => m.close();
+  E('[data-ok]').onclick = async () => {
+    const row = { name_ar: E('#pA').value.trim(), name_en: E('#pE').value.trim() || null, barcode: E('#pB').value.trim() || null, sku: E('#pS').value.trim() || null,
+      category_id: E('#pC').value || null, supplier_id: E('#pSu').value || null, unit: E('#pU').value, price: +E('#pP').value || 0, cost: +E('#pCo').value || 0,
+      pieces_per_carton: +E('#pPc').value || 1, min_stock: +E('#pMin').value || 0, track_stock: E('#pT').checked, is_cafe: E('#pCf').checked, is_ingredient: E('#pIng').checked, active: E('#pAc').checked, updated_at: new Date().toISOString() };
+    if (!row.name_ar) return toast(L('اكتب الاسم','Enter a name'), true);
+    const file = E('#pImg').files[0];
+    let id = p.id;
+    if (rec.length) row.cost = r2(rec.reduce((a, r) => a + +r.qty * +(prodById(r.ingredient_id)?.cost || 0), 0) * 10000) / 10000;
+    const res = id ? await sb.from('products').update(row).eq('id', id).select().single() : await sb.from('products').insert(row).select().single();
+    if (res.error) return toast(res.error.message, true);
+    id = res.data.id;
+    if (file){
+      const path = `${id}-${Date.now()}.${(file.name.split('.').pop() || 'jpg').toLowerCase()}`;
+      const up = await sb.storage.from('product-images').upload(path, file, { upsert: true });
+      if (up.error) toast(up.error.message, true);
+      else await sb.from('products').update({ image_url: sb.storage.from('product-images').getPublicUrl(path).data.publicUrl }).eq('id', id);
+    }
+    await sb.from('product_options').delete().eq('product_id', id);
+    const goodOpts = opts.filter(o => o.group_name && o.name).map((o, i) => ({ product_id: id, group_name: o.group_name, name: o.name, price_delta: +o.price_delta || 0, sort: i }));
+    if (goodOpts.length) await sb.from('product_options').insert(goodOpts);
+    await sb.from('recipes').delete().eq('product_id', id);
+    if (rec.length) await sb.from('recipes').insert(rec.map(r => ({ product_id: id, ingredient_id: r.ingredient_id, qty: +r.qty })));
+    logAct(p.id ? 'item_edit' : 'item_add', { name: row.name_ar, price: row.price, cost: row.cost });
+    await refreshData(); m.close(); toast(t('saved')); after && after();
+  };
+}
+
+function editCategories(){
+  const m = modal(`<h3>${L('الأقسام','Categories')}</h3><div id="ctList"></div><div class="row"><input id="ctNew" placeholder="${L('قسم جديد','New category')}" class="grow"><button class="btn" id="ctAdd">${t('add')}</button></div>`);
+  const draw = () => {
+    m.el.querySelector('#ctList').innerHTML = S.categories.map(c => `<div class="row" style="margin:4px 0"><input data-c="${c.id}" data-k="name_ar" value="${esc(c.name_ar)}" class="grow">
+      <input data-c="${c.id}" data-k="name_en" value="${esc(c.name_en || '')}" placeholder="English" class="grow"><input data-c="${c.id}" data-k="sort" type="number" value="${c.sort}" style="width:70px"></div>`).join('');
+    $$('[data-c]', m.el).forEach(i => i.onchange = async () => { await sb.from('categories').update({ [i.dataset.k]: i.dataset.k === 'sort' ? +i.value : i.value }).eq('id', i.dataset.c); await refreshData(); });
+  };
+  m.el.querySelector('#ctAdd').onclick = async () => { const n = m.el.querySelector('#ctNew').value.trim(); if (!n) return; await sb.from('categories').insert({ name_ar: n, sort: S.categories.length }); await refreshData(); m.el.querySelector('#ctNew').value = ''; draw(); };
+  draw();
+}
+
+/* CSV import: works with a Nexchar item export or any sheet with name / barcode / price / cost / category columns. */
+function importCSV(){
+  const m = modal(`<h3>${L('استيراد أصناف من CSV','Import items from CSV')}</h3>
+    <p class="muted">${L('أعمدة مقبولة: name / name_ar, name_en, barcode, sku, category, price, cost, stock, unit, pieces_per_carton, image_url. الأصناف الموجودة بنفس الباركود أو الاسم بتتحدث.','Columns: name / name_ar, name_en, barcode, sku, category, price, cost, stock, unit, pieces_per_carton, image_url. Items with the same barcode or name are updated.')}</p>
+    <input type="file" id="imF" accept=".csv,text/csv"><div id="imOut" class="muted"></div>
+    <div class="foot"><button class="btn alt" data-x>${t('close')}</button><button class="btn" data-ok disabled>${L('استيراد','Import')}</button></div>`, { wide: true });
+  let rows = [];
+  m.el.querySelector('[data-x]').onclick = () => m.close();
+  m.el.querySelector('#imF').onchange = async e => {
+    const data = parseCSV(await e.target.files[0].text()); const head = data[0].map(h => h.trim().toLowerCase());
+    const col = (...names) => head.findIndex(h => names.includes(h));
+    const ix = { name: col('name_ar','name','item name','item','الاسم'), en: col('name_en','english'), bc: col('barcode','الباركود'), sku: col('sku'), cat: col('category','القسم'),
+      price: col('price','retail price','السعر'), cost: col('cost','cost price','التكلفة'), stock: col('stock','quantity','qty'), unit: col('unit','sold by'), ppc: col('pieces_per_carton','carton'), img: col('image_url','image') };
+    rows = data.slice(1).map(r => ({ name_ar: r[ix.name]?.trim(), name_en: ix.en >= 0 ? r[ix.en] : null, barcode: ix.bc >= 0 ? r[ix.bc]?.trim() || null : null, sku: ix.sku >= 0 ? r[ix.sku] : null,
+      cat: ix.cat >= 0 ? r[ix.cat]?.trim() : '', price: ix.price >= 0 ? parseFloat(r[ix.price]) || 0 : 0, cost: ix.cost >= 0 ? parseFloat(r[ix.cost]) || 0 : 0,
+      stock: ix.stock >= 0 ? parseFloat(r[ix.stock]) : null, unit: ix.unit >= 0 && /kg|weight|وزن|كيلو/i.test(r[ix.unit]) ? 'kg' : 'piece',
+      ppc: ix.ppc >= 0 ? parseFloat(r[ix.ppc]) || 1 : null, img: ix.img >= 0 ? r[ix.img] || null : null })).filter(r => r.name_ar);
+    m.el.querySelector('#imOut').textContent = `${rows.length} ${L('صنف جاهز','items ready')}${ix.name < 0 ? ' — ' + L('مفيش عمود اسم!','no name column!') : ''}`;
+    m.el.querySelector('[data-ok]').disabled = !rows.length;
+  };
+  m.el.querySelector('[data-ok]').onclick = async () => {
+    const out = m.el.querySelector('#imOut'); let n = 0;
+    const cats = {}; for (const c of S.categories) cats[c.name_ar] = c.id;
+    for (const name of [...new Set(rows.map(r => r.cat).filter(Boolean))]) if (!cats[name]){ const { data } = await sb.from('categories').insert({ name_ar: name, sort: Object.keys(cats).length }).select().single(); if (data) cats[name] = data.id; }
+    for (const r of rows){
+      const ex = S.products.find(p => (r.barcode && p.barcode === r.barcode) || p.name_ar === r.name_ar);
+      const row = { name_ar: r.name_ar, name_en: r.name_en || null, barcode: r.barcode, sku: r.sku || null, category_id: cats[r.cat] || null, price: r.price, cost: r.cost, unit: r.unit };
+      if (r.ppc) row.pieces_per_carton = r.ppc; if (r.img) row.image_url = r.img;
+      const res = ex ? await sb.from('products').update(row).eq('id', ex.id).select().single() : await sb.from('products').insert(row).select().single();
+      if (res.error){ console.warn(res.error, r); continue; }
+      if (r.stock != null && !isNaN(r.stock)){ const cur = ex ? +ex.stock : 0; if (r.stock !== cur) await sb.from('stock_moves').insert({ product_id: res.data.id, qty_change: r.stock - cur, reason: 'import' }); }
+      n++; if (n % 20 === 0) out.textContent = `${n} / ${rows.length}`;
+    }
+    logAct('import', { items: n }); await refreshData(); out.textContent = `${t('saved')}: ${n}`; toast(`${t('saved')}: ${n}`);
+  };
+}
+
+/* ---------- Offers ---------- */
+function viewOffers(el){
+  el.className = 'view';
+  if (!isOwner()) { el.innerHTML = `<p>${t('notAllowed')}</p>`; return; }
+  const kindName = { percent: L('خصم %','% off'), amount: L('خصم جنيهات','Pounds off'), bundle: L('كومبو بسعر','Bundle price'), buy_get: L('اشتري واخد','Buy X get Y') };
+  const days = L('حد,اتنين,تلات,أربع,خميس,جمعة,سبت','Sun,Mon,Tue,Wed,Thu,Fri,Sat').split(',');
+  const targetText = o => o.target_type === 'all' ? t('all') : o.target_type === 'category' ? (o.target_ids || []).map(id => catName(S.categories.find(c => c.id === id))).join('، ')
+    : (o.target_ids || []).map(id => pName(prodById(id))).slice(0, 4).join('، ') + ((o.target_ids || []).length > 4 ? '…' : '');
+  el.innerHTML = `<div class="row" style="margin-bottom:12px"><button class="btn" id="ofAdd">+ ${L('عرض جديد','New offer')}</button></div>
+    <table><thead><tr><th>${t('name')}</th><th>${L('النوع','Type')}</th><th>${L('على','On')}</th><th>${L('المدة','When')}</th><th>${L('الحالة','Status')}</th></tr></thead><tbody>
+    ${S.offers.map(o => `<tr class="click" data-o="${o.id}"><td>${esc(o.name)}</td><td>${kindName[o.kind]} ${o.kind === 'percent' ? +o.value + '%' : o.kind === 'buy_get' ? `${o.buy_qty}+${o.get_qty}` : money(o.value)}</td>
+      <td style="font-size:13px">${o.kind === 'bundle' ? (o.bundle || []).map(b => `${pName(prodById(b.product_id))}×${b.qty}`).join(' + ') : esc(targetText(o))}</td>
+      <td style="font-size:13px">${o.starts_at ? localDate(new Date(o.starts_at)) : ''}${o.ends_at ? ' → ' + localDate(new Date(o.ends_at)) : ''} ${(o.weekdays || []).length ? '· ' + o.weekdays.map(d => days[d]).join(',') : ''}</td>
+      <td>${offerIsLive(o) ? `<span class="tag green">${L('شغال دلوقتي','Live now')}</span>` : o.active ? `<span class="tag">${L('مجدول','Scheduled')}</span>` : `<span class="tag red">${L('موقوف','Off')}</span>`}</td></tr>`).join('')}</tbody></table>`;
+  $('#ofAdd').onclick = () => editOffer(null);
+  $$('[data-o]').forEach(r => r.onclick = () => editOffer(S.offers.find(o => o.id === r.dataset.o)));
+
+  function editOffer(o){
+    o = o ? JSON.parse(JSON.stringify(o)) : { name:'', kind:'percent', value:20, target_type:'category', target_ids:[], weekdays:[], active:true, bundle:[] };
+    const dt = v => v ? new Date(v).toISOString().slice(0,16) : '';
+    const m = modal(`<h3>${o.id ? t('edit') : L('عرض جديد','New offer')}</h3>
+      <label>${t('name')}<input id="oN" value="${esc(o.name)}" placeholder="${L('مثلاً: خميس المشروبات الساقعة','e.g. Thursday cold drinks')}"></label>
+      <div class="grid2"><label>${L('النوع','Type')}<select id="oK">${Object.entries(kindName).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></label>
+      <label id="oVL">${L('القيمة','Value')}<input id="oV" type="number" step="any" value="${+o.value || 0}"></label>
+      <label id="oBL">${L('اشتري','Buy')}<input id="oB" type="number" value="${o.buy_qty || 2}"></label><label id="oGL">${L('واخد مجاناً','Get free')}<input id="oG" type="number" value="${o.get_qty || 1}"></label></div>
+      <div id="oTgt"><label>${L('على','Applies to')}<select id="oT"><option value="all">${L('كل الأصناف','All items')}</option><option value="category">${L('أقسام','Categories')}</option><option value="product">${L('أصناف معينة','Chosen items')}</option></select></label>
+        <div id="oTL" class="opt-group" style="margin-top:6px;max-height:180px;overflow:auto"></div>
+        <input id="oTA" list="oDl" placeholder="${L('أضف صنف','Add item')}" style="margin-top:6px"><datalist id="oDl">${S.products.map(p => `<option value="${esc(p.name_ar)}">`).join('')}</datalist></div>
+      <div id="oBun"><b>${L('محتوى الكومبو','Bundle contents')}</b><div id="oBunL"></div><input id="oBunA" list="oDl" placeholder="${L('أضف صنف للكومبو','Add item to bundle')}"></div>
+      <div class="grid2"><label>${L('يبدأ','Starts')}<input id="oS" type="datetime-local" value="${dt(o.starts_at)}"></label><label>${L('ينتهي','Ends')}<input id="oE" type="datetime-local" value="${dt(o.ends_at)}"></label></div>
+      <div><div class="muted">${L('أيام محددة (فاضي = كل يوم)','Only on these days (none = every day)')}</div><div class="opt-group" id="oD">${days.map((d, i) => `<button data-d="${i}">${d}</button>`).join('')}</div></div>
+      <label class="row"><input type="checkbox" id="oA" ${o.active ? 'checked' : ''} style="width:auto;min-height:0">${L('مفعّل','Active')}</label>
+      <div class="foot">${o.id ? `<button class="btn danger" id="oDel">${t('del')}</button>` : ''}<button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`, { wide: true });
+    const E = s => m.el.querySelector(s);
+    E('#oK').value = o.kind; E('#oT').value = o.target_type;
+    const paint = () => {
+      const k = E('#oK').value; o.kind = k; o.target_type = E('#oT').value;
+      E('#oVL').style.display = k === 'buy_get' ? 'none' : ''; E('#oVL').firstChild.textContent = k === 'percent' ? '%' : k === 'bundle' ? L('سعر الكومبو','Bundle price') : L('جنيه خصم للقطعة','Pounds off each');
+      E('#oBL').style.display = E('#oGL').style.display = k === 'buy_get' ? '' : 'none';
+      E('#oTgt').style.display = k === 'bundle' ? 'none' : ''; E('#oBun').style.display = k === 'bundle' ? '' : 'none';
+      E('#oTA').style.display = o.target_type === 'product' ? '' : 'none';
+      if (o.target_type === 'category') E('#oTL').innerHTML = S.categories.map(c => `<button data-tc="${c.id}" class="${o.target_ids.includes(c.id) ? 'on' : ''}">${esc(catName(c))}</button>`).join('');
+      else if (o.target_type === 'product') E('#oTL').innerHTML = o.target_ids.map(id => `<button data-tp="${id}" class="on">${esc(pName(prodById(id)))} ✕</button>`).join('');
+      else E('#oTL').innerHTML = '';
+      $$('[data-tc]', m.el).forEach(b => b.onclick = () => { const i = o.target_ids.indexOf(b.dataset.tc); i < 0 ? o.target_ids.push(b.dataset.tc) : o.target_ids.splice(i, 1); paint(); });
+      $$('[data-tp]', m.el).forEach(b => b.onclick = () => { o.target_ids = o.target_ids.filter(x => x !== b.dataset.tp); paint(); });
+      E('#oBunL').innerHTML = (o.bundle || []).map((b, i) => `<div class="row" style="margin:4px 0"><span class="grow">${esc(pName(prodById(b.product_id)))}</span><input type="number" data-bq="${i}" value="${b.qty}" style="width:80px"><button class="btn alt sm" data-bd="${i}">✕</button></div>`).join('')
+        + ((o.bundle || []).length ? `<div class="muted">${L('السعر العادي','Normal price')}: ${money(o.bundle.reduce((a, b) => a + (+prodById(b.product_id)?.price || 0) * b.qty, 0))}</div>` : '');
+      $$('[data-bq]', m.el).forEach(i => i.onchange = () => { o.bundle[+i.dataset.bq].qty = +i.value || 1; paint(); });
+      $$('[data-bd]', m.el).forEach(b => b.onclick = () => { o.bundle.splice(+b.dataset.bd, 1); paint(); });
+      $$('[data-d]', m.el).forEach(b => b.classList.toggle('on', (o.weekdays || []).includes(+b.dataset.d)));
+    };
+    E('#oK').onchange = paint; E('#oT').onchange = () => { o.target_ids = []; paint(); };
+    E('#oTA').onkeydown = e => { if (e.key !== 'Enter') return; const p = S.products.find(x => x.name_ar === e.target.value.trim()); if (p && !o.target_ids.includes(p.id)) o.target_ids.push(p.id); e.target.value = ''; paint(); };
+    E('#oBunA').onkeydown = e => { if (e.key !== 'Enter') return; const p = S.products.find(x => x.name_ar === e.target.value.trim()); if (p) (o.bundle ||= []).push({ product_id: p.id, qty: 1 }); e.target.value = ''; paint(); };
+    $$('[data-d]', m.el).forEach(b => b.onclick = () => { const d = +b.dataset.d; o.weekdays ||= []; const i = o.weekdays.indexOf(d); i < 0 ? o.weekdays.push(d) : o.weekdays.splice(i, 1); paint(); });
+    E('[data-x]').onclick = () => m.close();
+    if (o.id) E('#oDel').onclick = async () => { if (!(await confirmBox(L('حذف العرض؟','Delete this offer?'), t('del')))) return; await sb.from('offers').delete().eq('id', o.id); logAct('offer_delete', { name: o.name }); await refreshData(); m.close(); viewOffers(el); };
+    E('[data-ok]').onclick = async () => {
+      const row = { name: E('#oN').value.trim(), kind: o.kind, value: +E('#oV').value || 0, target_type: o.target_type, target_ids: o.target_ids,
+        buy_qty: o.kind === 'buy_get' ? +E('#oB').value : null, get_qty: o.kind === 'buy_get' ? +E('#oG').value : null, bundle: o.kind === 'bundle' ? o.bundle : null,
+        starts_at: E('#oS').value ? new Date(E('#oS').value).toISOString() : null, ends_at: E('#oE').value ? new Date(E('#oE').value).toISOString() : null,
+        weekdays: o.weekdays || [], active: E('#oA').checked };
+      if (!row.name) return toast(L('اكتب اسم العرض','Name the offer'), true);
+      const res = o.id ? await sb.from('offers').update(row).eq('id', o.id) : await sb.from('offers').insert(row);
+      if (res.error) return toast(res.error.message, true);
+      logAct(o.id ? 'offer_edit' : 'offer_add', { name: row.name, kind: row.kind, value: row.value }); await refreshData(); m.close(); viewOffers(el);
+    };
+    paint();
+  }
+}
+
+/* ---------- Customers ---------- */
+async function viewCustomers(el){
+  el.className = 'view'; el.innerHTML = '…';
+  const loy = S.settings.loyalty || {};
+  const { data, error } = await sb.from('customers').select('*').order('points', { ascending:false }).limit(500);
+  if (error) { el.textContent = t('offline'); return; }
+  el.innerHTML = `<p class="muted">${L(`كل ${loy.egp_per_point} جنيه = نقطة. النقطة = ${loy.point_value_egp} جنيه. أقل استخدام ${loy.min_points_to_use} نقطة.`, `1 point per ${loy.egp_per_point} EGP. 1 point = ${loy.point_value_egp} EGP. Use from ${loy.min_points_to_use} points.`)}</p>
+    <table><thead><tr><th>${t('name')}</th><th>${t('phone')}</th><th>${t('points')}</th><th>${L('من','Since')}</th></tr></thead><tbody>
+    ${data.map(c => `<tr><td>${esc(c.name || '')}</td><td class="num">${esc(c.phone)}</td><td class="num">${+c.points}</td><td>${localDate(new Date(c.created_at))}</td></tr>`).join('')}</tbody></table>`;
+}
+
+/* ---------- Staff & activity log ---------- */
+async function viewStaff(el){
+  el.className = 'view';
+  if (!isOwner()) { el.innerHTML = `<p>${t('notAllowed')}</p>`; return; }
+  el.innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn" id="stfAdd">+ ${L('موظف جديد','New staff')}</button></div>
+    <table><thead><tr><th>${t('name')}</th><th>${L('الصلاحية','Role')}</th><th></th></tr></thead><tbody>
+    ${S.staff.map(s => `<tr><td>${esc(s.name)} ${s.active ? '' : `<span class="tag red">${L('موقوف','disabled')}</span>`}</td><td>${s.role === 'owner' ? L('مالك (كل حاجة)','Owner (everything)') : L('كاشير (بيع، مرتجع، استبدال، وردية، مصروفات)','Cashier (sell, return, exchange, shift, expenses)')}</td>
+      <td><button class="btn alt sm" data-e="${s.id}">${t('edit')}</button></td></tr>`).join('')}</tbody></table>
+    <h3 style="margin-top:22px">${L('سجل العمليات','Activity log')}</h3><div class="row" style="margin-bottom:8px"><select id="lgF" style="width:auto"><option value="">${t('all')}</option>
+    ${['login','return','exchange','shift_open','shift_close','expense','income','waste','purchase','purchase_cancel','item_edit','offer_add','offer_edit','stock_count'].map(a => `<option>${a}</option>`).join('')}</select></div><div id="logBox">…</div>`;
+  const edit = s => {
+    const m = modal(`<h3>${s ? t('edit') : t('add')}</h3><label>${t('name')}<input id="sfN" value="${esc(s?.name || '')}"></label>
+      <label>${L('رقم سري جديد','New PIN')} ${s ? `<span class="muted">${L('(سيبه فاضي لو مش هتغيره)','(leave empty to keep)')}</span>` : ''}<input id="sfP" inputmode="numeric"></label>
+      <label>${L('الصلاحية','Role')}<select id="sfR"><option value="cashier">${L('كاشير','Cashier')}</option><option value="owner">${L('مالك','Owner')}</option></select></label>
+      <label class="row"><input type="checkbox" id="sfA" ${!s || s.active ? 'checked' : ''} style="width:auto;min-height:0">${L('شغال','Active')}</label>
+      <div class="foot"><button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`);
+    m.el.querySelector('#sfR').value = s?.role || 'cashier';
+    m.el.querySelector('[data-x]').onclick = () => m.close();
+    m.el.querySelector('[data-ok]').onclick = async () => {
+      const pin = m.el.querySelector('#sfP').value.trim();
+      const row = { name: m.el.querySelector('#sfN').value.trim(), role: m.el.querySelector('#sfR').value, active: m.el.querySelector('#sfA').checked };
+      if (!row.name || (!s && !/^\d{4,8}$/.test(pin)) || (pin && !/^\d{4,8}$/.test(pin))) return toast(L('الاسم ورقم سري من 4 لـ 8 أرقام','Name and a 4–8 digit PIN'), true);
+      if (pin) row.pin_hash = await sha(pin);
+      const res = s ? await sb.from('staff').update(row).eq('id', s.id) : await sb.from('staff').insert(row);
+      if (res.error) return toast(res.error.message, true);
+      logAct(s ? 'staff_edit' : 'staff_add', { name: row.name, role: row.role }); await refreshData(); m.close(); viewStaff(el);
+    };
+  };
+  $('#stfAdd').onclick = () => edit(null);
+  $$('[data-e]').forEach(b => b.onclick = () => edit(S.staff.find(s => s.id === b.dataset.e)));
+  const loadLog = async () => {
+    let q = sb.from('activity_log').select('*').order('created_at', { ascending:false }).limit(300);
+    if ($('#lgF').value) q = q.eq('action', $('#lgF').value);
+    const { data, error } = await q; if (error) return $('#logBox').textContent = t('offline');
+    $('#logBox').innerHTML = `<table><thead><tr><th>${L('الوقت','When')}</th><th>${L('مين','Who')}</th><th>${L('الجهاز','Till')}</th><th>${L('العملية','Action')}</th><th>${L('تفاصيل','Details')}</th></tr></thead><tbody>
+      ${data.map(a => `<tr><td>${timeFmt(a.created_at)}</td><td>${esc(S.staff.find(s => s.id === a.staff_id)?.name || '')}</td><td>${esc(a.device || '')}</td><td>${esc(a.action)}</td>
+        <td style="font-size:13px">${esc(a.details ? Object.entries(a.details).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join('، ') : v}`).join(' · ') : '')}</td></tr>`).join('')}</tbody></table>`;
+  };
+  $('#lgF').onchange = loadLog; loadLog();
+}
+
+/* ---------- Settings ---------- */
+function viewSettings(el){
+  el.className = 'view';
+  const st = S.settings.store || {}, loy = S.settings.loyalty || {};
+  el.innerHTML = `<div class="grid2">
+    <div class="card" style="display:grid;gap:10px"><h3>${L('هذا الجهاز','This till')}</h3>
+      <label>${t('device')}<input id="seDev" value="${esc(S.device)}"></label>
+      <button class="btn alt" id="seLang">${t('lang')}</button>
+      <button class="btn alt" id="seSync">${t('sync')} (${outbox.length} ${t('pending')})</button>
+      <button class="btn danger" id="seOut">${t('logout')}</button></div>
+    ${isOwner() ? `<div class="card" style="display:grid;gap:10px"><h3>${L('المحل والإيصال','Store & receipt')}</h3>
+      <label>${L('اسم المحل','Store name')}<input id="seName" value="${esc(st.name_ar || '')}"></label>
+      <label>${L('آخر الإيصال','Receipt footer')}<input id="seFoot" value="${esc(st.receipt_footer || '')}"></label>
+      <h3>${L('نقاط العملاء','Loyalty points')}</h3>
+      <div class="grid2"><label>${L('جنيه لكل نقطة','EGP per point')}<input id="seE" type="number" value="${loy.egp_per_point ?? 10}"></label>
+      <label>${L('قيمة النقطة (جنيه)','Point value (EGP)')}<input id="seV" type="number" step="any" value="${loy.point_value_egp ?? 0.5}"></label>
+      <label>${L('أقل نقاط للاستخدام','Min points to use')}<input id="seM" type="number" value="${loy.min_points_to_use ?? 20}"></label></div>
+      <button class="btn" id="seSave">${t('save')}</button>
+      <button class="btn alt" id="seExp">${L('تنزيل مبيعات يوم (CSV)','Download a day\'s sales (CSV)')}</button></div>` : ''}
+  </div>`;
+  $('#seDev').onchange = e => { S.device = e.target.value.trim(); store.set('device', S.device); };
+  $('#seLang').onclick = () => { setLang(LANG === 'ar' ? 'en' : 'ar'); renderShell('settings'); };
+  $('#seSync').onclick = async () => { await flush(); await refreshData().catch(() => {}); toast(outbox.length ? t('offline') : t('saved')); viewSettings(el); };
+  $('#seOut').onclick = async () => { if (outbox.length) return toast(L('في عمليات لسه متبعتتش — اتصل بالإنترنت الأول','Unsent items — connect to the internet first'), true); if (!(await confirmBox(t('logout') + '?', t('logout')))) return; await sb.auth.signOut(); localStorage.clear(); location.reload(); };
+  if (isOwner()){
+    $('#seSave').onclick = async () => {
+      const a = await sb.from('settings').upsert([{ key:'store', value:{ ...st, name_ar: $('#seName').value, receipt_footer: $('#seFoot').value } },
+        { key:'loyalty', value:{ egp_per_point: +$('#seE').value, point_value_egp: +$('#seV').value, min_points_to_use: +$('#seM').value } }]);
+      if (a.error) return toast(a.error.message, true); await refreshData(); toast(t('saved'));
+    };
+    $('#seExp').onclick = async () => { const d = await new Promise(res => { const m = modal(`<h3>${L('اليوم','Day')}</h3><input type="date" id="dd" value="${localDate()}"><div class="foot"><button class="btn" data-ok>OK</button></div>`, { onClose: () => res(null) }); m.el.querySelector('[data-ok]').onclick = () => { res(m.el.querySelector('#dd').value); m.close(); }; }); if (d) exportDaySales(d).catch(e => toast(e.message, true)); };
+  }
+}
