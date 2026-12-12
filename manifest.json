@@ -1,10 +1,10 @@
 {
-  "name": "المحمصنجي POS",
-  "short_name": "المحمصنجي",
+  "name": "POS",
+  "short_name": "POS",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#F3EADC",
-  "theme_color": "#3A2418",
+  "background_color": "#f3f4f6",
+  "theme_color": "#ffffff",
   "lang": "ar",
   "dir": "rtl",
   "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
