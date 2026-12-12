@@ -13,19 +13,35 @@ const VIEWS = {
   staff:     { fn: viewStaff },
   settings:  { fn: viewSettings, all: true },
 };
+const ICON = {
+  sell: '<path d="M3 4h2l2.4 10.2a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 7H6"/><circle cx="9" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/>',
+  returns: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  exchange: '<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>',
+  shift: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><circle cx="12" cy="14.5" r="2"/>',
+  stock: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5"/><path d="M12 13v8"/>',
+  purchases: '<path d="M2 6h11v10H2z"/><path d="M13 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>',
+  offers: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
+  products: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>',
+  reports: '<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>',
+  customers: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14a6 6 0 0 1 3.5 6"/>',
+  staff: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="11" r="2.5"/><path d="M5.5 17a3.5 3.5 0 0 1 7 0"/><path d="M15 10h3M15 14h3"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  lang: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+};
+const svg = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
 let current = 'sell';
 function go(name){ current = name; renderShell(name); }
 function renderShell(name = current){
   current = name;
   const allowed = Object.keys(VIEWS).filter(k => VIEWS[k].all || isOwner());
   if (!allowed.includes(name)) name = current = 'sell';
-  $('#app').innerHTML = `<div class="shell"><div class="topbar"><span class="brand">المحمصنجي</span>
-    <div class="nav">${allowed.map(k => `<button data-v="${k}" class="${k === name ? 'on' : ''}">${t(k)}</button>`).join('')}</div>
-    <span class="sp"></span><span class="pill" id="netPill"></span>
-    ${S.shift ? '' : `<span class="pill off">${L('مفيش وردية','No shift')}</span>`}
-    <span class="pill">${esc(S.user.name)}</span><button class="iconbtn" id="langBtn">${t('lang')}</button><button class="iconbtn" id="lockBtn">🔒 ${t('lock')}</button></div>
+  $('#app').innerHTML = `<div class="shell"><div class="topbar">
+    ${allowed.map(k => `<button class="tool ${k === name ? 'on' : ''}" data-v="${k}">${svg(k)}<span>${t(k)}</span></button>`).join('')}
+    <span class="sp"></span><div class="status"><span id="netPill"></span><span>${esc(S.user.name)}${S.device ? ' · ' + esc(S.device) : ''}</span></div>
+    <button class="tool end" id="langBtn">${svg('lang')}<span>${t('lang')}</span></button><button class="tool end" id="lockBtn">${svg('lock')}<span>${t('lock')}</span></button></div>
     <div id="view" class="view"></div></div>`;
-  $$('.nav button').forEach(b => b.onclick = () => go(b.dataset.v));
+  $$('.tool[data-v]').forEach(b => b.onclick = () => go(b.dataset.v));
   $('#langBtn').onclick = () => { setLang(LANG === 'ar' ? 'en' : 'ar'); renderShell(); };
   $('#lockBtn').onclick = () => { logAct('lock', {}); S.user = null; renderPin(); };
   updateNetPill();

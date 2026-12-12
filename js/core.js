@@ -182,15 +182,23 @@ window.addEventListener('online', () => { S.online = true; flush(); });
 window.addEventListener('offline', () => { S.online = false; updateNetPill(); });
 function updateNetPill(){
   const el = $('#netPill'); if (!el) return;
-  const n = outbox.length;
-  el.className = 'pill' + (S.online && navigator.onLine ? '' : ' off');
-  el.textContent = (S.online && navigator.onLine ? t('online') : t('offline')) + (n ? ` · ${n} ${t('pending')}` : '');
+  const n = outbox.length, on = S.online && navigator.onLine;
+  el.innerHTML = `<span><span class="dot ${on ? '' : 'off'}"></span>${on ? t('online') : t('offline')}${n ? ` · ${n} ${t('pending')}` : ''}</span>`;
+}
+
+/* The drawer always keeps the same float (1000 EGP). A shift opens by itself with it; nobody types it. */
+const cashFloat = () => +((S.settings.store || {}).cash_float ?? 1000);
+function ensureShift(){
+  if (S.shift || !S.user) return;
+  const sh = { id: uuid(), staff_id: S.user.id, device: S.device, opened_at: new Date().toISOString(), opening_cash: cashFloat() };
+  queue({ type:'insert', table:'shifts', row: sh }); S.shift = { ...sh, staff_name: S.user.name }; store.set('shift', S.shift);
+  logAct('shift_open', {});
 }
 function logAct(action, details){ queue({ type:'insert', table:'activity_log', row:{ staff_id: S.user?.id || null, device: S.device, action, details } }); }
 
 /* ---------- sign-in (once per till) ---------- */
 function renderLogin(msg){
-  $('#app').innerHTML = `<div class="boot"><div class="boot-logo">المحمصنجي</div>
+  $('#app').innerHTML = `<div class="center"><div class="app-title">POS</div>
     <form class="card login" id="loginForm"><h2>${t('signIn')}</h2>
     <p class="muted" style="margin:0">${L('مرة واحدة لكل جهاز. بعد كده كل موظف يدخل برقمه السري.','Once per till. After that each person uses their PIN.')}</p>
     <label>${t('email')}<input type="email" id="lgEmail" required autocomplete="username"></label>
@@ -214,7 +222,7 @@ function renderPin(){
   if (!staff.length) return renderFirstOwner();
   let pick = store.get('lastStaff', staff[0].id); if (!staff.find(s => s.id === pick)) pick = staff[0].id;
   let pin = '';
-  $('#app').innerHTML = `<div class="pin-wrap"><div class="boot-logo" style="font-size:40px">المحمصنجي</div>
+  $('#app').innerHTML = `<div class="center"><div class="app-title">POS</div>
     <div class="staff-pick">${staff.map(s => `<button data-s="${s.id}" class="${s.id === pick ? 'on' : ''}">${esc(s.name)}</button>`).join('')}</div>
     <div class="muted">${t('enterPin')}</div><div class="pin-dots" id="dots"></div>
     <div class="pinpad">${[1,2,3,4,5,6,7,8,9,'⌫',0,'✓'].map(k => `<button data-k="${k}">${k}</button>`).join('')}</div>
@@ -223,7 +231,7 @@ function renderPin(){
   $$('.staff-pick button').forEach(b => b.onclick = () => { pick = b.dataset.s; $$('.staff-pick button').forEach(x => x.classList.toggle('on', x === b)); });
   const go = async () => {
     const s = staff.find(x => x.id === pick); if (!s) return;
-    if ((await sha(pin)) === s.pin_hash){ S.user = { id:s.id, name:s.name, role:s.role }; store.set('lastStaff', s.id); logAct('login', {}); renderShell(); }
+    if ((await sha(pin)) === s.pin_hash){ S.user = { id:s.id, name:s.name, role:s.role }; store.set('lastStaff', s.id); logAct('login', {}); ensureShift(); renderShell(); }
     else { $('#pinMsg').textContent = t('wrongPin'); pin = ''; dots(); }
   };
   const press = k => { if (k === '⌫') pin = pin.slice(0,-1); else if (k === '✓') return go(); else if (pin.length < 8) pin += k; dots(); if (pin.length >= 4 && pin.length === (store.get('pinLen.' + pick, 0))) go(); };
@@ -231,7 +239,7 @@ function renderPin(){
   document.onkeydown = e => { if (!$('.pinpad')) return; if (/^\d$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('⌫'); else if (e.key === 'Enter') press('✓'); };
 }
 function renderFirstOwner(){
-  $('#app').innerHTML = `<div class="boot"><form class="card login" id="ownForm"><h2>${L('أول مرة: حساب المالك','First time: owner account')}</h2>
+  $('#app').innerHTML = `<div class="center"><form class="card login" id="ownForm"><h2>${L('أول مرة: حساب المالك','First time: owner account')}</h2>
     <label>${t('name')}<input id="owName" required value="Akmal"></label>
     <label>${L('رقم سري (4 أرقام أو أكثر)','PIN (4+ digits)')}<input id="owPin" inputmode="numeric" pattern="\\d{4,8}" required></label>
     <button class="btn">${t('save')}</button><div id="owMsg" class="muted"></div></form></div>`;

@@ -16,43 +16,32 @@ function shiftTotalsLocal(shiftId){
 }
 function viewShift(el){
   el.className = 'view';
-  if (!S.shift){
-    el.innerHTML = `<div class="card" style="max-width:440px;display:grid;gap:12px"><h2>${t('openShift')}</h2>
-      <label>${t('openingCash')}<input id="opCash" type="number" inputmode="decimal" value="0" autofocus></label>
-      <button class="btn ok" id="opGo">${t('openShift')}</button></div><div id="daySum" style="margin-top:20px"></div>`;
-    $('#opGo').onclick = () => {
-      const sh = { id: uuid(), staff_id: S.user.id, device: S.device, opened_at: new Date().toISOString(), opening_cash: +$('#opCash').value || 0 };
-      queue({ type:'insert', table:'shifts', row: sh }); S.shift = { ...sh, staff_name: S.user.name }; store.set('shift', S.shift);
-      logAct('shift_open', { opening_cash: sh.opening_cash }); toast(t('saved')); go('sell');
-    };
-    daySummary($('#daySum'));
-    return;
-  }
-  const x = shiftTotalsLocal(S.shift.id);
-  const expected = r2(+S.shift.opening_cash + x.salesCash - x.refundsCash + x.exchangeCash + x.income - x.expense);
-  el.innerHTML = `<h2>${t('shift')}: ${esc(S.shift.staff_name || '')} · ${timeFmt(S.shift.opened_at)}</h2>
+  ensureShift();
+  const x = shiftTotalsLocal(S.shift.id), fl = cashFloat();
+  const cashTaken = r2(x.salesCash - x.refundsCash + x.exchangeCash + x.income - x.expense);   // cash made this shift, without the float
+  el.innerHTML = `<h2>${t('shift')}: ${esc(S.shift.staff_name || S.user.name)} · ${L('من','since')} ${timeFmt(S.shift.opened_at)}</h2>
+    <p class="muted" style="margin-top:-4px">${L(`الـ ${fl} جنيه الثابتين في الدرج مش داخلين في أي حساب هنا.`, `The fixed ${fl} EGP float in the drawer is left out of everything here.`)}</p>
     <div class="kpis">
-      <div class="kpi"><div class="k">${t('openingCash')}</div><div class="v num">${money(S.shift.opening_cash)}</div></div>
       <div class="kpi"><div class="k">${L('مبيعات كاش','Cash sales')} (${x.count})</div><div class="v num">${money(x.salesCash)}</div></div>
       <div class="kpi"><div class="k">${L('مبيعات إنستاباي','InstaPay sales')}</div><div class="v num">${money(x.salesInsta)}</div></div>
       <div class="kpi"><div class="k">${L('مرتجعات كاش','Cash refunds')}</div><div class="v num down">${money(x.refundsCash)}</div></div>
-      <div class="kpi"><div class="k">${L('فرق استبدال كاش','Exchange cash diff')}</div><div class="v num">${money(x.exchangeCash)}</div></div>
+      <div class="kpi"><div class="k">${L('فرق استبدال كاش','Exchange cash difference')}</div><div class="v num">${money(x.exchangeCash)}</div></div>
       <div class="kpi"><div class="k">${t('income')} / ${t('expense')}</div><div class="v num">${money(x.income)} / ${money(x.expense)}</div></div>
-      <div class="kpi" style="border-color:var(--olive)"><div class="k">${t('expected')}</div><div class="v num">${money(expected)}</div></div>
+      <div class="kpi main"><div class="k">${L('الكاش المفروض يتسلم','Cash to hand over')}</div><div class="v num">${money(cashTaken)}</div></div>
     </div>
     <div class="grid2">
       <div class="card" style="display:grid;gap:10px"><h3>${t('expense')} / ${t('income')}</h3>
         <div class="row"><select id="ceK" style="width:auto"><option value="expense">${t('expense')}</option><option value="income">${t('income')}</option></select>
-        <input id="ceA" type="number" placeholder="${t('amount')}" style="width:120px"></div>
+        <input id="ceA" type="number" placeholder="${t('amount')}" style="width:130px"></div>
         <input id="ceR" placeholder="${t('reason')}" list="ceDl"><datalist id="ceDl"><option value="${L('مرتب','Salary')}"><option value="${L('كهرباء','Electricity')}"><option value="${L('شاي وقهوة للمحل','Shop tea/coffee')}"><option value="${L('نقل بضاعة','Delivery fare')}"><option value="${L('أكياس','Bags')}"></datalist>
         <button class="btn" id="ceSave">${t('save')}</button></div>
       <div class="card" style="display:grid;gap:10px"><h3>${t('closeShift')}</h3>
-        <label>${t('counted')}<input id="clCnt" type="number" inputmode="decimal"></label><div id="clDiff" class="tot big"></div>
+        <label>${L(`الكاش المعدود (من غير الـ ${fl})`, `Counted cash (without the ${fl} float)`)}<input id="clCnt" type="number" inputmode="decimal"></label><div id="clDiff" class="tot big"></div>
         <label>${L('ملاحظة','Note')}<input id="clNote"></label>
-        <button class="btn warn" id="clGo">${t('closeShift')}</button>
-        <div class="muted" style="font-size:13px">${L('عند القفل بيتنزل ملف مبيعات اليوم (CSV) تلقائياً.','On close, today\'s sales file (CSV) downloads automatically.')}</div></div>
+        <button class="btn dark" id="clGo">${t('closeShift')}</button>
+        <div class="muted" style="font-size:12.5px">${L('عند القفل بيتنزل ملف مبيعات اليوم (CSV) تلقائياً، والوردية الجديدة بتبدأ لوحدها مع أول دخول.','On close, today\'s sales file (CSV) downloads, and the next shift starts by itself at the next sign-in.')}</div></div>
     </div><div id="daySum" style="margin-top:20px"></div>`;
-  $('#clCnt').oninput = e => { const d = r2(+e.target.value - expected); $('#clDiff').innerHTML = e.target.value === '' ? '' : `<span>${t('difference')}</span><span class="num ${d < 0 ? 'down' : d > 0 ? 'up' : ''}">${d > 0 ? '+' : ''}${money(d)}</span>`; };
+  $('#clCnt').oninput = e => { const d = r2(+e.target.value - cashTaken); $('#clDiff').innerHTML = e.target.value === '' ? '' : `<span>${t('difference')}</span><span class="num ${d < 0 ? 'down' : d > 0 ? 'up' : ''}">${d > 0 ? '+' : ''}${money(d)}</span>`; };
   $('#ceSave').onclick = () => {
     const row = { id: uuid(), kind: $('#ceK').value, amount: +$('#ceA').value, reason: $('#ceR').value.trim(), staff_id: S.user.id, shift_id: S.shift.id, created_at: new Date().toISOString() };
     if (!(row.amount > 0) || !row.reason) return toast(L('اكتب المبلغ والسبب','Enter amount and reason'), true);
@@ -60,15 +49,16 @@ function viewShift(el){
     logAct(row.kind, { amount: row.amount, reason: row.reason }); toast(t('saved')); viewShift(el);
   };
   $('#clGo').onclick = async () => {
-    if ($('#clCnt').value === '') return toast(L('اكتب المعدود فعلاً','Enter the counted cash'), true);
+    if ($('#clCnt').value === '') return toast(L('اكتب الكاش المعدود','Enter the counted cash'), true);
     const counted = +$('#clCnt').value;
-    if (!(await confirmBox(`${t('closeShift')}? ${t('difference')}: ${money(counted - expected)}`, t('closeShift')))) return;
-    queue({ type:'update', table:'shifts', id: S.shift.id, row:{ closed_at: new Date().toISOString(), expected_cash: expected, counted_cash: counted, note: $('#clNote').value || null } });
-    logAct('shift_close', { expected, counted, diff: r2(counted - expected) });
+    if (!(await confirmBox(`${t('closeShift')}? ${t('difference')}: ${money(counted - cashTaken)}`, t('closeShift')))) return;
+    // stored with the float added back, so the shift record shows the whole drawer
+    queue({ type:'update', table:'shifts', id: S.shift.id, row:{ closed_at: new Date().toISOString(), expected_cash: r2(cashTaken + fl), counted_cash: r2(counted + fl), note: $('#clNote').value || null } });
+    logAct('shift_close', { expected: cashTaken, counted, diff: r2(counted - cashTaken) });
     const sid = S.shift.id; S.shift = null; store.set('shift', null);
     store.set('shiftCash', store.get('shiftCash', []).filter(c => c.shift_id !== sid));
     await flush(); exportDaySales(localDate()).catch(() => {});
-    toast(t('saved')); go('shift');
+    toast(t('saved')); S.user = null; renderPin();
   };
   daySummary($('#daySum'));
 }
@@ -126,7 +116,7 @@ function viewProducts(el){
       && (itemsTab.cat === 'all' || (itemsTab.cat === 'nocost' ? !(+p.cost) && !p.is_cafe : p.category_id === itemsTab.cat)));
     $('#ipList').innerHTML = `<table><thead><tr><th>${t('name')}</th><th>${t('category')}</th><th>${t('price')}</th><th>${t('cost')}</th><th>${L('ربح','Margin')}</th><th>${t('barcode')}</th><th>${t('stockQty')}</th></tr></thead><tbody>
       ${list.map(p => { const m = +p.price ? (p.price - p.cost) / p.price * 100 : 0;
-        return `<tr class="click" data-p="${p.id}"><td>${esc(pName(p))} ${p.active ? '' : `<span class="tag">${L('موقوف','inactive')}</span>`} ${p.is_cafe ? '☕' : ''}${p.unit === 'kg' ? '⚖' : ''}</td>
+        return `<tr class="click" data-p="${p.id}"><td>${esc(pName(p))} ${p.active ? '' : `<span class="tag">${L('موقوف','inactive')}</span>`} ${p.is_cafe ? `<span class="tag">${L('كافيه','café')}</span>` : ''} ${p.unit === 'kg' ? `<span class="tag">${L('بالوزن','by weight')}</span>` : ''}</td>
         <td>${esc(catName(S.categories.find(c => c.id === p.category_id)))}</td><td class="num">${money(p.price)}</td>
         <td class="num">${+p.cost ? money(p.cost) : `<span class="tag red">${t('noCostWarn')}</span>`}</td><td class="num">${+p.cost ? Math.round(m) + '%' : ''}</td>
         <td class="num">${esc(p.barcode || '')}</td><td class="num">${p.track_stock ? r2(p.stock) : '—'}</td></tr>`; }).join('')}</tbody></table>`;
@@ -153,7 +143,7 @@ function editProduct(p, after){
     <label>${t('price')}<input id="pP" type="number" step="any" value="${+p.price}"></label><label>${t('cost')}<input id="pCo" type="number" step="any" value="${+p.cost}"></label>
     <label>${t('ppc')}<input id="pPc" type="number" step="any" value="${+p.pieces_per_carton || 1}"></label><label>${t('minStock')}<input id="pMin" type="number" step="any" value="${+p.min_stock || 0}"></label></div>
     <div class="row"><label class="row"><input type="checkbox" id="pT" ${p.track_stock ? 'checked' : ''} style="width:auto;min-height:0">${L('تتبع المخزون','Track stock')}</label>
-      <label class="row"><input type="checkbox" id="pCf" ${p.is_cafe ? 'checked' : ''} style="width:auto;min-height:0">☕ ${L('مشروب كافيه','Café drink')}</label>
+      <label class="row"><input type="checkbox" id="pCf" ${p.is_cafe ? 'checked' : ''} style="width:auto;min-height:0">${L('مشروب كافيه','Café drink')}</label>
       <label class="row"><input type="checkbox" id="pIng" ${p.is_ingredient ? 'checked' : ''} style="width:auto;min-height:0">${L('خامة (مش بتتباع)','Ingredient (not sold)')}</label>
       <label class="row"><input type="checkbox" id="pAc" ${p.active ? 'checked' : ''} style="width:auto;min-height:0">${L('شغال','Active')}</label></div>
     <label>${L('صورة','Photo')}<input type="file" id="pImg" accept="image/*"></label>${p.image_url ? `<img src="${esc(p.image_url)}" style="max-width:120px;border-radius:8px">` : ''}
@@ -407,6 +397,7 @@ function viewSettings(el){
     ${isOwner() ? `<div class="card" style="display:grid;gap:10px"><h3>${L('المحل والإيصال','Store & receipt')}</h3>
       <label>${L('اسم المحل','Store name')}<input id="seName" value="${esc(st.name_ar || '')}"></label>
       <label>${L('آخر الإيصال','Receipt footer')}<input id="seFoot" value="${esc(st.receipt_footer || '')}"></label>
+      <label>${L('الفلوس الثابتة في الدرج (مش بتتحسب)','Fixed drawer float (not counted)')}<input id="seFloat" type="number" value="${cashFloat()}"></label>
       <h3>${L('نقاط العملاء','Loyalty points')}</h3>
       <div class="grid2"><label>${L('جنيه لكل نقطة','EGP per point')}<input id="seE" type="number" value="${loy.egp_per_point ?? 10}"></label>
       <label>${L('قيمة النقطة (جنيه)','Point value (EGP)')}<input id="seV" type="number" step="any" value="${loy.point_value_egp ?? 0.5}"></label>
@@ -420,7 +411,7 @@ function viewSettings(el){
   $('#seOut').onclick = async () => { if (outbox.length) return toast(L('في عمليات لسه متبعتتش — اتصل بالإنترنت الأول','Unsent items — connect to the internet first'), true); if (!(await confirmBox(t('logout') + '?', t('logout')))) return; await sb.auth.signOut(); localStorage.clear(); location.reload(); };
   if (isOwner()){
     $('#seSave').onclick = async () => {
-      const a = await sb.from('settings').upsert([{ key:'store', value:{ ...st, name_ar: $('#seName').value, receipt_footer: $('#seFoot').value } },
+      const a = await sb.from('settings').upsert([{ key:'store', value:{ ...st, name_ar: $('#seName').value, receipt_footer: $('#seFoot').value, cash_float: +$('#seFloat').value || 0 } },
         { key:'loyalty', value:{ egp_per_point: +$('#seE').value, point_value_egp: +$('#seV').value, min_points_to_use: +$('#seM').value } }]);
       if (a.error) return toast(a.error.message, true); await refreshData(); toast(t('saved'));
     };
