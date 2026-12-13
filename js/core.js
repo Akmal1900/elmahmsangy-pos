@@ -1,4 +1,5 @@
 /* Core: config, language, helpers, local cache, offline outbox, sign-in, staff PIN. */
+const MODE = window.APP_MODE === 'till' ? 'till' : 'manager';
 const CFG = {
   url: 'https://fvwoveujcwpnzmikysnw.supabase.co',
   key: 'sb_publishable_-0A2NK4P93avft3s6RmP4Q_eSDDUAa_',
@@ -7,7 +8,7 @@ const sb = supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: tru
 
 /* ---------- language ---------- */
 const T = {
-  sell:['بيع','Sell'], returns:['مرتجع','Return'], exchange:['استبدال','Exchange'], shift:['الوردية','Shift'],
+  sell:['بيع','Sell'], sales:['المبيعات','Sales'], returns:['مرتجع','Return'], exchange:['استبدال','Exchange'], shift:['الوردية','Shift'],
   stock:['المخزون','Stock'], purchases:['المشتريات','Purchases'], offers:['العروض','Offers'], products:['الأصناف','Items'],
   reports:['التقارير','Reports'], customers:['العملاء','Customers'], staff:['الموظفين','Staff'], settings:['الإعدادات','Settings'],
   search:['ابحث بالاسم أو امسح الباركود…','Search by name or scan a barcode…'], all:['الكل','All'],
@@ -189,7 +190,7 @@ function updateNetPill(){
 /* The drawer always keeps the same float (1000 EGP). A shift opens by itself with it; nobody types it. */
 const cashFloat = () => +((S.settings.store || {}).cash_float ?? 1000);
 function ensureShift(){
-  if (S.shift || !S.user) return;
+  if (MODE !== 'till' || S.shift || !S.user) return;
   const sh = { id: uuid(), staff_id: S.user.id, device: S.device, opened_at: new Date().toISOString(), opening_cash: cashFloat() };
   queue({ type:'insert', table:'shifts', row: sh }); S.shift = { ...sh, staff_name: S.user.name }; store.set('shift', S.shift);
   logAct('shift_open', {});
@@ -203,7 +204,7 @@ function renderLogin(msg){
     <p class="muted" style="margin:0">${L('مرة واحدة لكل جهاز. بعد كده كل موظف يدخل برقمه السري.','Once per till. After that each person uses their PIN.')}</p>
     <label>${t('email')}<input type="email" id="lgEmail" required autocomplete="username"></label>
     <label>${t('password')}<input type="password" id="lgPass" required autocomplete="current-password"></label>
-    <label>${t('device')}<input id="lgDev" value="${esc(S.device || '')}" placeholder="${L('كاشير الكمبيوتر / التابلت','PC till / Tablet')}"></label>
+    <label>${t('device')}<input id="lgDev" value="${esc(S.device || '')}" placeholder="${MODE === 'till' ? L('كاشير الكمبيوتر','PC till') : L('موبايل المدير','Manager phone')}"></label>
     <button class="btn">${t('signIn')}</button><div class="muted" id="lgMsg">${esc(msg || '')}</div>
     <button type="button" class="btn alt sm" id="lgLang">${t('lang')}</button></form></div>`;
   $('#lgLang').onclick = () => { setLang(LANG === 'ar' ? 'en' : 'ar'); renderLogin(); };
@@ -218,7 +219,7 @@ function renderLogin(msg){
 
 /* ---------- staff PIN ---------- */
 function renderPin(){
-  const staff = S.staff.filter(s => s.active);
+  const staff = S.staff.filter(s => s.active && (MODE === 'till' || s.role === 'owner'));   // manager web: owners only
   if (!staff.length) return renderFirstOwner();
   let pick = store.get('lastStaff', staff[0].id); if (!staff.find(s => s.id === pick)) pick = staff[0].id;
   let pin = '';
@@ -231,7 +232,7 @@ function renderPin(){
   $$('.staff-pick button').forEach(b => b.onclick = () => { pick = b.dataset.s; $$('.staff-pick button').forEach(x => x.classList.toggle('on', x === b)); });
   const go = async () => {
     const s = staff.find(x => x.id === pick); if (!s) return;
-    if ((await sha(pin)) === s.pin_hash){ S.user = { id:s.id, name:s.name, role:s.role }; store.set('lastStaff', s.id); logAct('login', {}); ensureShift(); renderShell(); }
+    if ((await sha(pin)) === s.pin_hash){ S.user = { id:s.id, name:s.name, role:s.role }; store.set('lastStaff', s.id); logAct('login', { app: MODE }); if (MODE === 'till') ensureShift(); renderShell(); }
     else { $('#pinMsg').textContent = t('wrongPin'); pin = ''; dots(); }
   };
   const press = k => { if (k === '⌫') pin = pin.slice(0,-1); else if (k === '✓') return go(); else if (pin.length < 8) pin += k; dots(); if (pin.length >= 4 && pin.length === (store.get('pinLen.' + pick, 0))) go(); };

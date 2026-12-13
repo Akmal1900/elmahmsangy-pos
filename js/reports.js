@@ -87,3 +87,63 @@ async function repProfit(box){
     $('#rgCsv').onclick = () => downloadFile(`profit-${repTab.from}-${repTab.to}.csv`, [csvRow(['item','qty','sales','cost','profit','margin_pct'])].concat(rows.map(r => csvRow([r.name, r2(r.qty), r2(r.sales), r2(r.cost), r2(r.profit), Math.round(r.margin)]))).join('\n'));
   });
 }
+
+/* ---------- Sales: every receipt, and every shift with its cash count (manager web) ---------- */
+const salesTab = { tab: 'receipts', day: localDate(), kind: 'all' };
+function viewSales(el){
+  el.className = 'view';
+  const tabs = [['receipts', L('الفواتير','Receipts')], ['shifts', L('الورديات','Shifts')]];
+  el.innerHTML = `<div class="tabs">${tabs.map(([k, n]) => `<button data-t="${k}" class="${salesTab.tab===k?'on':''}">${n}</button>`).join('')}</div><div id="slBody">…</div>`;
+  $$('.tabs button', el).forEach(b => b.onclick = () => { salesTab.tab = b.dataset.t; viewSales(el); });
+  (salesTab.tab === 'receipts' ? salesReceipts : salesShifts)($('#slBody')).catch(e => { $('#slBody').textContent = t('offline') + ' — ' + e.message; });
+}
+const staffName = id => S.staff.find(s => s.id === id)?.name || '';
+const kindTag = k => k === 'sale' ? `<span class="tag green">${L('بيع','Sale')}</span>` : k === 'return' ? `<span class="tag red">${L('مرتجع','Return')}</span>` : `<span class="tag orange">${L('استبدال','Exchange')}</span>`;
+
+async function salesReceipts(box){
+  box.innerHTML = `<div class="row" style="margin-bottom:12px"><label>${L('اليوم','Day')}<input type="date" id="sdDay" value="${salesTab.day}"></label>
+    <label>${L('النوع','Type')}<select id="sdKind"><option value="all">${t('all')}</option><option value="sale">${L('بيع','Sale')}</option><option value="return">${L('مرتجع','Return')}</option><option value="exchange">${L('استبدال','Exchange')}</option></select></label>
+    <button class="btn alt" id="sdCsv" style="align-self:end">${L('مبيعات اليوم بالصنف (CSV)','Day by item (CSV)')}</button></div>
+    <div id="sdSum"></div><div id="sdList" class="scroll">…</div>`;
+  $('#sdKind').value = salesTab.kind;
+  const load = async () => {
+    salesTab.day = $('#sdDay').value; salesTab.kind = $('#sdKind').value;
+    const from = startOfDay(new Date(salesTab.day)), to = addDays(from, 1);
+    daySummary($('#sdSum'), salesTab.day);
+    const rows = await fetchAll('sales', 'id,bill_no,created_at,kind,payment,total,discount,staff_id,device,customer_id', q => {
+      q = q.gte('created_at', from.toISOString()).lt('created_at', to.toISOString()).order('created_at', { ascending: false });
+      return salesTab.kind === 'all' ? q : q.eq('kind', salesTab.kind);
+    });
+    $('#sdList').innerHTML = rows.length ? `<table><thead><tr><th>#</th><th>${L('الوقت','Time')}</th><th>${L('النوع','Type')}</th><th>${L('الكاشير','Cashier')}</th><th>${L('الجهاز','Till')}</th><th>${L('الدفع','Payment')}</th><th>${t('discount')}</th><th>${t('total')}</th></tr></thead><tbody>
+      ${rows.map(s => `<tr class="click" data-s="${s.id}"><td class="num">${s.bill_no}</td><td>${new Date(s.created_at).toLocaleTimeString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { hour:'2-digit', minute:'2-digit' })}</td>
+        <td>${kindTag(s.kind)}</td><td>${esc(staffName(s.staff_id))}</td><td>${esc(s.device || '')}</td><td>${s.payment === 'instapay' ? t('instapay') : t('cash')}</td>
+        <td class="num">${+s.discount ? money(s.discount) : ''}</td><td class="num ${+s.total < 0 ? 'down' : ''}"><b>${money(s.total)}</b></td></tr>`).join('')}</tbody></table>`
+      : `<p class="muted">${L('مفيش فواتير في اليوم ده.','No receipts that day.')}</p>`;
+    $$('[data-s]', box).forEach(r => r.onclick = () => showReceipt(rows.find(s => s.id === r.dataset.s)));
+  };
+  $('#sdDay').onchange = load; $('#sdKind').onchange = load;
+  $('#sdCsv').onclick = () => exportDaySales(salesTab.day).catch(e => toast(e.message, true));
+  await load();
+}
+
+async function showReceipt(s){
+  const { data, error } = await sb.from('sale_items').select('*').eq('sale_id', s.id).order('id');
+  if (error) return toast(error.message, true);
+  modal(`<h3>${L('فاتورة','Receipt')} #${s.bill_no} ${kindTag(s.kind)}</h3><div class="muted">${timeFmt(s.created_at)} · ${esc(staffName(s.staff_id))} · ${esc(s.device || '')}</div>
+    <table><thead><tr><th>${L('الصنف','Item')}</th><th>${L('الكمية','Qty')}</th><th>${t('price')}</th><th>${t('discount')}</th><th>${t('total')}</th></tr></thead><tbody>
+    ${data.map(i => `<tr><td>${esc(i.name)}${i.options ? ` <span class="muted">(${esc(Object.values(i.options).join('، '))})</span>` : ''}</td><td class="num">${r2(i.qty)}</td><td class="num">${money(i.unit_price)}</td>
+      <td class="num">${+i.discount ? money(i.discount) : ''}</td><td class="num">${money(i.line_total)}</td></tr>`).join('')}</tbody></table>
+    <div class="tot big"><span>${t('total')}</span><span class="num">${money(s.total)}</span></div>
+    <div class="foot"><button class="btn alt" data-x>${t('close')}</button></div>`).el.querySelector('[data-x]').onclick = e => e.target.closest('.modal-bg').remove();
+}
+
+async function salesShifts(box){
+  const rows = await fetchAll('shifts', '*', q => q.order('opened_at', { ascending: false }).limit(200));
+  const fl = cashFloat();
+  box.innerHTML = `<p class="muted">${L(`الأرقام من غير الـ ${fl} جنيه الثابتين في الدرج.`, `Figures leave out the fixed ${fl} EGP float.`)}</p>
+    <table><thead><tr><th>${L('فتحت','Opened')}</th><th>${L('اتقفلت','Closed')}</th><th>${L('الكاشير','Cashier')}</th><th>${L('الجهاز','Till')}</th><th>${L('المفروض','Expected')}</th><th>${t('counted')}</th><th>${t('difference')}</th><th>${L('ملاحظة','Note')}</th></tr></thead><tbody>
+    ${rows.map(s => { const exp = s.expected_cash != null ? +s.expected_cash - fl : null, cnt = s.counted_cash != null ? +s.counted_cash - fl : null, d = exp != null && cnt != null ? r2(cnt - exp) : null;
+      return `<tr><td>${timeFmt(s.opened_at)}</td><td>${s.closed_at ? timeFmt(s.closed_at) : `<span class="tag green">${L('مفتوحة','Open')}</span>`}</td><td>${esc(staffName(s.staff_id))}</td><td>${esc(s.device || '')}</td>
+        <td class="num">${exp != null ? money(exp) : ''}</td><td class="num">${cnt != null ? money(cnt) : ''}</td>
+        <td class="num ${d < 0 ? 'down' : d > 0 ? 'up' : ''}">${d != null ? (d > 0 ? '+' : '') + money(d) : ''}</td><td>${esc(s.note || '')}</td></tr>`; }).join('')}</tbody></table>`;
+}

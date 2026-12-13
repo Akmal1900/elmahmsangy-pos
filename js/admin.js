@@ -394,7 +394,7 @@ function viewSettings(el){
       <button class="btn alt" id="seLang">${t('lang')}</button>
       <button class="btn alt" id="seSync">${t('sync')} (${outbox.length} ${t('pending')})</button>
       <button class="btn danger" id="seOut">${t('logout')}</button></div>
-    ${isOwner() ? `<div class="card" style="display:grid;gap:10px"><h3>${L('المحل والإيصال','Store & receipt')}</h3>
+    ${isOwner() && MODE === 'manager' ? `<div class="card" style="display:grid;gap:10px"><h3>${L('المحل والإيصال','Store & receipt')}</h3>
       <label>${L('اسم المحل','Store name')}<input id="seName" value="${esc(st.name_ar || '')}"></label>
       <label>${L('آخر الإيصال','Receipt footer')}<input id="seFoot" value="${esc(st.receipt_footer || '')}"></label>
       <label>${L('الفلوس الثابتة في الدرج (مش بتتحسب)','Fixed drawer float (not counted)')}<input id="seFloat" type="number" value="${cashFloat()}"></label>
@@ -409,7 +409,7 @@ function viewSettings(el){
   $('#seLang').onclick = () => { setLang(LANG === 'ar' ? 'en' : 'ar'); renderShell('settings'); };
   $('#seSync').onclick = async () => { await flush(); await refreshData().catch(() => {}); toast(outbox.length ? t('offline') : t('saved')); viewSettings(el); };
   $('#seOut').onclick = async () => { if (outbox.length) return toast(L('في عمليات لسه متبعتتش — اتصل بالإنترنت الأول','Unsent items — connect to the internet first'), true); if (!(await confirmBox(t('logout') + '?', t('logout')))) return; await sb.auth.signOut(); localStorage.clear(); location.reload(); };
-  if (isOwner()){
+  if (isOwner() && MODE === 'manager'){
     $('#seSave').onclick = async () => {
       const a = await sb.from('settings').upsert([{ key:'store', value:{ ...st, name_ar: $('#seName').value, receipt_footer: $('#seFoot').value, cash_float: +$('#seFloat').value || 0 } },
         { key:'loyalty', value:{ egp_per_point: +$('#seE').value, point_value_egp: +$('#seV').value, min_points_to_use: +$('#seM').value } }]);

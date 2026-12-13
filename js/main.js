@@ -1,17 +1,21 @@
-/* Shell, navigation, start-up. */
-const VIEWS = {
-  sell:      { fn: el => viewSell(el, 'sale'), all: true },
-  returns:   { fn: el => viewSell(el, 'return'), all: true },
-  exchange:  { fn: el => viewSell(el, 'exchange'), all: true },
-  shift:     { fn: viewShift, all: true },
-  stock:     { fn: viewStock, all: true },
-  purchases: { fn: viewPurchases },
-  offers:    { fn: viewOffers },
-  products:  { fn: viewProducts },
+/* Shell, navigation, start-up.
+   Two apps share this code: till.html (desktop till: selling only) and index.html (manager web: everything else). */
+const VIEWS = MODE === 'till' ? {
+  sell:      { fn: el => viewSell(el, 'sale') },
+  returns:   { fn: el => viewSell(el, 'return') },
+  exchange:  { fn: el => viewSell(el, 'exchange') },
+  shift:     { fn: viewShift },
+  settings:  { fn: viewSettings },
+} : {
   reports:   { fn: viewReports },
+  sales:     { fn: viewSales },
+  products:  { fn: viewProducts },
+  offers:    { fn: viewOffers },
+  stock:     { fn: viewStock },
+  purchases: { fn: viewPurchases },
   customers: { fn: viewCustomers },
   staff:     { fn: viewStaff },
-  settings:  { fn: viewSettings, all: true },
+  settings:  { fn: viewSettings },
 };
 const ICON = {
   sell: '<path d="M3 4h2l2.4 10.2a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 7H6"/><circle cx="9" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/>',
@@ -22,6 +26,7 @@ const ICON = {
   purchases: '<path d="M2 6h11v10H2z"/><path d="M13 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>',
   offers: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
   products: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>',
+  sales: '<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h4"/>',
   reports: '<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>',
   customers: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14a6 6 0 0 1 3.5 6"/>',
   staff: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="11" r="2.5"/><path d="M5.5 17a3.5 3.5 0 0 1 7 0"/><path d="M15 10h3M15 14h3"/>',
@@ -29,17 +34,17 @@ const ICON = {
   lang: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
 };
-const svg = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
-let current = 'sell';
+const svgIcon = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
+let current = MODE === 'till' ? 'sell' : 'reports';
 function go(name){ current = name; renderShell(name); }
 function renderShell(name = current){
   current = name;
-  const allowed = Object.keys(VIEWS).filter(k => VIEWS[k].all || isOwner());
-  if (!allowed.includes(name)) name = current = 'sell';
+  const allowed = Object.keys(VIEWS);
+  if (!allowed.includes(name)) name = current = allowed[0];
   $('#app').innerHTML = `<div class="shell"><div class="topbar">
-    ${allowed.map(k => `<button class="tool ${k === name ? 'on' : ''}" data-v="${k}">${svg(k)}<span>${t(k)}</span></button>`).join('')}
-    <span class="sp"></span><div class="status"><span id="netPill"></span><span>${esc(S.user.name)}${S.device ? ' · ' + esc(S.device) : ''}</span></div>
-    <button class="tool end" id="langBtn">${svg('lang')}<span>${t('lang')}</span></button><button class="tool end" id="lockBtn">${svg('lock')}<span>${t('lock')}</span></button></div>
+    ${allowed.map(k => `<button class="tool ${k === name ? 'on' : ''}" data-v="${k}">${svgIcon(k)}<span>${t(k)}</span></button>`).join('')}
+    <span class="sp"></span><div class="status"><b style="color:var(--ink)">${MODE === 'till' ? L('الكاشير','Till') : L('الإدارة','Manager')}</b><span id="netPill"></span><span>${esc(S.user.name)}${S.device ? ' · ' + esc(S.device) : ''}</span></div>
+    <button class="tool end" id="langBtn">${svgIcon('lang')}<span>${t('lang')}</span></button><button class="tool end" id="lockBtn">${svgIcon('lock')}<span>${t('lock')}</span></button></div>
     <div id="view" class="view"></div></div>`;
   $$('.tool[data-v]').forEach(b => b.onclick = () => go(b.dataset.v));
   $('#langBtn').onclick = () => { setLang(LANG === 'ar' ? 'en' : 'ar'); renderShell(); };
@@ -62,7 +67,7 @@ async function boot(){
 setInterval(() => { if (S.user && navigator.onLine) refreshData().then(() => { if (current === 'sell' && $('#tiles')) drawTiles(); }).catch(() => {}); }, 120000);
 // Lock after 10 minutes with no touch
 let idleT = Date.now(); ['pointerdown','keydown'].forEach(e => document.addEventListener(e, () => idleT = Date.now(), true));
-setInterval(() => { if (S.user && Date.now() - idleT > 10 * 60000 && !Till.lines.length){ S.user = null; renderPin(); } }, 30000);
+setInterval(() => { if (S.user && Date.now() - idleT > (MODE === 'till' ? 10 : 30) * 60000 && !Till.lines.length){ S.user = null; renderPin(); } }, 30000);
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 boot().catch(e => { $('#bootMsg') && ($('#bootMsg').textContent = e.message); });
