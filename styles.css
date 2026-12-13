@@ -82,8 +82,8 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 .tile{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:0;text-align:start;display:grid;grid-template-rows:auto auto auto;position:relative;overflow:hidden}
 .tile:hover{border-color:var(--blue);box-shadow:0 1px 4px rgba(26,115,232,.18)}
 .tile:active{transform:scale(.98)}
-.tile .ph{aspect-ratio:5/4;background:var(--tile-ph);display:grid;place-items:center;font-size:30px;color:#9aa0a6;font-weight:600;border-bottom:1px solid var(--line2)}
-.tile .ph img{width:100%;height:100%;object-fit:contain;padding:6px;opacity:0;transition:opacity .15s}
+.tile .ph{position:relative;aspect-ratio:5/4;background:var(--tile-ph);display:grid;place-items:center;font-size:30px;color:#9aa0a6;font-weight:600;border-bottom:1px solid var(--line2)}
+.tile .ph img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;padding:6px;opacity:0;transition:opacity .15s}
 .tile .ph img.ok{opacity:1}
 .tiles.nophoto .tile .ph{display:none}
 .more{grid-column:1/-1;height:40px}
