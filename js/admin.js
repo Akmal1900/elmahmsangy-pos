@@ -58,7 +58,7 @@ function viewShift(el){
     const sid = S.shift.id; S.shift = null; store.set('shift', null);
     store.set('shiftCash', store.get('shiftCash', []).filter(c => c.shift_id !== sid));
     await flush(); exportDaySales(localDate()).catch(() => {});
-    toast(t('saved')); S.user = null; renderPin();
+    toast(t('saved')); signOutNow();
   };
   daySummary($('#daySum'));
 }
@@ -347,28 +347,46 @@ async function viewCustomers(el){
 async function viewStaff(el){
   el.className = 'view';
   if (!isOwner()) { el.innerHTML = `<p>${t('notAllowed')}</p>`; return; }
-  el.innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn" id="stfAdd">+ ${L('موظف جديد','New staff')}</button></div>
-    <table><thead><tr><th>${t('name')}</th><th>${L('الصلاحية','Role')}</th><th></th></tr></thead><tbody>
-    ${S.staff.map(s => `<tr><td>${esc(s.name)} ${s.active ? '' : `<span class="tag red">${L('موقوف','disabled')}</span>`}</td><td>${s.role === 'owner' ? L('مالك (كل حاجة)','Owner (everything)') : L('كاشير (بيع، مرتجع، استبدال، وردية، مصروفات)','Cashier (sell, return, exchange, shift, expenses)')}</td>
+  el.innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn" id="stfAdd">+ ${L('موظف جديد','New staff')}</button>
+    <span class="muted">${L('الموظف بيدخل برقمه وكلمة سر أرقام. إنت بتدخل بالإيميل.','Staff sign in with their number and a numeric password. You sign in with your email.')}</span></div>
+    <table><thead><tr><th>${t('name')}</th><th>${L('رقم الدخول','Login')}</th><th>${L('الصلاحية','Role')}</th><th></th></tr></thead><tbody>
+    ${S.staff.map(s => `<tr><td>${esc(s.name)} ${s.active ? '' : `<span class="tag red">${L('موقوف','disabled')}</span>`}</td><td class="num" dir="ltr">${esc(s.login || '')}</td>
+      <td>${s.role === 'owner' ? L('مالك (كل حاجة)','Owner (everything)') : L('كاشير (بيع، مرتجع، استبدال، وردية)','Cashier (sell, return, exchange, shift)')}</td>
       <td><button class="btn alt sm" data-e="${s.id}">${t('edit')}</button></td></tr>`).join('')}</tbody></table>
     <h3 style="margin-top:22px">${L('سجل العمليات','Activity log')}</h3><div class="row" style="margin-bottom:8px"><select id="lgF" style="width:auto"><option value="">${t('all')}</option>
-    ${['login','return','exchange','shift_open','shift_close','expense','income','waste','purchase','purchase_cancel','item_edit','offer_add','offer_edit','stock_count'].map(a => `<option>${a}</option>`).join('')}</select></div><div id="logBox">…</div>`;
+    ${['login','logout','return','exchange','shift_open','shift_close','expense','income','waste','purchase','purchase_cancel','item_edit','offer_add','offer_edit','stock_count','staff_add','staff_edit'].map(a => `<option>${a}</option>`).join('')}</select></div><div id="logBox">…</div>`;
   const edit = s => {
-    const m = modal(`<h3>${s ? t('edit') : t('add')}</h3><label>${t('name')}<input id="sfN" value="${esc(s?.name || '')}"></label>
-      <label>${L('رقم سري جديد','New PIN')} ${s ? `<span class="muted">${L('(سيبه فاضي لو مش هتغيره)','(leave empty to keep)')}</span>` : ''}<input id="sfP" inputmode="numeric"></label>
-      <label>${L('الصلاحية','Role')}<select id="sfR"><option value="cashier">${L('كاشير','Cashier')}</option><option value="owner">${L('مالك','Owner')}</option></select></label>
-      <label class="row"><input type="checkbox" id="sfA" ${!s || s.active ? 'checked' : ''} style="width:auto;min-height:0">${L('شغال','Active')}</label>
+    const isMe = s && s.id === S.user.id, emailLogin = s && s.login && s.login.includes('@');
+    const m = modal(`<h3>${s ? t('edit') : L('موظف جديد','New staff')}</h3>
+      <label>${t('name')}<input id="sfN" value="${esc(s?.name || '')}"></label>
+      ${s ? `<div class="muted">${L('رقم الدخول','Login')}: <b dir="ltr">${esc(s.login || '')}</b></div>` : `<label>${L('رقم الدخول (أرقام بس)','Login number (digits only)')}<input id="sfL" inputmode="numeric" dir="ltr"></label>`}
+      ${emailLogin ? '' : `<label>${s ? L('كلمة سر جديدة','New password') + ` <span class="muted">${L('(سيبها فاضية لو مش هتغيرها)','(leave empty to keep)')}</span>` : t('password')}<input id="sfP" inputmode="numeric" dir="ltr"></label>`}
+      ${isMe ? '' : `<label>${L('الصلاحية','Role')}<select id="sfR"><option value="cashier">${L('كاشير','Cashier')}</option><option value="owner">${L('مالك','Owner')}</option></select></label>
+      <label class="chk"><input type="checkbox" id="sfA" ${!s || s.active ? 'checked' : ''}>${L('شغال (يقدر يدخل)','Active (can sign in)')}</label>`}
+      <div id="sfMsg" class="muted"></div>
       <div class="foot"><button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`);
-    m.el.querySelector('#sfR').value = s?.role || 'cashier';
-    m.el.querySelector('[data-x]').onclick = () => m.close();
-    m.el.querySelector('[data-ok]').onclick = async () => {
-      const pin = m.el.querySelector('#sfP').value.trim();
-      const row = { name: m.el.querySelector('#sfN').value.trim(), role: m.el.querySelector('#sfR').value, active: m.el.querySelector('#sfA').checked };
-      if (!row.name || (!s && !/^\d{4,8}$/.test(pin)) || (pin && !/^\d{4,8}$/.test(pin))) return toast(L('الاسم ورقم سري من 4 لـ 8 أرقام','Name and a 4–8 digit PIN'), true);
-      if (pin) row.pin_hash = await sha(pin);
-      const res = s ? await sb.from('staff').update(row).eq('id', s.id) : await sb.from('staff').insert(row);
-      if (res.error) return toast(res.error.message, true);
-      logAct(s ? 'staff_edit' : 'staff_add', { name: row.name, role: row.role }); await refreshData(); m.close(); viewStaff(el);
+    const E = q => m.el.querySelector(q);
+    if (E('#sfR')) E('#sfR').value = s?.role || 'cashier';
+    E('[data-x]').onclick = () => m.close();
+    E('[data-ok]').onclick = async () => {
+      const name = E('#sfN').value.trim(), pass = E('#sfP') ? E('#sfP').value.trim() : '', role = E('#sfR') ? E('#sfR').value : s.role;
+      const fail = msg => { E('#sfMsg').textContent = msg; E('#sfMsg').className = 'down'; };
+      if (!name) return fail(L('اكتب الاسم','Enter a name'));
+      if (pass && pass.length < 4) return fail(L('كلمة السر 4 أرقام على الأقل','Password needs at least 4 characters'));
+      if (!s){
+        const login = E('#sfL').value.trim();
+        if (!/^\d{2,12}$/.test(login)) return fail(L('رقم الدخول لازم يكون من 2 لـ 12 رقم','Login must be 2 to 12 digits'));
+        if (!pass) return fail(L('اكتب كلمة السر','Enter a password'));
+        const { error } = await sb.rpc('create_staff_login', { p_name: name, p_login: login, p_password: pass, p_role: role });
+        if (error) return fail(error.message);
+        logAct('staff_add', { name, login, role });
+      } else {
+        const up = await sb.from('staff').update({ name, role }).eq('id', s.id); if (up.error) return fail(up.error.message);
+        if (pass){ const r = await sb.rpc('set_staff_password', { p_staff: s.id, p_password: pass }); if (r.error) return fail(r.error.message); }
+        if (E('#sfA') && E('#sfA').checked !== s.active){ const r = await sb.rpc('set_staff_active', { p_staff: s.id, p_active: E('#sfA').checked }); if (r.error) return fail(r.error.message); }
+        logAct('staff_edit', { name, role, password_changed: !!pass });
+      }
+      await refreshData(); m.close(); toast(t('saved')); viewStaff(el);
     };
   };
   $('#stfAdd').onclick = () => edit(null);
@@ -408,7 +426,7 @@ function viewSettings(el){
   $('#seDev').onchange = e => { S.device = e.target.value.trim(); store.set('device', S.device); };
   $('#seLang').onclick = () => { setLang(LANG === 'ar' ? 'en' : 'ar'); renderShell('settings'); };
   $('#seSync').onclick = async () => { await flush(); await refreshData().catch(() => {}); toast(outbox.length ? t('offline') : t('saved')); viewSettings(el); };
-  $('#seOut').onclick = async () => { if (outbox.length) return toast(L('في عمليات لسه متبعتتش — اتصل بالإنترنت الأول','Unsent items — connect to the internet first'), true); if (!(await confirmBox(t('logout') + '?', t('logout')))) return; await sb.auth.signOut(); localStorage.clear(); location.reload(); };
+  $('#seOut').onclick = signOutNow;
   if (isOwner() && MODE === 'manager'){
     $('#seSave').onclick = async () => {
       const a = await sb.from('settings').upsert([{ key:'store', value:{ ...st, name_ar: $('#seName').value, receipt_footer: $('#seFoot').value, cash_float: +$('#seFloat').value || 0 } },

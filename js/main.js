@@ -48,26 +48,20 @@ function renderShell(name = current){
     <div id="view" class="view"></div></div>`;
   $$('.tool[data-v]').forEach(b => b.onclick = () => go(b.dataset.v));
   $('#langBtn').onclick = () => { setLang(LANG === 'ar' ? 'en' : 'ar'); renderShell(); };
-  $('#lockBtn').onclick = () => { logAct('lock', {}); S.user = null; renderPin(); };
+  $('#lockBtn').onclick = signOutNow;
   updateNetPill();
   VIEWS[name].fn($('#view'));
 }
 
 async function boot(){
   const { data } = await sb.auth.getSession();
-  if (!data.session){
-    if (!navigator.onLine && S.products.length && store.get('device')) return renderPin();   // offline with cached data
-    return renderLogin();
-  }
+  if (!data.session) return renderLogin();
   try { await refreshData(); S.online = true; }
-  catch (e) { S.online = false; if (!S.products.length && !S.staff.length) return renderLogin(L('مفيش اتصال بقاعدة البيانات: ','Cannot reach the database: ') + e.message); }
-  renderPin(); flush();
+  catch (e) { S.online = false; if (!S.staff.length) return renderLogin(L('مفيش اتصال بقاعدة البيانات: ','Cannot reach the database: ') + e.message); }
+  await startSession(data.session); flush();
 }
 // Refresh items, prices and offers every 2 minutes so both tills stay the same.
 setInterval(() => { if (S.user && navigator.onLine) refreshData().then(() => { if (current === 'sell' && $('#tiles')) drawTiles(); }).catch(() => {}); }, 120000);
-// Lock after 10 minutes with no touch
-let idleT = Date.now(); ['pointerdown','keydown'].forEach(e => document.addEventListener(e, () => idleT = Date.now(), true));
-setInterval(() => { if (S.user && Date.now() - idleT > (MODE === 'till' ? 10 : 30) * 60000 && !Till.lines.length){ S.user = null; renderPin(); } }, 30000);
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 boot().catch(e => { $('#bootMsg') && ($('#bootMsg').textContent = e.message); });

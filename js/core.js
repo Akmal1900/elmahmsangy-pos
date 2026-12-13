@@ -18,7 +18,7 @@ const T = {
   customer:['العميل','Customer'], phone:['رقم الموبايل','Phone'], points:['نقاط','Points'], usePoints:['استخدم النقاط','Use points'],
   saved:['تم الحفظ','Saved'], offline:['بدون إنترنت','Offline'], online:['متصل','Online'], pending:['في الانتظار','pending'],
   signIn:['تسجيل الدخول','Sign in'], email:['الإيميل','Email'], password:['كلمة السر','Password'],
-  enterPin:['اكتب الرقم السري','Enter your PIN'], wrongPin:['الرقم السري غلط','Wrong PIN'], lock:['قفل','Lock'],
+  lock:['خروج','Sign out'],
   returnTitle:['مرتجع: امسح الصنف اللي راجع','Return: scan the item coming back'], refund:['المبلغ اللي يرجع للعميل','Money to give back'],
   saveReturn:['حفظ المرتجع','Save return'], exchangeIn:['راجع من العميل','Coming back'], exchangeOut:['بياخده بدلاً منه','Taking instead'],
   customerPays:['العميل يدفع','Customer pays'], giveBack:['ارجع للعميل','Give back'], noDiff:['مفيش فرق','No difference'],
@@ -31,7 +31,7 @@ const T = {
   supplier:['المورد','Supplier'], unit:['الوحدة','Unit'], piece:['قطعة','Piece'], kg:['كيلو','Kg'], ppc:['قطع في الكرتونة','Pieces per carton'],
   minStock:['أقل كمية','Minimum stock'], stockQty:['المخزون','Stock'], cartons:['كراتين','Cartons'], pieces:['قطع','Pieces'],
   noCostWarn:['بدون تكلفة','No cost'], weightTitle:['بيع بالوزن','Sell by weight'], grams:['جرام','Grams'], byPrice:['بالسعر (جنيه)','By price (EGP)'],
-  options:['الاختيارات','Options'], print:['طباعة إيصال','Print receipt'], logout:['خروج من الجهاز','Sign this till out'],
+  options:['الاختيارات','Options'], print:['طباعة إيصال','Print receipt'], logout:['خروج','Sign out'],
   today:['النهارده','Today'], lang:['English','عربي'], sync:['مزامنة','Sync'], device:['اسم الجهاز','Device name'],
   notAllowed:['الصلاحية دي للمالك بس','Only the owner can do this'], needShift:['افتح وردية الأول','Open a shift first'],
 };
@@ -143,7 +143,7 @@ async function fetchAll(table, select = '*', build){
 async function refreshData(){
   const [products, categories, suppliers, offers, options, recipes, staff, settings] = await Promise.all([
     fetchAll('products', '*', q => q.order('name_ar')), fetchAll('categories', '*', q => q.order('sort')), fetchAll('suppliers', '*', q => q.order('name')),
-    fetchAll('offers'), fetchAll('product_options', '*', q => q.order('sort')), fetchAll('recipes'), fetchAll('staff', 'id,name,role,active,pin_hash'),
+    fetchAll('offers'), fetchAll('product_options', '*', q => q.order('sort')), fetchAll('recipes'), fetchAll('staff', 'id,name,role,active,login,auth_id'),
     fetchAll('settings'),
   ]);
   Object.assign(S, { products, categories, suppliers, offers, options, recipes, staff, settings: Object.fromEntries(settings.map(s => [s.key, s.value])) });
@@ -197,57 +197,40 @@ function ensureShift(){
 }
 function logAct(action, details){ queue({ type:'insert', table:'activity_log', row:{ staff_id: S.user?.id || null, device: S.device, action, details } }); }
 
-/* ---------- sign-in (once per till) ---------- */
+/* ---------- sign-in: owner with email, staff with their number. Both use a password. ---------- */
+const STAFF_DOMAIN = '@staff.elmahmsangy-pos.app';
+const loginToEmail = v => /^\d+$/.test(v.trim()) ? v.trim() + STAFF_DOMAIN : v.trim();
 function renderLogin(msg){
-  $('#app').innerHTML = `<div class="center"><div class="app-title">POS</div>
+  const till = MODE === 'till';
+  $('#app').innerHTML = `<div class="center"><div class="app-title">${till ? L('الكاشير','Till') : L('الإدارة','Manager')}</div>
     <form class="card login" id="loginForm"><h2>${t('signIn')}</h2>
-    <p class="muted" style="margin:0">${L('مرة واحدة لكل جهاز. بعد كده كل موظف يدخل برقمه السري.','Once per till. After that each person uses their PIN.')}</p>
-    <label>${t('email')}<input type="email" id="lgEmail" required autocomplete="username"></label>
-    <label>${t('password')}<input type="password" id="lgPass" required autocomplete="current-password"></label>
-    <label>${t('device')}<input id="lgDev" value="${esc(S.device || '')}" placeholder="${MODE === 'till' ? L('كاشير الكمبيوتر','PC till') : L('موبايل المدير','Manager phone')}"></label>
+    <label>${L('رقم الموظف أو الإيميل','Staff number or email')}<input id="lgUser" required autocomplete="username" dir="ltr"></label>
+    <label>${t('password')}<input type="password" id="lgPass" required autocomplete="current-password" dir="ltr"></label>
+    ${till ? `<label>${t('device')}<input id="lgDev" value="${esc(S.device || '')}" placeholder="${L('كاشير الكمبيوتر','PC till')}"></label>` : ''}
     <button class="btn">${t('signIn')}</button><div class="muted" id="lgMsg">${esc(msg || '')}</div>
     <button type="button" class="btn alt sm" id="lgLang">${t('lang')}</button></form></div>`;
   $('#lgLang').onclick = () => { setLang(LANG === 'ar' ? 'en' : 'ar'); renderLogin(); };
+  setTimeout(() => $('#lgUser').focus(), 30);
   $('#loginForm').onsubmit = async e => {
     e.preventDefault(); $('#lgMsg').textContent = '…';
-    const { error } = await sb.auth.signInWithPassword({ email: $('#lgEmail').value.trim(), password: $('#lgPass').value });
-    if (error) { $('#lgMsg').textContent = error.message; return; }
-    S.device = $('#lgDev').value.trim() || 'till'; store.set('device', S.device);
+    if (till){ S.device = $('#lgDev').value.trim() || S.device || 'till'; store.set('device', S.device); }
+    const { error } = await sb.auth.signInWithPassword({ email: loginToEmail($('#lgUser').value), password: $('#lgPass').value });
+    if (error) { $('#lgMsg').textContent = /invalid/i.test(error.message) ? L('الرقم أو كلمة السر غلط','Wrong number/email or password') : error.message; return; }
     boot();
   };
 }
-
-/* ---------- staff PIN ---------- */
-function renderPin(){
-  const staff = S.staff.filter(s => s.active && (MODE === 'till' || s.role === 'owner'));   // manager web: owners only
-  if (!staff.length) return renderFirstOwner();
-  let pick = store.get('lastStaff', staff[0].id); if (!staff.find(s => s.id === pick)) pick = staff[0].id;
-  let pin = '';
-  $('#app').innerHTML = `<div class="center"><div class="app-title">POS</div>
-    <div class="staff-pick">${staff.map(s => `<button data-s="${s.id}" class="${s.id === pick ? 'on' : ''}">${esc(s.name)}</button>`).join('')}</div>
-    <div class="muted">${t('enterPin')}</div><div class="pin-dots" id="dots"></div>
-    <div class="pinpad">${[1,2,3,4,5,6,7,8,9,'⌫',0,'✓'].map(k => `<button data-k="${k}">${k}</button>`).join('')}</div>
-    <div class="muted" id="pinMsg"></div></div>`;
-  const dots = () => $('#dots').textContent = '•'.repeat(pin.length);
-  $$('.staff-pick button').forEach(b => b.onclick = () => { pick = b.dataset.s; $$('.staff-pick button').forEach(x => x.classList.toggle('on', x === b)); });
-  const go = async () => {
-    const s = staff.find(x => x.id === pick); if (!s) return;
-    if ((await sha(pin)) === s.pin_hash){ S.user = { id:s.id, name:s.name, role:s.role }; store.set('lastStaff', s.id); logAct('login', { app: MODE }); if (MODE === 'till') ensureShift(); renderShell(); }
-    else { $('#pinMsg').textContent = t('wrongPin'); pin = ''; dots(); }
-  };
-  const press = k => { if (k === '⌫') pin = pin.slice(0,-1); else if (k === '✓') return go(); else if (pin.length < 8) pin += k; dots(); if (pin.length >= 4 && pin.length === (store.get('pinLen.' + pick, 0))) go(); };
-  $$('.pinpad button').forEach(b => b.onclick = () => press(b.dataset.k));
-  document.onkeydown = e => { if (!$('.pinpad')) return; if (/^\d$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('⌫'); else if (e.key === 'Enter') press('✓'); };
+// After sign-in: find this person's staff record and check they may use this app.
+async function startSession(session){
+  const me = S.staff.find(s => s.auth_id === session.user.id);
+  if (!me || !me.active){ await sb.auth.signOut(); return renderLogin(L('الحساب ده مش مربوط بموظف شغال.','This login is not an active staff member.')); }
+  if (MODE === 'manager' && me.role !== 'owner'){ await sb.auth.signOut(); return renderLogin(L('الإدارة للمالك بس. الكاشير يستخدم برنامج الكاشير.','Manager is for the owner only. Cashiers use the till app.')); }
+  S.user = { id: me.id, name: me.name, role: me.role };
+  logAct('login', { app: MODE });
+  if (MODE === 'till') ensureShift();
+  renderShell();
 }
-function renderFirstOwner(){
-  $('#app').innerHTML = `<div class="center"><form class="card login" id="ownForm"><h2>${L('أول مرة: حساب المالك','First time: owner account')}</h2>
-    <label>${t('name')}<input id="owName" required value="Akmal"></label>
-    <label>${L('رقم سري (4 أرقام أو أكثر)','PIN (4+ digits)')}<input id="owPin" inputmode="numeric" pattern="\\d{4,8}" required></label>
-    <button class="btn">${t('save')}</button><div id="owMsg" class="muted"></div></form></div>`;
-  $('#ownForm').onsubmit = async e => {
-    e.preventDefault();
-    const { data, error } = await sb.from('staff').insert({ name: $('#owName').value.trim(), role:'owner', pin_hash: await sha($('#owPin').value) }).select().single();
-    if (error) { $('#owMsg').textContent = error.message; return; }
-    S.staff = [data]; store.set('staff', S.staff); renderPin();
-  };
+async function signOutNow(){
+  if (outbox.length){ await flush(); if (outbox.length) return toast(L('في عمليات لسه متبعتتش — استنى الإنترنت قبل الخروج','Unsent sales — wait for the internet before signing out'), true); }
+  logAct('logout', { app: MODE }); await flush();
+  await sb.auth.signOut(); S.user = null; renderLogin();
 }
