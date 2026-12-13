@@ -177,36 +177,94 @@ function itemPickerRows(box, rows, cols, onChange){
 }
 
 function purNew(box){
-  const d = store.get('purDraft', { supplier_id: '', items: [], paid: 0 });
-  const total = () => r2(d.items.reduce((a, r) => a + (+r.cartons || 0) * (+r.carton_cost || 0) + (+r.pieces || 0) * ((+r.carton_cost || 0) / (+prodById(r.product_id)?.pieces_per_carton || 1)), 0));
-  box.innerHTML = `<div class="row" style="margin-bottom:10px"><label class="grow">${t('supplier')}<select id="puSup"><option value="">—</option>${S.suppliers.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>
-    <label class="grow">${L('أضف صنف','Add item')}<input id="puAdd" placeholder="${t('search')}"></label></div>
-    <div id="puRows" class="scroll"></div>
-    <div class="row" style="margin-top:12px"><div class="tot big grow"><span>${t('total')}</span><span class="num" id="puTot"></span></div>
-    <label style="width:170px">${L('تاريخ الاستلام','Delivery date')}<input id="puDate" type="date" value="${d.date || localDate()}"></label>
-    <label style="width:170px">${L('اتدفع دلوقتي','Paid now')}<input id="puPaid" type="number" value="${d.paid || 0}"></label>
-    <button class="btn ok" id="puSave" style="align-self:end">${L('حفظ الاستلام','Save delivery')}</button></div>`;
-  box.querySelector('#puSup').value = d.supplier_id;
+  let d = store.get('purDraft', null);
+  if (!d || d.v !== 2) d = { v: 2, date: '', items: [], paid: {}, paidEdit: {}, lastSup: '' };
   const save = () => store.set('purDraft', d);
-  const draw = full => { if (full) itemPickerRows(box.querySelector('#puRows'), d.items, [{ key:'cartons', label:t('cartons') }, { key:'pieces', label:L('قطع زيادة','Loose pieces') }, { key:'carton_cost', label:L('سعر الكرتونة','Carton cost') }], draw); box.querySelector('#puTot').textContent = money(total()); save(); };
-  box.querySelector('#puSup').onchange = e => { d.supplier_id = e.target.value; save(); };
-  box.querySelector('#puPaid').oninput = e => { d.paid = +e.target.value; save(); };
+  const ppcOf = p => +p?.pieces_per_carton > 1 ? +p.pieces_per_carton : 1;
+  const modesOf = p => {
+    const m = p?.unit === 'kg' ? [['kg', L('كيلو','Kg')]] : [['piece', L('قطعة','Piece')]];
+    if (ppcOf(p) > 1 || p?.unit !== 'kg') m.unshift(['carton', L('كرتونة','Carton')]);
+    return m;
+  };
+  const unitCost = (p, mode) => r2(+p.cost * (mode === 'carton' ? ppcOf(p) : 1)) || null;
+  const lineTot = r => r2((+r.qty || 0) * (+r.cost || 0));
+  const supName = id => S.suppliers.find(s => s.id === id)?.name || L('من غير مورد','No supplier');
+  const groups = () => { const g = []; for (const r of d.items){ let x = g.find(y => y.sup === r.sup); if (!x) g.push(x = { sup: r.sup, rows: [] }); x.rows.push(r); } return g; };
+  const groupTot = g => r2(g.rows.reduce((a, r) => a + lineTot(r), 0));
+  const paidOf = g => d.paidEdit[g.sup] ? +d.paid[g.sup] || 0 : groupTot(g);
+  const supOpts = sel => `<option value="">— ${L('اختار المورد','Pick supplier')} —</option>` + S.suppliers.map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
+
+  box.innerHTML = `<div class="row" style="margin-bottom:10px;align-items:flex-end">
+      <label class="grow">${L('أضف صنف','Add item')}<input id="puAdd" placeholder="${L('اكتب اسم الصنف أو امسح الباركود…','Type an item name or scan a barcode…')}"></label>
+      <label style="width:240px">${L('مورد الأصناف اللي ملهاش مورد','Supplier for items with none')}<select id="puDef">${supOpts(d.lastSup)}</select></label>
+      <label style="width:170px">${L('تاريخ الاستلام','Delivery date')}<input id="puDate" type="date" value="${d.date || localDate()}" max="${localDate()}"></label></div>
+    <div id="puGroups"></div>
+    <div class="row pu-foot"><div class="tot big grow"><span>${L('الإجمالي','Grand total')}</span><span class="num" id="puTot"></span></div>
+      <div class="muted" id="puPaidAll" style="align-self:center"></div>
+      <button class="btn ok" id="puSave">${L('حفظ الاستلام','Save delivery')}</button></div>`;
+  const G = box.querySelector('#puGroups');
+  const totals = () => {
+    const gs = groups();
+    gs.forEach((g, gi) => { const t1 = G.querySelector(`[data-gt="${gi}"]`), pi = G.querySelector(`[data-gp="${gi}"]`), rest = G.querySelector(`[data-gr="${gi}"]`);
+      if (t1) t1.textContent = money(groupTot(g)); if (pi && !d.paidEdit[g.sup]) pi.value = groupTot(g);
+      if (rest){ const left = r2(groupTot(g) - paidOf(g)); rest.textContent = left > 0 ? L(`يتبقى عليك ${money(left)}`, `${money(left)} left on account`) : ''; } });
+    G.querySelectorAll('[data-lt]').forEach(c => { const r = d.items[+c.dataset.lt]; if (r) c.textContent = money(lineTot(r)); });
+    box.querySelector('#puTot').textContent = money(r2(gs.reduce((a, g) => a + groupTot(g), 0)));
+    box.querySelector('#puPaidAll').textContent = gs.length > 1 ? L(`${gs.length} موردين · مدفوع ${money(r2(gs.reduce((a, g) => a + paidOf(g), 0)))}`, `${gs.length} suppliers · paying ${money(r2(gs.reduce((a, g) => a + paidOf(g), 0)))}`) : '';
+    save();
+  };
+  const draw = () => {
+    const gs = groups();
+    G.innerHTML = gs.length ? gs.map((g, gi) => `<div class="card pu-group ${g.sup ? '' : 'warn'}">
+      <div class="pu-ghead"><label>${t('supplier')}<select data-gs="${gi}">${supOpts(g.sup)}</select></label>
+        <div class="grow"></div><div class="pu-gtot">${L('حساب المورد','Supplier total')} <b class="num" data-gt="${gi}"></b></div></div>
+      <table><thead><tr><th>${t('name')}</th><th style="width:150px">${L('الوحدة','Unit')}</th><th style="width:120px">${L('الكمية','Qty')}</th><th style="width:140px">${L('سعر الوحدة','Unit cost')}</th><th style="width:120px">${t('total')}</th><th style="width:44px"></th></tr></thead><tbody>
+      ${g.rows.map(r => { const i = d.items.indexOf(r), p = prodById(r.product_id);
+        return `<tr><td>${esc(pName(p))}${ppcOf(p) > 1 ? ` <span class="muted">(${ppcOf(p)} ${L('في الكرتونة','per carton')})</span>` : ''}</td>
+          <td><div class="seg3">${modesOf(p).map(([k, n]) => `<button data-md="${i}" data-mv="${k}" class="${r.mode === k ? 'on' : ''}">${n}</button>`).join('')}</div></td>
+          <td><input type="number" step="any" min="0" data-q="${i}" value="${r.qty ?? ''}"></td>
+          <td><input type="number" step="any" min="0" data-c="${i}" value="${r.cost ?? ''}"></td>
+          <td class="num" data-lt="${i}"></td><td><button class="btn alt sm" data-del="${i}">✕</button></td></tr>`; }).join('')}</tbody></table>
+      <div class="pu-gfoot"><label>${L('اتدفع دلوقتي','Paid now')}<input type="number" step="any" min="0" data-gp="${gi}" value="${paidOf(g)}"></label>
+        ${d.paidEdit[g.sup] ? `<button class="btn alt sm" data-gpa="${gi}">${L('ادفع الحساب كله','Pay it all')}</button>` : ''}<span class="muted" data-gr="${gi}"></span></div>
+    </div>`).join('') : `<div class="empty muted">${L('دوّر على صنف فوق عشان تضيفه. لو الأصناف من أكتر من مورد، كل مورد هيظهر في جزء لوحده بحسابه.','Search for an item above to add it. Items from different suppliers show in separate parts, each with its own total.')}</div>`;
+    G.querySelectorAll('[data-gs]').forEach(sel => sel.onchange = () => { const g = gs[+sel.dataset.gs]; g.rows.forEach(r => r.sup = sel.value); d.lastSup = sel.value || d.lastSup; draw(); });
+    G.querySelectorAll('[data-md]').forEach(b => b.onclick = () => { const r = d.items[+b.dataset.md], p = prodById(r.product_id); if (r.mode === b.dataset.mv) return; r.mode = b.dataset.mv; r.cost = unitCost(p, r.mode); draw(); });
+    G.querySelectorAll('[data-q]').forEach(inp => inp.oninput = () => { d.items[+inp.dataset.q].qty = inp.value === '' ? null : +inp.value; totals(); });
+    G.querySelectorAll('[data-c]').forEach(inp => inp.oninput = () => { d.items[+inp.dataset.c].cost = inp.value === '' ? null : +inp.value; totals(); });
+    G.querySelectorAll('[data-gp]').forEach(inp => inp.oninput = () => { const g = gs[+inp.dataset.gp]; d.paidEdit[g.sup] = true; d.paid[g.sup] = +inp.value || 0; totals(); });
+    G.querySelectorAll('[data-gpa]').forEach(b => b.onclick = () => { const g = gs[+b.dataset.gpa]; delete d.paidEdit[g.sup]; delete d.paid[g.sup]; draw(); });
+    G.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { d.items.splice(+b.dataset.del, 1); draw(); });
+    totals();
+  };
+  box.querySelector('#puDef').onchange = e => { d.lastSup = e.target.value; save(); };
   box.querySelector('#puDate').onchange = e => { d.date = e.target.value; save(); };
   itemPicker(box.querySelector('#puAdd'), { filter: p => p.track_stock || p.is_ingredient, onPick: p => {
-    const ex = d.items.find(r => r.product_id === p.id); if (ex) ex.cartons = (+ex.cartons || 0) + 1;
-    else d.items.push({ product_id: p.id, cartons: 1, pieces: 0, carton_cost: r2(+p.cost * (+p.pieces_per_carton || 1)) || null });
-    if (!d.supplier_id && p.supplier_id){ d.supplier_id = p.supplier_id; box.querySelector('#puSup').value = p.supplier_id; }
-    draw(true); } });
+    const sup = p.supplier_id || d.lastSup || '';
+    const ex = d.items.find(r => r.product_id === p.id);
+    if (ex) ex.qty = (+ex.qty || 0) + 1;
+    else { const mode = modesOf(p)[0][0]; d.items.push({ product_id: p.id, sup, mode, qty: 1, cost: unitCost(p, mode) }); }
+    draw(); } });
   box.querySelector('#puSave').onclick = async () => {
-    if (!d.supplier_id || !d.items.length) return toast(L('اختار المورد والأصناف','Pick a supplier and items'), true);
-    const items = d.items.map(r => { const ppc = +prodById(r.product_id)?.pieces_per_carton || 1; return { ...r, line_total: r2((+r.cartons || 0) * (+r.carton_cost || 0) + (+r.pieces || 0) * (+r.carton_cost || 0) / ppc) }; });
-    const { data, error } = await sb.rpc('record_purchase', { p: { supplier_id: d.supplier_id, items, paid: d.paid || 0, staff_id: S.user.id,
-      created_at: d.date && d.date !== localDate() ? new Date(d.date + 'T12:00:00').toISOString() : new Date().toISOString() } });
-    if (error) return toast(error.message, true);
-    logAct('purchase', { supplier: S.suppliers.find(s => s.id === d.supplier_id)?.name, total: data.total });
-    store.set('purDraft', { supplier_id: '', items: [], paid: 0, date: '' }); await refreshData(); toast(`${t('saved')} · ${money(data.total)}`); viewPurchases($('#view'));
+    const gs = groups();
+    if (!gs.length) return toast(L('ضيف أصناف الأول','Add items first'), true);
+    if (gs.some(g => !g.sup)) return toast(L('اختار المورد للأصناف اللي ملهاش مورد','Pick a supplier for the items with none'), true);
+    if (d.items.some(r => !(+r.qty > 0))) return toast(L('في صنف كميته فاضية','An item has no quantity'), true);
+    const btn = box.querySelector('#puSave'); btn.disabled = true;
+    const at = d.date && d.date !== localDate() ? new Date(d.date + 'T12:00:00').toISOString() : new Date().toISOString();
+    let grand = 0;
+    for (const g of gs){
+      const items = g.rows.map(r => { const p = prodById(r.product_id), ppc = +p?.pieces_per_carton || 1, q = +r.qty || 0, c = +r.cost || 0;
+        return r.mode === 'carton' ? { product_id: r.product_id, cartons: q, pieces: 0, carton_cost: c, line_total: r2(q * c) }
+                                   : { product_id: r.product_id, cartons: 0, pieces: q, carton_cost: r2(c * ppc), line_total: r2(q * c) }; });
+      const { data, error } = await sb.rpc('record_purchase', { p: { id: uuid(), supplier_id: g.sup, items, paid: paidOf(g), staff_id: S.user.id, created_at: at } });
+      if (error){ btn.disabled = false; d.items = d.items.filter(r => !gs.slice(0, gs.indexOf(g)).some(x => x.sup === r.sup)); save(); draw(); return toast(error.message, true); }
+      grand += +data.total; logAct('purchase', { supplier: supName(g.sup), total: data.total, paid: paidOf(g) });
+    }
+    store.set('purDraft', { v: 2, date: '', items: [], paid: {}, paidEdit: {}, lastSup: d.lastSup });
+    await refreshData(); toast(`${t('saved')} · ${money(grand)}`); viewPurchases($('#view'));
   };
-  draw(true);
+  draw();
 }
 
 async function purList(box){
