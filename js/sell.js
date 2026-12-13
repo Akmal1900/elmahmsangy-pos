@@ -32,16 +32,20 @@ function viewSell(el, mode){
 
 function visibleProducts(){
   const nq = norm(Till.q);
-  return S.products.filter(p => p.active && !p.is_ingredient &&
+  const list = S.products.filter(p => p.active && !p.is_ingredient &&
     (Till.cat === 'all' || p.category_id === Till.cat) &&
     (!nq || norm(p.name_ar).includes(nq) || norm(p.name_en).includes(nq) || (p.barcode || '').includes(nq) || norm(p.sku).includes(nq)));
+  if (P.sortItems === 'priceUp') list.sort((a, b) => a.price - b.price);
+  else if (P.sortItems === 'priceDown') list.sort((a, b) => b.price - a.price);
+  else if (P.sortItems === 'name') list.sort((a, b) => pName(a).localeCompare(pName(b), 'ar'));
+  return list;
 }
 // Tiles are drawn 60 at a time as you scroll, and each photo loads only when it comes into view,
 // so the All tab opens as fast as a small category.
 let tileList = [], tileShown = 0, tileObs;
 function tileHtml(p){
   const off = tileOffer(p); const low = P.lowBadge && p.track_stock && !p.is_cafe && +p.min_stock > 0 && +p.stock <= +p.min_stock;
-  const ph = P.photos ? `<div class="ph">${p.image_url ? `<img loading="lazy" decoding="async" alt="" src="${esc(p.image_url)}" onload="this.classList.add('ok')" onerror="this.remove()">` : esc(pName(p).slice(0,1))}</div>` : '';
+  const ph = P.photos ? `<div class="ph">${p.image_url ? `<img loading="lazy" decoding="async" draggable="false" alt="" src="${esc(p.image_url)}" onload="this.classList.add('ok')" onerror="this.remove()">` : esc(pName(p).slice(0,1))}</div>` : '';
   return `<button class="tile" data-p="${p.id}">${off ? `<span class="badge">${esc(off)}</span>` : ''}${low ? `<span class="low">${L('قليل','low')}</span>` : ''}
     ${ph}<div class="pr num">${money(p.price)}${p.unit==='kg' ? L(' / كيلو',' / kg') : ''}</div><div class="nm">${esc(pName(p))}</div></button>`;
 }
@@ -65,7 +69,8 @@ function moreTiles(){
     tileObs.observe(sentinel);
   }
 }
-document.addEventListener('click', e => { const tile = e.target.closest('#tiles .tile'); if (tile) pickProduct(prodById(tile.dataset.p)); });
+document.addEventListener('click', e => { const tile = e.target.closest('#tiles .tile'); if (tile){ sound('tap'); pickProduct(prodById(tile.dataset.p)); } });
+document.addEventListener('dragstart', e => { if (e.target.closest && e.target.closest('#tiles, .cart')) e.preventDefault(); });
 
 function scanOrSearch(text){
   const s = text.trim(); if (!s) return;
@@ -155,7 +160,7 @@ function drawCart(){
   const el = $('#cart'); if (!el) return;
   const m = Till.mode;
   let head = '', body = '', foot = '';
-  const today = new Date().toLocaleDateString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { weekday:'long', day:'numeric', month:'long', year:'numeric' });
+  const today = fmtDate(new Date());
   const custLabel = Till.customer ? `${esc(Till.customer.name || Till.customer.phone)} · ${+Till.customer.points} ${t('points')}` : L('عميل عادي','Walk-in customer');
   const headTop = `<div class="row" style="justify-content:space-between"><span class="muted" style="font-size:13px">${today}</span>
       ${P.print === 'ask' ? `<label class="chk"><input type="checkbox" id="prt" ${Till.printThis ? 'checked' : ''}>${t('print')}</label>` : P.print === 'auto' ? `<span class="tag green">${L('طباعة تلقائية','Auto print')}</span>` : ''}</div>
@@ -229,7 +234,7 @@ function drawCart(){
   const up = $('#usePts', el); if (up) up.onchange = () => { Till.usePoints = up.checked; drawCart(); };
   const pr = $('#prt', el); if (pr) pr.onchange = () => { Till.printThis = pr.checked; };
   const hb = $('#holdBtn', el); if (hb) hb.onclick = holdCart;
-  const cl = $('#clrBtn', el); if (cl) cl.onclick = () => { Till.lines = []; Till.paid = null; drawCart(); };
+  const cl = $('#clrBtn', el); if (cl) cl.onclick = async () => { if (P.confirmClear && !(await confirmBox(L('مسح كل الأصناف من السلة؟','Remove everything from the cart?'), L('مسح','Clear')))) return; Till.lines = []; Till.paid = null; drawCart(); };
   const pb = $('#payBtn', el); if (pb) pb.onclick = checkout;
 }
 
@@ -294,8 +299,10 @@ async function checkout(){
     change_due: m === 'sale' && Till.pay === 'cash' && Till.paid != null ? Math.max(0, r2(Till.paid - c.total)) : 0,
     points_earned: pointsEarned, points_used: pointsUsed, items,
   };
+  if (m === 'sale' && Till.pay === 'cash' && P.requirePaid && Till.paid == null){ toast(L('اكتب المبلغ المدفوع الأول','Enter the amount paid first'), true); $('#paidIn')?.focus(); return; }
   if (m === 'sale' && Till.pay === 'cash' && Till.paid != null && Till.paid < c.total){ toast(L('المدفوع أقل من الإجمالي','Paid is less than the total'), true); return; }
   queue({ type:'rpc', name:'record_sale', args:{ p: sale } });
+  sound('sale');
   // local stock + history so the till stays right while offline
   for (const it of items){ const p = prodById(it.product_id); if (p && p.track_stock && !S.recipes.some(r => r.product_id === p.id)) p.stock = r2(+p.stock - it.qty); }
   store.set('products', S.products);

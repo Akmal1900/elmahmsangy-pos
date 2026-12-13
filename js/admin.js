@@ -149,7 +149,7 @@ function editProduct(p, after){
     <label>${L('صورة','Photo')}<input type="file" id="pImg" accept="image/*"></label>${p.image_url ? `<img src="${esc(p.image_url)}" style="max-width:120px;border-radius:8px">` : ''}
     <div class="card" style="padding:12px"><b>${t('options')}</b> <span class="muted">${L('(مثلاً الحجم: صغير +0، كبير +5)','(e.g. Size: Small +0, Large +5)')}</span><div id="pOpts"></div><button class="btn alt sm" id="pOptAdd">+ ${t('add')}</button></div>
     <div class="card" style="padding:12px"><b>${L('الوصفة (للمشروبات)','Recipe (drinks)')}</b> <span class="muted">${L('كل كوباية بتستهلك كام من كل خامة','How much of each ingredient one drink uses')}</span><div id="pRec"></div>
-      <div class="row"><input id="pRecAdd" list="pRecDl" placeholder="${L('أضف خامة','Add ingredient')}" class="grow"><datalist id="pRecDl">${S.products.filter(x => x.is_ingredient || x.track_stock).map(x => `<option value="${esc(x.name_ar)}">`).join('')}</datalist></div>
+      <div class="row"><input id="pRecAdd" placeholder="${L('أضف خامة','Add ingredient')}" class="grow"></div>
       <div class="muted" id="pRecCost"></div></div>
     <div class="foot">${p.id ? `<button class="btn alt" id="pHist">${L('تاريخ الأسعار','Price history')}</button>` : ''}<button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`, { wide: true });
   const E = s => m.el.querySelector(s);
@@ -170,7 +170,7 @@ function editProduct(p, after){
     $$('[data-rd]', E('#pRec')).forEach(b => b.onclick = () => { rec.splice(+b.dataset.rd, 1); drawRec(); });
   };
   E('#pOptAdd').onclick = () => { opts.push({ group_name: opts.at(-1)?.group_name || L('الحجم','Size'), name:'', price_delta:0 }); drawOpts(); };
-  E('#pRecAdd').onkeydown = e => { if (e.key !== 'Enter') return; const ing = S.products.find(x => x.name_ar === e.target.value.trim()); if (!ing) return; rec.push({ ingredient_id: ing.id, qty: ing.unit === 'kg' ? 0.01 : 1 }); e.target.value = ''; drawRec(); };
+  itemPicker(E('#pRecAdd'), { filter: x => x.id !== p.id, onPick: ing => { rec.push({ ingredient_id: ing.id, qty: ing.unit === 'kg' ? 0.01 : 1 }); drawRec(); } });
   drawOpts(); drawRec();
   if (p.id) E('#pHist').onclick = async () => {
     const { data } = await sb.from('price_history').select('*').eq('product_id', p.id).order('changed_at', { ascending:false }).limit(30);
@@ -287,8 +287,8 @@ function viewOffers(el){
       <label id="oBL">${L('اشتري','Buy')}<input id="oB" type="number" value="${o.buy_qty || 2}"></label><label id="oGL">${L('واخد مجاناً','Get free')}<input id="oG" type="number" value="${o.get_qty || 1}"></label></div>
       <div id="oTgt"><label>${L('على','Applies to')}<select id="oT"><option value="all">${L('كل الأصناف','All items')}</option><option value="category">${L('أقسام','Categories')}</option><option value="product">${L('أصناف معينة','Chosen items')}</option></select></label>
         <div id="oTL" class="opt-group" style="margin-top:6px;max-height:180px;overflow:auto"></div>
-        <input id="oTA" list="oDl" placeholder="${L('أضف صنف','Add item')}" style="margin-top:6px"><datalist id="oDl">${S.products.map(p => `<option value="${esc(p.name_ar)}">`).join('')}</datalist></div>
-      <div id="oBun"><b>${L('محتوى الكومبو','Bundle contents')}</b><div id="oBunL"></div><input id="oBunA" list="oDl" placeholder="${L('أضف صنف للكومبو','Add item to bundle')}"></div>
+        <input id="oTA" placeholder="${L('أضف صنف','Add item')}" style="margin-top:6px"></div>
+      <div id="oBun"><b>${L('محتوى الكومبو','Bundle contents')}</b><div id="oBunL"></div><input id="oBunA" placeholder="${L('أضف صنف للكومبو','Add item to bundle')}"></div>
       <div class="grid2"><label>${L('يبدأ','Starts')}<input id="oS" type="datetime-local" value="${dt(o.starts_at)}"></label><label>${L('ينتهي','Ends')}<input id="oE" type="datetime-local" value="${dt(o.ends_at)}"></label></div>
       <div><div class="muted">${L('أيام محددة (فاضي = كل يوم)','Only on these days (none = every day)')}</div><div class="opt-group" id="oD">${days.map((d, i) => `<button data-d="${i}">${d}</button>`).join('')}</div></div>
       <label class="row"><input type="checkbox" id="oA" ${o.active ? 'checked' : ''} style="width:auto;min-height:0">${L('مفعّل','Active')}</label>
@@ -313,8 +313,8 @@ function viewOffers(el){
       $$('[data-d]', m.el).forEach(b => b.classList.toggle('on', (o.weekdays || []).includes(+b.dataset.d)));
     };
     E('#oK').onchange = paint; E('#oT').onchange = () => { o.target_ids = []; paint(); };
-    E('#oTA').onkeydown = e => { if (e.key !== 'Enter') return; const p = S.products.find(x => x.name_ar === e.target.value.trim()); if (p && !o.target_ids.includes(p.id)) o.target_ids.push(p.id); e.target.value = ''; paint(); };
-    E('#oBunA').onkeydown = e => { if (e.key !== 'Enter') return; const p = S.products.find(x => x.name_ar === e.target.value.trim()); if (p) (o.bundle ||= []).push({ product_id: p.id, qty: 1 }); e.target.value = ''; paint(); };
+    itemPicker(E('#oTA'), { filter: x => !x.is_ingredient, onPick: p => { if (!o.target_ids.includes(p.id)) o.target_ids.push(p.id); paint(); } });
+    itemPicker(E('#oBunA'), { filter: x => !x.is_ingredient, onPick: p => { const ex = (o.bundle ||= []).find(b => b.product_id === p.id); if (ex) ex.qty++; else o.bundle.push({ product_id: p.id, qty: 1 }); paint(); } });
     $$('[data-d]', m.el).forEach(b => b.onclick = () => { const d = +b.dataset.d; o.weekdays ||= []; const i = o.weekdays.indexOf(d); i < 0 ? o.weekdays.push(d) : o.weekdays.splice(i, 1); paint(); });
     E('[data-x]').onclick = () => m.close();
     if (o.id) E('#oDel').onclick = async () => { if (!(await confirmBox(L('حذف العرض؟','Delete this offer?'), t('del')))) return; await sb.from('offers').delete().eq('id', o.id); logAct('offer_delete', { name: o.name }); await refreshData(); m.close(); viewOffers(el); };
@@ -406,6 +406,8 @@ async function viewStaff(el){
 const SET_ICON = {
   look: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   print: '<path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/>',
+  sound: '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   sell: '<path d="M3 4h2l2.4 10.2a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 7H6"/><circle cx="9" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/>',
   cash: '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>',
   device: '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
@@ -416,7 +418,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '8';
+const APP_VERSION = '9';
 
 function viewSettings(el){
   el.className = 'view';
@@ -428,7 +430,13 @@ function viewSettings(el){
     ${setRow(L('اللغة','Language'), '', `<div class="seg3"><button data-lang="ar" class="${LANG==='ar'?'on':''}">عربي</button><button data-lang="en" class="${LANG==='en'?'on':''}">English</button></div>`)}
     ${till ? setRow(L('حجم الأصناف','Item tile size'), '', segP('tile', [['s', L('صغير','Small')], ['m', L('وسط','Medium')], ['l', L('كبير','Large')]]))
       + setRow(L('صور الأصناف','Item photos'), L('اقفلها لو الجهاز بطيء','Turn off on a slow device'), swP('photos'))
-      + setRow(L('علامة "قليل" على الأصناف','"Low" badge on items'), L('شغّلها بعد الجرد','Turn on after a stock count'), swP('lowBadge')) : ''}
+      + setRow(L('علامة "قليل" على الأصناف','"Low" badge on items'), L('شغّلها بعد الجرد','Turn on after a stock count'), swP('lowBadge'))
+      + setRow(L('ترتيب الأصناف','Sort items'), '', segP('sortItems', [['default', L('زي ما هي','As set')], ['name', L('بالاسم','Name')], ['priceUp', L('الأرخص','Cheapest')], ['priceDown', L('الأغلى','Priciest')]])) : ''}
+  </div>`);
+  cards.push(`<div class="card"><h3>${setIcon('clock')}${L('التاريخ والوقت','Date & time')}</h3>
+    ${setRow(L('ساعة فوق','Clock on top'), '', swP('clock'))}
+    ${setRow(L('نظام الساعة','Clock style'), fmtTime(new Date()), segP('h24', [[false, L('12 ساعة','12-hour')], [true, L('24 ساعة','24-hour')]]))}
+    ${setRow(L('شكل التاريخ','Date style'), fmtDate(new Date()), segP('dateStyle', [['long', L('طويل','Long')], ['short', L('أرقام','Numbers')]]))}
   </div>`);
   if (till){
     cards.push(`<div class="card"><h3>${setIcon('print')}${L('الطابعة','Printer')}</h3>
@@ -444,8 +452,14 @@ function viewSettings(el){
     cards.push(`<div class="card"><h3>${setIcon('sell')}${L('البيع','Selling')}</h3>
       ${setRow(L('طريقة الدفع الافتراضية','Default payment'), '', segP('payDefault', [['cash', t('cash')], ['instapay', t('instapay')]]))}
       ${setRow(L('أزرار الفلوس السريعة','Quick cash buttons'), L('أرقام بينها فاصلة','Numbers with commas'), `<input id="quickIn" value="${esc(P.quick.join(','))}" dir="ltr" style="width:150px">`)}
-      ${setRow(L('صوت عند مسح الباركود','Beep on scan'), '', swP('beep'))}
       ${setRow(L('يرجع للبحث بعد البيع','Back to search after a sale'), '', swP('focusAfterSale'))}
+      ${setRow(L('تأكيد قبل مسح السلة','Confirm before clearing the cart'), '', swP('confirmClear'))}
+      ${setRow(L('لازم يكتب المبلغ المدفوع (كاش)','Amount paid required (cash)'), L('عشان الباقي يتحسب دايماً','So change is always worked out'), swP('requirePaid'))}
+    </div>`);
+    cards.push(`<div class="card"><h3>${setIcon('sound')}${L('الأصوات','Sounds')}</h3>
+      ${setRow(L('صوت عند الضغط على صنف','Sound when tapping an item'), '', swP('tapSound') + ` <button class="btn alt sm" data-try="tap">▶</button>`)}
+      ${setRow(L('صوت عند مسح الباركود','Beep on scan'), '', swP('beep') + ` <button class="btn alt sm" data-try="beep">▶</button>`)}
+      ${setRow(L('صوت عند حفظ البيع','Sound when a sale is saved'), '', swP('saleSound') + ` <button class="btn alt sm" data-try="sale">▶</button>`)}
     </div>`);
     cards.push(`<div class="card"><h3>${setIcon('cash')}${L('الدرج: مصروف أو إيراد','Drawer: expense or income')}</h3>
       <div class="row"><div class="seg3"><button data-ck="expense" class="on">${t('expense')}</button><button data-ck="income">${t('income')}</button></div>
@@ -475,8 +489,9 @@ function viewSettings(el){
   el.innerHTML = `<div class="settings">${cards.join('')}</div>`;
 
   // events
-  $$('[data-pk]', el).forEach(b => b.onclick = () => { const k = b.dataset.pk, v = b.dataset.pv; P[k] = typeof PREFS_DEF[k] === 'number' ? +v : v; savePrefs(); viewSettings(el); });
-  $$('[data-sw]', el).forEach(i => i.onchange = () => { P[i.dataset.sw] = i.checked; savePrefs(); });
+  $$('[data-pk]', el).forEach(b => b.onclick = () => { const k = b.dataset.pk, v = b.dataset.pv; P[k] = typeof PREFS_DEF[k] === 'number' ? +v : typeof PREFS_DEF[k] === 'boolean' ? v === 'true' : v; savePrefs(); if (k === 'h24') tickClock(); viewSettings(el); });
+  $$('[data-try]', el).forEach(b => b.onclick = () => { const k = b.dataset.try; const save = { ...P }; P.tapSound = P.saleSound = P.beep = true; k === 'beep' ? beep(true) : sound(k); Object.assign(P, save); });
+  $$('[data-sw]', el).forEach(i => i.onchange = () => { P[i.dataset.sw] = i.checked; savePrefs(); if (i.dataset.sw === 'clock') renderShell('settings'); });
   $$('[data-lang]', el).forEach(b => b.onclick = () => { setLang(b.dataset.lang); renderShell('settings'); });
   $('#seSync').onclick = async () => { await syncNow($('#syncBtn')); viewSettings(el); };
   $('#seOut').onclick = signOutNow;

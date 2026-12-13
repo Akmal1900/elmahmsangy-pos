@@ -52,7 +52,7 @@ const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xx
 const localDate = (d = new Date()) => { const z = n => String(n).padStart(2,'0'); return `${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}`; };
 const startOfDay = d => { const x = new Date(d); x.setHours(0,0,0,0); return x; };
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
-const timeFmt = iso => new Date(iso).toLocaleString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { dateStyle:'short', timeStyle:'short' });
+const timeFmt = iso => new Date(iso).toLocaleString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { day:'2-digit', month:'2-digit', year:'numeric', hour:'numeric', minute:'2-digit', hour12: !(typeof P !== 'undefined' && P.h24) });
 // Arabic-friendly search: ignore hamza forms, taa marbuta, alef maqsura, diacritics, case.
 const norm = s => String(s || '').toLowerCase()
   .replace(/[ً-ْـ]/g,'').replace(/[أإآٱ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/ؤ/g,'و').replace(/ئ/g,'ي')
@@ -127,7 +127,8 @@ const S = {   // app state
 };
 /* ---------- this device's settings ---------- */
 const PREFS_DEF = { theme:'light', tile:'m', photos:true, lowBadge:false, print:'ask', paper:80, copies:1, printLogoName:true,
-  payDefault:'cash', quick:[20,50,100,200], beep:true, focusAfterSale:true };
+  payDefault:'cash', quick:[20,50,100,200], beep:true, focusAfterSale:true,
+  tapSound:true, saleSound:true, clock:true, h24:false, dateStyle:'long', sortItems:'default', confirmClear:true, requirePaid:false };
 let P = { ...PREFS_DEF, ...store.get('prefs', {}) };
 function savePrefs(){ store.set('prefs', P); applyPrefs(); }
 function applyPrefs(){
@@ -138,10 +139,46 @@ function applyPrefs(){
 }
 applyPrefs();
 let beepCtx;
-function beep(ok = true){
-  if (!P.beep) return;
-  try { beepCtx ||= new AudioContext(); const o = beepCtx.createOscillator(), g = beepCtx.createGain();
-    o.frequency.value = ok ? 1250 : 300; g.gain.value = 0.08; o.connect(g); g.connect(beepCtx.destination); o.start(); o.stop(beepCtx.currentTime + (ok ? 0.07 : 0.25)); } catch {}
+function tone(freq, dur, vol = 0.08, at = 0, type = 'sine'){
+  try { beepCtx ||= new AudioContext(); const t0 = beepCtx.currentTime + at, o = beepCtx.createOscillator(), g = beepCtx.createGain();
+    o.type = type; o.frequency.value = freq; g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g); g.connect(beepCtx.destination); o.start(t0); o.stop(t0 + dur + 0.02); } catch {}
+}
+function beep(ok = true){ if (!P.beep) return; ok ? tone(1250, 0.08) : tone(260, 0.3, 0.1, 0, 'square'); }
+function sound(kind){
+  if (kind === 'tap' && P.tapSound) tone(700, 0.04, 0.05, 0, 'triangle');
+  if (kind === 'sale' && P.saleSound){ tone(880, 0.12, 0.08); tone(1320, 0.22, 0.08, 0.1); }
+}
+const fmtTime = d => new Date(d).toLocaleTimeString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { hour:'numeric', minute:'2-digit', hour12: !P.h24 });
+const fmtDate = d => new Date(d).toLocaleDateString(LANG === 'ar' ? 'ar-EG' : 'en-GB', P.dateStyle === 'long' ? { weekday:'long', day:'numeric', month:'long', year:'numeric' } : { day:'2-digit', month:'2-digit', year:'numeric' });
+
+/* Search box that drops down matching items; click or Enter adds one. A scanned barcode adds its item at once. */
+function itemPicker(input, { filter = () => true, onPick, keep = false }){
+  input.removeAttribute('list'); input.autocomplete = 'off';
+  const wrap = document.createElement('div'); wrap.className = 'picker'; input.parentNode.insertBefore(wrap, input); wrap.appendChild(input);
+  const list = document.createElement('div'); list.className = 'pick-list'; list.hidden = true; wrap.appendChild(list);
+  let items = [], idx = 0;
+  const render = () => {
+    list.innerHTML = items.length ? items.map((p, i) => `<div class="pick-item ${i === idx ? 'on' : ''}" data-i="${i}"><span>${esc(pName(p))}</span><span class="muted num">${money(p.price)}${p.track_stock ? ' · ' + L('مخزون ','stock ') + r2(p.stock) : ''}</span></div>`).join('')
+      : `<div class="pick-item muted">${L('مفيش صنف بالاسم ده','No item matches')}</div>`;
+    list.hidden = false;
+    list.querySelectorAll('[data-i]').forEach(el => el.onmousedown = e => { e.preventDefault(); pick(items[+el.dataset.i]); });
+  };
+  const show = () => {
+    const raw = input.value.trim(), q = norm(raw); if (!q){ list.hidden = true; return; }
+    items = S.products.filter(p => filter(p) && (norm(p.name_ar).includes(q) || norm(p.name_en).includes(q) || (p.barcode || '').includes(raw) || norm(p.sku).includes(q))).slice(0, 12);
+    idx = 0; render();
+  };
+  const pick = p => { if (!p) return; list.hidden = true; input.value = keep ? p.name_ar : ''; sound('tap'); onPick(p); };
+  input.addEventListener('input', show);
+  input.addEventListener('focus', () => input.value && show());
+  input.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown'){ idx = Math.min(idx + 1, items.length - 1); render(); e.preventDefault(); }
+    else if (e.key === 'ArrowUp'){ idx = Math.max(idx - 1, 0); render(); e.preventDefault(); }
+    else if (e.key === 'Enter'){ e.preventDefault(); const raw = input.value.trim(); const exact = S.products.find(p => filter(p) && ((p.barcode && p.barcode === raw) || p.name_ar === raw)); if (!exact && !items.length) show(); pick(exact || items[idx]); }
+    else if (e.key === 'Escape') list.hidden = true;
+  });
+  input.addEventListener('blur', () => setTimeout(() => list.hidden = true, 150));
 }
 async function syncNow(btn){
   btn && btn.classList.add('spin');

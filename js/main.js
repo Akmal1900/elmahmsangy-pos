@@ -35,6 +35,8 @@ const ICON = {
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
 };
 const svgIcon = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
+function tickClock(){ const c = $('#clock'); if (c) c.textContent = `${fmtTime(new Date())} · ${new Date().toLocaleDateString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { day:'numeric', month:'short' })}`; }
+setInterval(tickClock, 20000);
 let current = MODE === 'till' ? 'sell' : 'reports';
 function go(name){ current = name; renderShell(name); }
 function renderShell(name = current){
@@ -44,13 +46,13 @@ function renderShell(name = current){
   $('#app').innerHTML = `<div class="shell"><div class="topbar">
     ${allowed.map(k => `<button class="tool ${k === name ? 'on' : ''}" data-v="${k}">${svgIcon(k)}<span>${t(k)}</span></button>`).join('')}
     <button class="tool" id="syncBtn" title="${L('مزامنة','Sync')}">${svgIcon('sync')}<span>${L('مزامنة','Sync')}</span></button>
-    <span class="sp"></span><div class="status"><b style="color:var(--ink)">${MODE === 'till' ? L('الكاشير','Till') : L('الإدارة','Manager')}</b><span id="netPill"></span><span>${esc(S.user.name)}${S.device ? ' · ' + esc(S.device) : ''}</span></div>
+    <span class="sp"></span><div class="status">${P.clock ? `<b id="clock" class="num" style="color:var(--ink);font-size:13px"></b>` : ''}<b style="color:var(--ink)">${MODE === 'till' ? L('الكاشير','Till') : L('الإدارة','Manager')}</b><span id="netPill"></span><span>${esc(S.user.name)}${S.device ? ' · ' + esc(S.device) : ''}</span></div>
     <button class="tool end" id="lockBtn">${svgIcon('lock')}<span>${t('lock')}</span></button></div>
     <div id="view" class="view"></div></div>`;
   $$('.tool[data-v]').forEach(b => b.onclick = () => go(b.dataset.v));
   $('#lockBtn').onclick = signOutNow;
   $('#syncBtn').onclick = e => syncNow(e.currentTarget);
-  updateNetPill();
+  updateNetPill(); tickClock();
   VIEWS[name].fn($('#view'));
 }
 

@@ -50,15 +50,13 @@ function stockCount(box){
     $$('[data-c]', box).forEach(i => i.onchange = () => { counts[i.dataset.c] = +i.value; store.set('countDraft', counts); draw(); });
     $$('[data-x]', box).forEach(b => b.onclick = () => { delete counts[b.dataset.x]; store.set('countDraft', counts); draw(); });
   };
-  box.innerHTML = `<div class="row" style="margin-bottom:10px"><input id="cnQ" placeholder="${t('search')}" class="grow" list="cnDl"><datalist id="cnDl">${S.products.filter(p => p.track_stock).map(p => `<option value="${esc(p.name_ar)}">`).join('')}</datalist>
+  box.innerHTML = `<div class="row" style="margin-bottom:10px"><input id="cnQ" placeholder="${t('search')}" class="grow">
     <button class="btn ok" id="cnSave">${L('حفظ الجرد','Save count')}</button></div><div id="cnList" class="scroll"></div>`;
   const q = box.querySelector('#cnQ');
-  q.onkeydown = async e => {
-    if (e.key !== 'Enter') return;
-    const s = q.value.trim(); const p = S.products.find(x => x.barcode === s || x.name_ar === s || x.sku === s); if (!p) return toast(L('مش موجود','Not found'), true);
+  itemPicker(q, { filter: p => p.track_stock || p.is_ingredient, onPick: async p => {
     const n = await askNumber(`${pName(p)} — ${t('counted')}`, { value: counts[p.id] ?? '' }); if (n == null) return;
-    counts[p.id] = n; store.set('countDraft', counts); q.value = ''; draw(); q.focus();
-  };
+    counts[p.id] = n; store.set('countDraft', counts); draw(); q.focus();
+  } });
   box.querySelector('#cnSave').onclick = async () => {
     const items = Object.entries(counts).map(([product_id, counted]) => ({ product_id, counted }));
     if (!items.length) return;
@@ -72,16 +70,18 @@ function stockCount(box){
 
 function stockWaste(box){
   box.innerHTML = `<div class="card" style="max-width:560px;display:grid;gap:10px"><h3>${L('تسجيل هالك (مكسور، منتهي، اتاكل)','Record wastage (broken, expired, eaten)')}</h3>
-    <label>${t('name')}<input id="wsP" list="wsDl" placeholder="${t('search')}"><datalist id="wsDl">${S.products.filter(p => p.track_stock).map(p => `<option value="${esc(p.name_ar)}">`).join('')}</datalist></label>
+    <label>${t('name')}<input id="wsP" placeholder="${t('search')}"></label>
     <label>${L('الكمية','Quantity')}<input id="wsQ" type="number" step="any" value="1"></label>
     <label>${t('reason')}<select id="wsR"><option>${L('منتهي الصلاحية','Expired')}</option><option>${L('مكسور / تالف','Broken / damaged')}</option><option>${L('اتاكل / استهلاك','Eaten / used')}</option><option>${L('أخرى','Other')}</option></select></label>
     <button class="btn" id="wsSave">${t('save')}</button></div><div class="section" id="wsHist" style="margin-top:16px"></div>`;
+  let wsPick = null;
+  itemPicker(box.querySelector('#wsP'), { filter: p => p.track_stock || p.is_ingredient, keep: true, onPick: p => { wsPick = p; box.querySelector('#wsQ').focus(); } });
   box.querySelector('#wsSave').onclick = () => {
-    const name = box.querySelector('#wsP').value.trim(); const p = S.products.find(x => x.name_ar === name || x.barcode === name);
+    const p = wsPick && box.querySelector('#wsP').value.trim() === wsPick.name_ar ? wsPick : null;
     const q = +box.querySelector('#wsQ').value; if (!p || !(q > 0)) return toast(L('اختار الصنف والكمية','Pick an item and quantity'), true);
     queue({ type:'insert', table:'stock_moves', row:{ product_id: p.id, qty_change: -q, reason:'waste', unit_cost: +p.cost, note: box.querySelector('#wsR').value, staff_id: S.user.id } });
     p.stock = r2(p.stock - q); store.set('products', S.products); logAct('waste', { item: p.name_ar, qty: q, cost: r2(q * p.cost) });
-    toast(`${t('saved')} · ${L('خسارة','loss')} ${money(q * p.cost)}`); box.querySelector('#wsP').value = ''; loadWasteHist();
+    toast(`${t('saved')} · ${L('خسارة','loss')} ${money(q * p.cost)}`); box.querySelector('#wsP').value = ''; wsPick = null; loadWasteHist();
   };
   const loadWasteHist = async () => {
     const since = addDays(new Date(), -30).toISOString();
@@ -180,25 +180,31 @@ function purNew(box){
   const d = store.get('purDraft', { supplier_id: '', items: [], paid: 0 });
   const total = () => r2(d.items.reduce((a, r) => a + (+r.cartons || 0) * (+r.carton_cost || 0) + (+r.pieces || 0) * ((+r.carton_cost || 0) / (+prodById(r.product_id)?.pieces_per_carton || 1)), 0));
   box.innerHTML = `<div class="row" style="margin-bottom:10px"><label class="grow">${t('supplier')}<select id="puSup"><option value="">—</option>${S.suppliers.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>
-    <label class="grow">${L('أضف صنف','Add item')}<input id="puAdd" list="puDl" placeholder="${t('search')}"><datalist id="puDl">${S.products.filter(p => p.track_stock || p.is_ingredient).map(p => `<option value="${esc(p.name_ar)}">`).join('')}</datalist></label></div>
+    <label class="grow">${L('أضف صنف','Add item')}<input id="puAdd" placeholder="${t('search')}"></label></div>
     <div id="puRows" class="scroll"></div>
     <div class="row" style="margin-top:12px"><div class="tot big grow"><span>${t('total')}</span><span class="num" id="puTot"></span></div>
-    <label style="width:180px">${L('اتدفع دلوقتي','Paid now')}<input id="puPaid" type="number" value="${d.paid || 0}"></label>
+    <label style="width:170px">${L('تاريخ الاستلام','Delivery date')}<input id="puDate" type="date" value="${d.date || localDate()}"></label>
+    <label style="width:170px">${L('اتدفع دلوقتي','Paid now')}<input id="puPaid" type="number" value="${d.paid || 0}"></label>
     <button class="btn ok" id="puSave" style="align-self:end">${L('حفظ الاستلام','Save delivery')}</button></div>`;
   box.querySelector('#puSup').value = d.supplier_id;
   const save = () => store.set('purDraft', d);
   const draw = full => { if (full) itemPickerRows(box.querySelector('#puRows'), d.items, [{ key:'cartons', label:t('cartons') }, { key:'pieces', label:L('قطع زيادة','Loose pieces') }, { key:'carton_cost', label:L('سعر الكرتونة','Carton cost') }], draw); box.querySelector('#puTot').textContent = money(total()); save(); };
   box.querySelector('#puSup').onchange = e => { d.supplier_id = e.target.value; save(); };
   box.querySelector('#puPaid').oninput = e => { d.paid = +e.target.value; save(); };
-  box.querySelector('#puAdd').onkeydown = e => { if (e.key !== 'Enter') return; const s = e.target.value.trim(); const p = S.products.find(x => x.name_ar === s || x.barcode === s); if (!p) return toast(L('مش موجود','Not found'), true);
-    d.items.push({ product_id: p.id, cartons: 1, pieces: 0, carton_cost: r2(+p.cost * (+p.pieces_per_carton || 1)) || null }); e.target.value = ''; draw(true); };
+  box.querySelector('#puDate').onchange = e => { d.date = e.target.value; save(); };
+  itemPicker(box.querySelector('#puAdd'), { filter: p => p.track_stock || p.is_ingredient, onPick: p => {
+    const ex = d.items.find(r => r.product_id === p.id); if (ex) ex.cartons = (+ex.cartons || 0) + 1;
+    else d.items.push({ product_id: p.id, cartons: 1, pieces: 0, carton_cost: r2(+p.cost * (+p.pieces_per_carton || 1)) || null });
+    if (!d.supplier_id && p.supplier_id){ d.supplier_id = p.supplier_id; box.querySelector('#puSup').value = p.supplier_id; }
+    draw(true); } });
   box.querySelector('#puSave').onclick = async () => {
     if (!d.supplier_id || !d.items.length) return toast(L('اختار المورد والأصناف','Pick a supplier and items'), true);
     const items = d.items.map(r => { const ppc = +prodById(r.product_id)?.pieces_per_carton || 1; return { ...r, line_total: r2((+r.cartons || 0) * (+r.carton_cost || 0) + (+r.pieces || 0) * (+r.carton_cost || 0) / ppc) }; });
-    const { data, error } = await sb.rpc('record_purchase', { p: { supplier_id: d.supplier_id, items, paid: d.paid || 0, staff_id: S.user.id } });
+    const { data, error } = await sb.rpc('record_purchase', { p: { supplier_id: d.supplier_id, items, paid: d.paid || 0, staff_id: S.user.id,
+      created_at: d.date && d.date !== localDate() ? new Date(d.date + 'T12:00:00').toISOString() : new Date().toISOString() } });
     if (error) return toast(error.message, true);
     logAct('purchase', { supplier: S.suppliers.find(s => s.id === d.supplier_id)?.name, total: data.total });
-    store.set('purDraft', { supplier_id: '', items: [], paid: 0 }); await refreshData(); toast(`${t('saved')} · ${money(data.total)}`); viewPurchases($('#view'));
+    store.set('purDraft', { supplier_id: '', items: [], paid: 0, date: '' }); await refreshData(); toast(`${t('saved')} · ${money(data.total)}`); viewPurchases($('#view'));
   };
   draw(true);
 }
@@ -237,14 +243,15 @@ function supReturn(box){
   const d = { supplier_id: '', items: [] };
   box.innerHTML = `<p class="muted">${L('بضاعة منتهية أو تالفة راجعة للمورد: بتطلع من المخزون وبتتخصم من حسابه.','Expired or damaged goods going back: they leave stock and come off what you owe.')}</p>
     <div class="row" style="margin-bottom:10px"><label class="grow">${t('supplier')}<select id="srSup"><option value="">—</option>${S.suppliers.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>
-    <label class="grow">${L('أضف صنف','Add item')}<input id="srAdd" list="srDl"><datalist id="srDl">${S.products.filter(p => p.track_stock).map(p => `<option value="${esc(p.name_ar)}">`).join('')}</datalist></label></div>
+    <label class="grow">${L('أضف صنف','Add item')}<input id="srAdd"></label></div>
     <div id="srRows"></div><div class="row" style="margin-top:12px"><label style="width:200px">${L('الخصم من الحساب','Credit')}<input id="srCredit" type="number"></label>
     <button class="btn ok" id="srSave" style="align-self:end">${t('save')}</button></div>`;
   const credit = () => r2(d.items.reduce((a, r) => a + (+r.qty || 0) * (+r.unit_cost || 0), 0));
   const draw = full => { if (full) itemPickerRows(box.querySelector('#srRows'), d.items, [{ key:'qty', label:L('الكمية (قطع)','Qty (pieces)') }, { key:'unit_cost', label:L('تكلفة القطعة','Cost per piece') }], draw); box.querySelector('#srCredit').value = credit(); };
   box.querySelector('#srSup').onchange = e => d.supplier_id = e.target.value;
-  box.querySelector('#srAdd').onkeydown = e => { if (e.key !== 'Enter') return; const p = S.products.find(x => x.name_ar === e.target.value.trim() || x.barcode === e.target.value.trim()); if (!p) return;
-    d.items.push({ product_id: p.id, qty: 1, unit_cost: +p.cost }); if (!d.supplier_id && p.supplier_id){ d.supplier_id = p.supplier_id; box.querySelector('#srSup').value = p.supplier_id; } e.target.value = ''; draw(true); };
+  itemPicker(box.querySelector('#srAdd'), { filter: p => p.track_stock, onPick: p => {
+    const ex = d.items.find(r => r.product_id === p.id); if (ex) ex.qty = (+ex.qty || 0) + 1; else d.items.push({ product_id: p.id, qty: 1, unit_cost: +p.cost });
+    if (!d.supplier_id && p.supplier_id){ d.supplier_id = p.supplier_id; box.querySelector('#srSup').value = p.supplier_id; } draw(true); } });
   box.querySelector('#srSave').onclick = async () => {
     if (!d.supplier_id || !d.items.length) return toast(L('اختار المورد والأصناف','Pick a supplier and items'), true);
     const { error } = await sb.rpc('record_supplier_return', { p: { supplier_id: d.supplier_id, items: d.items, credit: +box.querySelector('#srCredit').value || 0, note: 'return to supplier' } });
