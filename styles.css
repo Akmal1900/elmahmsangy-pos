@@ -242,3 +242,13 @@ tr.click{cursor:pointer} tr.click:hover{background:var(--hover)}
 .tile,.tile *{-webkit-user-drag:none;user-select:none;-webkit-user-select:none}
 .tile img{pointer-events:none}
 .add-cash{margin:10px 0}.add-cash h3{margin:0 0 8px;font-size:15px}
+
+.pu-group{margin-bottom:12px;padding:0;overflow:hidden}
+.pu-group.warn{border-color:#e0a030}
+.pu-ghead{display:flex;align-items:flex-end;gap:12px;padding:10px 12px;background:var(--soft);border-bottom:1px solid var(--line2)}
+.pu-ghead label{width:280px}
+.pu-gtot{font-size:15px}.pu-gtot b{font-size:18px;margin-inline-start:6px}
+.pu-group table{width:100%}.pu-group td input{width:100%;max-width:130px}
+.pu-gfoot{display:flex;align-items:flex-end;gap:10px;padding:10px 12px;border-top:1px solid var(--line2)}
+.pu-gfoot label{width:180px}
+.pu-foot{margin-top:12px;align-items:center}
