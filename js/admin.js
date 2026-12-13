@@ -403,35 +403,107 @@ async function viewStaff(el){
 }
 
 /* ---------- Settings ---------- */
+const SET_ICON = {
+  look: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  print: '<path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/>',
+  sell: '<path d="M3 4h2l2.4 10.2a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 7H6"/><circle cx="9" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/>',
+  cash: '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>',
+  device: '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  store: '<path d="M3 9l1.5-5h15L21 9"/><path d="M4 9v11h16V9"/><path d="M3 9h18"/><path d="M9 20v-6h6v6"/>',
+  star: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
+};
+const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
+const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
+const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
+const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
+const APP_VERSION = '5';
+
 function viewSettings(el){
   el.className = 'view';
-  const st = S.settings.store || {}, loy = S.settings.loyalty || {};
-  el.innerHTML = `<div class="grid2">
-    <div class="card" style="display:grid;gap:10px"><h3>${L('هذا الجهاز','This till')}</h3>
-      <label>${t('device')}<input id="seDev" value="${esc(S.device)}"></label>
-      <button class="btn alt" id="seLang">${t('lang')}</button>
-      <button class="btn alt" id="seSync">${t('sync')} (${outbox.length} ${t('pending')})</button>
-      <button class="btn danger" id="seOut">${t('logout')}</button></div>
-    ${isOwner() && MODE === 'manager' ? `<div class="card" style="display:grid;gap:10px"><h3>${L('المحل والإيصال','Store & receipt')}</h3>
+  const till = MODE === 'till', st = S.settings.store || {}, loy = S.settings.loyalty || {};
+  const pending = outbox.length, last = store.get('lastSync', null);
+  const cards = [];
+  cards.push(`<div class="card"><h3>${setIcon('look')}${L('الشكل','Appearance')}</h3>
+    ${setRow(L('الوضع','Theme'), '', segP('theme', [['light', L('فاتح','Light')], ['dark', L('غامق','Dark')], ['system', L('تلقائي','Auto')]]))}
+    ${setRow(L('اللغة','Language'), '', `<div class="seg3"><button data-lang="ar" class="${LANG==='ar'?'on':''}">عربي</button><button data-lang="en" class="${LANG==='en'?'on':''}">English</button></div>`)}
+    ${till ? setRow(L('حجم الأصناف','Item tile size'), '', segP('tile', [['s', L('صغير','Small')], ['m', L('وسط','Medium')], ['l', L('كبير','Large')]]))
+      + setRow(L('صور الأصناف','Item photos'), L('اقفلها لو الجهاز بطيء','Turn off on a slow device'), swP('photos'))
+      + setRow(L('علامة "قليل" على الأصناف','"Low" badge on items'), L('شغّلها بعد الجرد','Turn on after a stock count'), swP('lowBadge')) : ''}
+  </div>`);
+  if (till){
+    cards.push(`<div class="card"><h3>${setIcon('print')}${L('الطابعة','Printer')}</h3>
+      ${setRow(L('طباعة الإيصال','Print receipts'), '', segP('print', [['off', L('لا','Off')], ['ask', L('أختار كل مرة','Ask')], ['auto', L('كل بيعة','Every sale')]]))}
+      ${setRow(L('عرض الورق','Paper width'), '', segP('paper', [[58, '58 mm'], [80, '80 mm']]))}
+      ${setRow(L('عدد النسخ','Copies'), '', segP('copies', [[1, '1'], [2, '2'], [3, '3']]))}
+      ${setRow(L('اسم المحل أعلى الإيصال','Store name on top'), '', swP('printLogoName'))}
+      ${setRow(L('تجربة','Test'), L('يطبع إيصال تجربة','Prints a sample receipt'), `<button class="btn alt sm" id="testPrint">${L('طباعة تجربة','Test print')}</button>`)}
+      <div class="help">${L('عشان يطبع على طول من غير نافذة الطباعة: اعمل الطابعة الافتراضية في ويندوز، وبعدين كليك يمين على أيقونة POS Till على سطح المكتب ← خصائص، وزوّد في آخر خانة "الهدف" مسافة وبعدها',
+        'To print straight away without the print window: make the receipt printer the default printer in Windows, then right-click the POS Till desktop icon → Properties, and add a space and this at the end of "Target":')} <code>--kiosk-printing</code>
+        ${L('وبعدين افتح البرنامج من الأيقونة دي. اسم المحل وعنوانه وآخر الإيصال بيتغيروا من الإدارة.','Then open the app from that icon. The store name, address and footer are set in the Manager web.')}</div>
+    </div>`);
+    cards.push(`<div class="card"><h3>${setIcon('sell')}${L('البيع','Selling')}</h3>
+      ${setRow(L('طريقة الدفع الافتراضية','Default payment'), '', segP('payDefault', [['cash', t('cash')], ['instapay', t('instapay')]]))}
+      ${setRow(L('أزرار الفلوس السريعة','Quick cash buttons'), L('أرقام بينها فاصلة','Numbers with commas'), `<input id="quickIn" value="${esc(P.quick.join(','))}" dir="ltr" style="width:150px">`)}
+      ${setRow(L('صوت عند مسح الباركود','Beep on scan'), '', swP('beep'))}
+      ${setRow(L('يرجع للبحث بعد البيع','Back to search after a sale'), '', swP('focusAfterSale'))}
+    </div>`);
+    cards.push(`<div class="card"><h3>${setIcon('cash')}${L('الدرج: مصروف أو إيراد','Drawer: expense or income')}</h3>
+      <div class="row"><div class="seg3"><button data-ck="expense" class="on">${t('expense')}</button><button data-ck="income">${t('income')}</button></div>
+        <input id="ceA" type="number" inputmode="decimal" placeholder="${t('amount')}" style="width:120px"></div>
+      <input id="ceR" placeholder="${t('reason')}" list="ceDl"><datalist id="ceDl"><option value="${L('مرتب','Salary')}"><option value="${L('كهرباء','Electricity')}"><option value="${L('شاي وقهوة للمحل','Shop tea/coffee')}"><option value="${L('نقل بضاعة','Delivery fare')}"><option value="${L('أكياس','Bags')}"></datalist>
+      <button class="btn" id="ceSave">${t('save')}</button>
+      <div id="ceToday" class="hint"></div></div>`);
+  } else if (isOwner()){
+    cards.push(`<div class="card"><h3>${setIcon('store')}${L('المحل والإيصال','Store & receipt')}</h3>
       <label>${L('اسم المحل','Store name')}<input id="seName" value="${esc(st.name_ar || '')}"></label>
-      <label>${L('آخر الإيصال','Receipt footer')}<input id="seFoot" value="${esc(st.receipt_footer || '')}"></label>
+      <label>${L('سطور تحت الاسم (عنوان، تليفون)','Lines under the name (address, phone)')}<textarea id="seHead" rows="2">${esc(st.receipt_header || '')}</textarea></label>
+      <label>${L('آخر الإيصال','Receipt footer')}<textarea id="seFoot" rows="2">${esc(st.receipt_footer || '')}</textarea></label>
       <label>${L('الفلوس الثابتة في الدرج (مش بتتحسب)','Fixed drawer float (not counted)')}<input id="seFloat" type="number" value="${cashFloat()}"></label>
-      <h3>${L('نقاط العملاء','Loyalty points')}</h3>
-      <div class="grid2"><label>${L('جنيه لكل نقطة','EGP per point')}<input id="seE" type="number" value="${loy.egp_per_point ?? 10}"></label>
-      <label>${L('قيمة النقطة (جنيه)','Point value (EGP)')}<input id="seV" type="number" step="any" value="${loy.point_value_egp ?? 0.5}"></label>
-      <label>${L('أقل نقاط للاستخدام','Min points to use')}<input id="seM" type="number" value="${loy.min_points_to_use ?? 20}"></label></div>
-      <button class="btn" id="seSave">${t('save')}</button>
-      <button class="btn alt" id="seExp">${L('تنزيل مبيعات يوم (CSV)','Download a day\'s sales (CSV)')}</button></div>` : ''}
-  </div>`;
-  $('#seDev').onchange = e => { S.device = e.target.value.trim(); store.set('device', S.device); };
-  $('#seLang').onclick = () => { setLang(LANG === 'ar' ? 'en' : 'ar'); renderShell('settings'); };
-  $('#seSync').onclick = async () => { await flush(); await refreshData().catch(() => {}); toast(outbox.length ? t('offline') : t('saved')); viewSettings(el); };
+      <button class="btn" id="seSave">${t('save')}</button></div>`);
+    cards.push(`<div class="card"><h3>${setIcon('star')}${L('نقاط العملاء','Loyalty points')}</h3>
+      ${setRow(L('جنيه لكل نقطة','EGP per point'), '', `<input id="seE" type="number" value="${loy.egp_per_point ?? 10}" style="width:100px">`)}
+      ${setRow(L('قيمة النقطة (جنيه)','Point value (EGP)'), '', `<input id="seV" type="number" step="any" value="${loy.point_value_egp ?? 0.5}" style="width:100px">`)}
+      ${setRow(L('أقل نقاط للاستخدام','Min points to use'), '', `<input id="seM" type="number" value="${loy.min_points_to_use ?? 20}" style="width:100px">`)}
+      <button class="btn" id="seLoy">${t('save')}</button>
+      ${setRow(L('ملف مبيعات يوم','A day\'s sales file'), 'CSV', `<button class="btn alt sm" id="seExp">${L('تنزيل','Download')}</button>`)}</div>`);
+  }
+  cards.push(`<div class="card"><h3>${setIcon('device')}${L('الجهاز ده','This device')}</h3>
+    ${till ? setRow(t('device'), '', `<input id="seDev" value="${esc(S.device)}" style="width:160px">`) : ''}
+    ${setRow(L('المزامنة','Sync'), `${pending ? `${pending} ${t('pending')}` : L('كله متبعت','Everything sent')}${last ? ' · ' + L('آخر مزامنة ','last ') + timeFmt(last) : ''}`, `<button class="btn alt sm" id="seSync">${L('زامن دلوقتي','Sync now')}</button>`)}
+    ${setRow(L('الحساب','Account'), esc(S.user?.name || ''), `<button class="btn danger sm" id="seOut">${t('logout')}</button>`)}
+    <div class="hint">${till ? L('برنامج الكاشير','Till app') : L('الإدارة','Manager web')} · v${APP_VERSION}</div></div>`);
+  el.innerHTML = `<div class="settings">${cards.join('')}</div>`;
+
+  // events
+  $$('[data-pk]', el).forEach(b => b.onclick = () => { const k = b.dataset.pk, v = b.dataset.pv; P[k] = typeof PREFS_DEF[k] === 'number' ? +v : v; savePrefs(); viewSettings(el); });
+  $$('[data-sw]', el).forEach(i => i.onchange = () => { P[i.dataset.sw] = i.checked; savePrefs(); });
+  $$('[data-lang]', el).forEach(b => b.onclick = () => { setLang(b.dataset.lang); renderShell('settings'); });
+  $('#seSync').onclick = async () => { await syncNow($('#syncBtn')); viewSettings(el); };
   $('#seOut').onclick = signOutNow;
-  if (isOwner() && MODE === 'manager'){
+  if (till){
+    $('#seDev').onchange = e => { S.device = e.target.value.trim(); store.set('device', S.device); };
+    $('#quickIn').onchange = e => { const v = e.target.value.split(/[,\s،]+/).map(Number).filter(n => n > 0).slice(0, 6); if (v.length){ P.quick = v; savePrefs(); } e.target.value = P.quick.join(','); };
+    $('#testPrint').onclick = () => printReceipt({ id: 'TEST0000', kind: 'sale', created_at: new Date().toISOString(), payment: 'cash', subtotal: 45, discount: 5, total: 40, paid: 50, change_due: 10,
+      items: [{ name: L('صنف تجربة','Sample item'), qty: 2, unit_price: 15, line_total: 30 }, { name: L('صنف تاني','Another item'), qty: 1, unit_price: 15, line_total: 10, }] });
+    let ck = 'expense';
+    $$('[data-ck]', el).forEach(b => b.onclick = () => { ck = b.dataset.ck; $$('[data-ck]', el).forEach(x => x.classList.toggle('on', x === b)); });
+    const today = () => { const l = store.get('shiftCash', []); $('#ceToday').textContent = l.length ? l.map(c => `${c.kind === 'expense' ? '−' : '+'}${money(c.amount)} ${c.reason}`).join(' · ') : ''; };
+    $('#ceSave').onclick = () => {
+      ensureShift();
+      const row = { id: uuid(), kind: ck, amount: +$('#ceA').value, reason: $('#ceR').value.trim(), staff_id: S.user.id, shift_id: S.shift.id, created_at: new Date().toISOString() };
+      if (!(row.amount > 0) || !row.reason) return toast(L('اكتب المبلغ والسبب','Enter amount and reason'), true);
+      queue({ type:'insert', table:'cash_entries', row }); const l = store.get('shiftCash', []); l.push(row); store.set('shiftCash', l);
+      logAct(row.kind, { amount: row.amount, reason: row.reason }); toast(t('saved')); $('#ceA').value = ''; $('#ceR').value = ''; today();
+    };
+    today();
+  } else if (isOwner()){
     $('#seSave').onclick = async () => {
-      const a = await sb.from('settings').upsert([{ key:'store', value:{ ...st, name_ar: $('#seName').value, receipt_footer: $('#seFoot').value, cash_float: +$('#seFloat').value || 0 } },
-        { key:'loyalty', value:{ egp_per_point: +$('#seE').value, point_value_egp: +$('#seV').value, min_points_to_use: +$('#seM').value } }]);
-      if (a.error) return toast(a.error.message, true); await refreshData(); toast(t('saved'));
+      const r = await sb.from('settings').upsert({ key:'store', value:{ ...st, name_ar: $('#seName').value.trim(), receipt_header: $('#seHead').value.trim(), receipt_footer: $('#seFoot').value.trim(), cash_float: +$('#seFloat').value || 0 } });
+      if (r.error) return toast(r.error.message, true); await refreshData(); toast(t('saved'));
+    };
+    $('#seLoy').onclick = async () => {
+      const r = await sb.from('settings').upsert({ key:'loyalty', value:{ egp_per_point: +$('#seE').value, point_value_egp: +$('#seV').value, min_points_to_use: +$('#seM').value } });
+      if (r.error) return toast(r.error.message, true); await refreshData(); toast(t('saved'));
     };
     $('#seExp').onclick = async () => { const d = await new Promise(res => { const m = modal(`<h3>${L('اليوم','Day')}</h3><input type="date" id="dd" value="${localDate()}"><div class="foot"><button class="btn" data-ok>OK</button></div>`, { onClose: () => res(null) }); m.el.querySelector('[data-ok]').onclick = () => { res(m.el.querySelector('#dd').value); m.close(); }; }); if (d) exportDaySales(d).catch(e => toast(e.message, true)); };
   }

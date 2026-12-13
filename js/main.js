@@ -4,7 +4,6 @@ const VIEWS = MODE === 'till' ? {
   sell:      { fn: el => viewSell(el, 'sale') },
   returns:   { fn: el => viewSell(el, 'return') },
   exchange:  { fn: el => viewSell(el, 'exchange') },
-  shift:     { fn: viewShift },
   settings:  { fn: viewSettings },
 } : {
   reports:   { fn: viewReports },
@@ -31,6 +30,7 @@ const ICON = {
   customers: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14a6 6 0 0 1 3.5 6"/>',
   staff: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="11" r="2.5"/><path d="M5.5 17a3.5 3.5 0 0 1 7 0"/><path d="M15 10h3M15 14h3"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  sync: '<path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 21v-5h5"/><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/>',
   lang: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
 };
@@ -43,12 +43,13 @@ function renderShell(name = current){
   if (!allowed.includes(name)) name = current = allowed[0];
   $('#app').innerHTML = `<div class="shell"><div class="topbar">
     ${allowed.map(k => `<button class="tool ${k === name ? 'on' : ''}" data-v="${k}">${svgIcon(k)}<span>${t(k)}</span></button>`).join('')}
+    <button class="tool" id="syncBtn" title="${L('مزامنة','Sync')}">${svgIcon('sync')}<span>${L('مزامنة','Sync')}</span></button>
     <span class="sp"></span><div class="status"><b style="color:var(--ink)">${MODE === 'till' ? L('الكاشير','Till') : L('الإدارة','Manager')}</b><span id="netPill"></span><span>${esc(S.user.name)}${S.device ? ' · ' + esc(S.device) : ''}</span></div>
-    <button class="tool end" id="langBtn">${svgIcon('lang')}<span>${t('lang')}</span></button><button class="tool end" id="lockBtn">${svgIcon('lock')}<span>${t('lock')}</span></button></div>
+    <button class="tool end" id="lockBtn">${svgIcon('lock')}<span>${t('lock')}</span></button></div>
     <div id="view" class="view"></div></div>`;
   $$('.tool[data-v]').forEach(b => b.onclick = () => go(b.dataset.v));
-  $('#langBtn').onclick = () => { setLang(LANG === 'ar' ? 'en' : 'ar'); renderShell(); };
   $('#lockBtn').onclick = signOutNow;
+  $('#syncBtn').onclick = e => syncNow(e.currentTarget);
   updateNetPill();
   VIEWS[name].fn($('#view'));
 }
@@ -63,5 +64,6 @@ async function boot(){
 // Refresh items, prices and offers every 2 minutes so both tills stay the same.
 setInterval(() => { if (S.user && navigator.onLine) refreshData().then(() => { if (current === 'sell' && $('#tiles')) drawTiles(); }).catch(() => {}); }, 120000);
 
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => P.theme === 'system' && applyPrefs());
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 boot().catch(e => { $('#bootMsg') && ($('#bootMsg').textContent = e.message); });

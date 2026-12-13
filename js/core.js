@@ -125,6 +125,32 @@ const S = {   // app state
   device: store.get('device', ''),
   online: navigator.onLine,
 };
+/* ---------- this device's settings ---------- */
+const PREFS_DEF = { theme:'light', tile:'m', photos:true, lowBadge:false, print:'ask', paper:80, copies:1, printLogoName:true,
+  payDefault:'cash', quick:[20,50,100,200], beep:true, focusAfterSale:true };
+let P = { ...PREFS_DEF, ...store.get('prefs', {}) };
+function savePrefs(){ store.set('prefs', P); applyPrefs(); }
+function applyPrefs(){
+  const dark = P.theme === 'dark' || (P.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.documentElement.style.setProperty('--tile', ({ s:'115px', m:'140px', l:'175px' })[P.tile] || '140px');
+  document.documentElement.style.setProperty('--paper', (P.paper == 58 ? 48 : 72) + 'mm');
+}
+applyPrefs();
+let beepCtx;
+function beep(ok = true){
+  if (!P.beep) return;
+  try { beepCtx ||= new AudioContext(); const o = beepCtx.createOscillator(), g = beepCtx.createGain();
+    o.frequency.value = ok ? 1250 : 300; g.gain.value = 0.08; o.connect(g); g.connect(beepCtx.destination); o.start(); o.stop(beepCtx.currentTime + (ok ? 0.07 : 0.25)); } catch {}
+}
+async function syncNow(btn){
+  btn && btn.classList.add('spin');
+  try { await flush(); await refreshData(); S.online = true; store.set('lastSync', new Date().toISOString());
+    if ($('#tiles')) drawTiles();
+    toast(outbox.length ? L('في عمليات لسه متبعتتش','Some items are still waiting to send') : L('تمت المزامنة','Synced'), !!outbox.length);
+  } catch { S.online = false; toast(L('مفيش إنترنت — هيتزامن لوحده أول ما يرجع','No internet — it will sync by itself when it is back'), true); }
+  btn && btn.classList.remove('spin'); updateNetPill();
+}
 const isOwner = () => S.user && S.user.role === 'owner';
 const prodById = id => S.products.find(p => p.id === id);
 const catName = c => c ? (LANG === 'ar' ? c.name_ar : (c.name_en || c.name_ar)) : '';
@@ -189,6 +215,13 @@ function updateNetPill(){
 
 /* The drawer always keeps the same float (1000 EGP). A shift opens by itself with it; nobody types it. */
 const cashFloat = () => +((S.settings.store || {}).cash_float ?? 1000);
+function closeShiftQuietly(){
+  const x = shiftTotalsLocal(S.shift.id);
+  const cash = r2(x.salesCash - x.refundsCash + x.exchangeCash + x.income - x.expense);
+  queue({ type:'update', table:'shifts', id: S.shift.id, row:{ closed_at: new Date().toISOString(), expected_cash: r2(cash + cashFloat()) } });
+  const sid = S.shift.id; S.shift = null; store.set('shift', null);
+  store.set('shiftCash', store.get('shiftCash', []).filter(c => c.shift_id !== sid));
+}
 function ensureShift(){
   if (MODE !== 'till' || S.shift || !S.user) return;
   const sh = { id: uuid(), staff_id: S.user.id, device: S.device, opened_at: new Date().toISOString(), opening_cash: cashFloat() };
@@ -231,6 +264,8 @@ async function startSession(session){
 }
 async function signOutNow(){
   if (outbox.length){ await flush(); if (outbox.length) return toast(L('في عمليات لسه متبعتتش — استنى الإنترنت قبل الخروج','Unsent sales — wait for the internet before signing out'), true); }
+  if (MODE === 'till' && S.shift) closeShiftQuietly();
   logAct('logout', { app: MODE }); await flush();
+  if (MODE === 'till' && store.get('lastExport') !== localDate()) exportDaySales(localDate()).then(() => store.set('lastExport', localDate())).catch(() => {});
   await sb.auth.signOut(); S.user = null; renderLogin();
 }
