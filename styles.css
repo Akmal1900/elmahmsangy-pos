@@ -232,3 +232,12 @@ tr.click{cursor:pointer} tr.click:hover{background:var(--hover)}
 .rep-table th.sorted{color:var(--blue)}
 .rep-table tfoot td{background:var(--soft);border-top:2px solid var(--line)}
 .card.pl{max-width:520px;display:grid;gap:6px;margin-bottom:10px}
+
+/* item search dropdown */
+.picker{position:relative;flex:1;min-width:0}
+.pick-list{position:absolute;top:100%;inset-inline:0;z-index:40;background:var(--card);border:1px solid var(--line3);border-radius:6px;box-shadow:0 6px 20px rgba(0,0,0,.15);max-height:340px;overflow:auto;margin-top:2px}
+.pick-item{display:flex;justify-content:space-between;gap:10px;padding:9px 12px;cursor:pointer;font-size:14px;border-bottom:1px solid var(--line2)}
+.pick-item.on,.pick-item:hover{background:var(--blue2)}
+/* no dragging items or photos */
+.tile,.tile *{-webkit-user-drag:none;user-select:none;-webkit-user-select:none}
+.tile img{pointer-events:none}
