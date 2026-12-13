@@ -241,3 +241,4 @@ tr.click{cursor:pointer} tr.click:hover{background:var(--hover)}
 /* no dragging items or photos */
 .tile,.tile *{-webkit-user-drag:none;user-select:none;-webkit-user-select:none}
 .tile img{pointer-events:none}
+.add-cash{margin:10px 0}.add-cash h3{margin:0 0 8px;font-size:15px}
