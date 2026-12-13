@@ -212,3 +212,23 @@ tr.click{cursor:pointer} tr.click:hover{background:var(--hover)}
 .seg3 button.on{background:var(--blue);color:#fff}
 .help{font-size:12.5px;color:var(--muted);background:var(--soft2);border:1px solid var(--line2);border-radius:4px;padding:8px 10px;line-height:1.5}
 .help code{background:var(--soft);padding:1px 4px;border-radius:3px;direction:ltr;unicode-bidi:isolate}
+
+/* reports hub */
+.rep-hub{}
+.rep-group{margin-bottom:18px}
+.rep-group h3{font-size:15px;color:var(--muted);margin-bottom:8px}
+.rep-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+.rep-card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;text-align:start;display:grid;gap:4px;align-content:start;min-height:112px;color:var(--ink)}
+.rep-card:hover{border-color:var(--blue);box-shadow:0 2px 8px rgba(26,115,232,.15)}
+.rep-card svg{width:28px;height:28px;stroke:var(--blue);fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;margin-bottom:4px}
+.rep-card b{font-size:15px}
+.rep-card span{font-size:12.5px;color:var(--muted);line-height:1.4}
+.rep-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.rep-head h2{display:flex;align-items:center;gap:8px;margin:0}
+.rep-head h2 svg{width:24px;height:24px;stroke:var(--blue);fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.rep-range{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.rep-range input{width:auto;min-height:34px}
+.rep-table th{cursor:pointer;user-select:none;white-space:nowrap}
+.rep-table th.sorted{color:var(--blue)}
+.rep-table tfoot td{background:var(--soft);border-top:2px solid var(--line)}
+.card.pl{max-width:520px;display:grid;gap:6px;margin-bottom:10px}
