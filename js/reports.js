@@ -1,91 +1,333 @@
-/* Reports: owner dashboard, hours & weekdays, profit by item and category. */
-const repTab = { tab: 'dash', from: localDate(addDays(new Date(), -29)), to: localDate() };
-
+/* Reports hub (manager web): clear cards in three groups, each opening its own report page
+   with date presets, headline numbers, a sortable/searchable table and a CSV download. */
 async function salesRange(from, to){
-  return fetchAll('sales', 'id,created_at,kind,payment,total,discount', q => q.gte('created_at', from.toISOString()).lt('created_at', to.toISOString()));
+  return fetchAll('sales', 'id,bill_no,created_at,kind,payment,total,discount,staff_id,device', q => q.gte('created_at', from.toISOString()).lt('created_at', to.toISOString()));
 }
 async function itemsRange(from, to){
-  return fetchAll('sale_items', 'product_id,name,qty,unit_cost,line_total,sales!inner(created_at)', q => q.gte('sales.created_at', from.toISOString()).lt('sales.created_at', to.toISOString()));
+  return fetchAll('sale_items', 'product_id,name,qty,unit_price,unit_cost,discount,line_total,sales!inner(created_at,kind,payment,staff_id)',
+    q => q.gte('sales.created_at', from.toISOString()).lt('sales.created_at', to.toISOString()));
 }
-const bars = (rows, fmt = money) => { const max = Math.max(1, ...rows.map(r => r.v)); return `<div class="bars">${rows.map(r => `<div class="bar"><span>${esc(r.k)}</span><div class="b"><i style="width:${Math.max(0, r.v) / max * 100}%"></i></div><span class="num">${fmt(r.v)}</span></div>`).join('')}</div>`; };
+async function cashRange(from, to){
+  return fetchAll('cash_entries', '*', q => q.gte('created_at', from.toISOString()).lt('created_at', to.toISOString()).order('created_at', { ascending: false }));
+}
+async function movesRange(from, to, reason){
+  return fetchAll('stock_moves', '*', q => { q = q.gte('created_at', from.toISOString()).lt('created_at', to.toISOString()); return reason ? q.eq('reason', reason) : q; });
+}
+const bars = (rows, fmt = money) => { const max = Math.max(1, ...rows.map(r => Math.abs(r.v))); return `<div class="bars">${rows.map(r => `<div class="bar"><span>${esc(r.k)}</span><div class="b"><i style="width:${Math.max(0, r.v) / max * 100}%"></i></div><span class="num">${fmt(r.v)}</span></div>`).join('')}</div>`; };
+const sum = (arr, f) => r2(arr.reduce((a, x) => a + (+f(x) || 0), 0));
+const catOf = p => p ? catName(S.categories.find(c => c.id === p.category_id)) || L('بدون قسم','No category') : L('أخرى','Other');
+const pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '—';
+
+const RI = {
+  cash: '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/>',
+  summary: '<path d="M3 3v18h18"/><rect x="7" y="12" width="3" height="6"/><rect x="12" y="8" width="3" height="10"/><rect x="17" y="5" width="3" height="13"/>',
+  items: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5"/>',
+  cats: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>',
+  time: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  staff: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/>',
+  ret: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  value: '<path d="M12 2v20M17 6H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>',
+  low: '<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
+  moves: '<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>',
+  dead: '<circle cx="12" cy="12" r="9"/><path d="M8 15h8M9 9h.01M15 9h.01"/>',
+  pl: '<path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/>',
+  exp: '<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6"/>',
+  buy: '<path d="M2 6h11v10H2z"/><path d="M13 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>',
+  waste: '<path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15"/>',
+};
+
+const REPORTS = [
+  { id:'daily', g:'sales', i:'cash', t:['يومية الخزنة','Daily cash'], d:['كاش وإنستاباي ومرتجعات ومصروفات اليوم','Cash, InstaPay, returns and expenses for a day'], range:'day', run: repDaily },
+  { id:'summary', g:'sales', i:'summary', t:['ملخص المبيعات','Sales summary'], d:['المبيعات يوم بيوم','Sales day by day'], run: repSummary },
+  { id:'items', g:'sales', i:'items', t:['مبيعات الأصناف','Item sales'], d:['كل صنف: الكمية والمبيعات والربح','Every item: quantity, sales, profit'], run: repItems },
+  { id:'cats', g:'sales', i:'cats', t:['مبيعات الأقسام','Category sales'], d:['المبيعات والربح لكل قسم','Sales and profit per category'], run: repCats },
+  { id:'time', g:'sales', i:'time', t:['أوقات البيع','Busy times'], d:['أحسن ساعات وأيام في الأسبوع','Best hours and weekdays'], run: repTime },
+  { id:'staff', g:'sales', i:'staff', t:['حسب الكاشير','By cashier'], d:['فواتير ومبيعات كل كاشير','Receipts and sales per cashier'], run: repStaff },
+  { id:'returns', g:'sales', i:'ret', t:['المرتجعات والاستبدال','Returns & exchanges'], d:['الأصناف اللي رجعت','Items that came back'], run: repReturns },
+  { id:'value', g:'stock', i:'value', t:['قيمة المخزون','Stock value'], d:['المخزون الحالي بالتكلفة وبسعر البيع','Stock on hand at cost and at price'], range:'none', run: repValue },
+  { id:'low', g:'stock', i:'low', t:['نواقص المخزون','Low & out of stock'], d:['اللي خلص أو تحت الحد الأدنى','Out of stock or below minimum'], range:'none', run: repLow },
+  { id:'moves', g:'stock', i:'moves', t:['حركة المخزون','Stock movement'], d:['بيع، شراء، مرتجع، هالك، جرد لكل صنف','Sold, bought, returned, wasted, counted per item'], run: repMoves },
+  { id:'dead', g:'stock', i:'dead', t:['أصناف واقفة','Dead stock'], d:['مباعتش في الفترة دي','Not sold in the period'], run: repDead },
+  { id:'pl', g:'money', i:'pl', t:['الأرباح والخسائر','Profit & loss'], d:['المبيعات − التكلفة − المصروفات − الهالك','Sales − cost − expenses − wastage'], run: repPL },
+  { id:'exp', g:'money', i:'exp', t:['المصروفات والإيرادات','Expenses & income'], d:['كل مصروف وإيراد من الدرج','Every drawer expense and income'], run: repExp },
+  { id:'buy', g:'money', i:'buy', t:['المشتريات','Purchases'], d:['الاستلامات لكل مورد وحسابه','Deliveries per supplier and balance'], run: repBuy },
+  { id:'waste', g:'money', i:'waste', t:['الهالك','Wastage'], d:['المكسور والمنتهي وقيمته','Broken and expired, with its cost'], run: repWaste },
+];
+const GROUPS = () => [['sales', L('المبيعات','Sales')], ['stock', L('المخزون','Stock')], ['money', L('الفلوس','Money')]];
+const ri = k => `<svg viewBox="0 0 24 24">${RI[k]}</svg>`;
+const repState = { open: null, preset: 'today', from: localDate(), to: localDate() };
+
+function presetRange(p){
+  const t0 = startOfDay(new Date());
+  if (p === 'today') return [t0, addDays(t0, 1)];
+  if (p === 'yesterday') return [addDays(t0, -1), t0];
+  if (p === 'week'){ const d = (t0.getDay() + 1) % 7; return [addDays(t0, -d), addDays(t0, 1)]; }    // week starts Saturday
+  if (p === 'month') return [new Date(t0.getFullYear(), t0.getMonth(), 1), addDays(t0, 1)];
+  if (p === 'lastmonth') return [new Date(t0.getFullYear(), t0.getMonth() - 1, 1), new Date(t0.getFullYear(), t0.getMonth(), 1)];
+  if (p === '30') return [addDays(t0, -29), addDays(t0, 1)];
+  return [startOfDay(new Date(repState.from)), addDays(startOfDay(new Date(repState.to)), 1)];
+}
 
 function viewReports(el){
   el.className = 'view';
   if (!isOwner()) { el.innerHTML = `<p>${t('notAllowed')}</p>`; return; }
-  const tabs = [['dash', L('النهارده','Today')], ['time', L('الساعات والأيام','Hours & days')], ['profit', L('الربح','Profit')]];
-  el.innerHTML = `<div class="tabs">${tabs.map(([k, n]) => `<button data-t="${k}" class="${repTab.tab===k?'on':''}">${n}</button>`).join('')}</div><div id="rpBody">…</div>`;
-  $$('.tabs button', el).forEach(b => b.onclick = () => { repTab.tab = b.dataset.t; viewReports(el); });
-  ({ dash: repDash, time: repTime, profit: repProfit })[repTab.tab]($('#rpBody')).catch(e => { $('#rpBody').textContent = t('offline') + ' — ' + e.message; });
+  if (repState.open) return openReport(el, REPORTS.find(r => r.id === repState.open));
+  el.innerHTML = `<div class="rep-hub"><div id="todayStrip" class="kpis">…</div>
+    ${GROUPS().map(([g, name]) => `<section class="rep-group"><h3>${name}</h3><div class="rep-cards">
+      ${REPORTS.filter(r => r.g === g).map(r => `<button class="rep-card" data-r="${r.id}">${ri(r.i)}<b>${L(...r.t)}</b><span>${L(...r.d)}</span></button>`).join('')}
+    </div></section>`).join('')}</div>`;
+  $$('[data-r]', el).forEach(b => b.onclick = () => { repState.open = b.dataset.r; repState.preset = REPORTS.find(r => r.id === b.dataset.r).range === 'day' ? 'today' : repState.preset; viewReports(el); });
+  todayStrip($('#todayStrip'));
 }
 
-async function repDash(box){
-  const now = new Date(), t0 = startOfDay(now), w0 = addDays(t0, -7);
-  const wNow = addDays(now, -7);   // same time last week
-  const [today, lastW, items] = await Promise.all([salesRange(t0, addDays(t0, 1)), salesRange(w0, wNow), itemsRange(t0, addDays(t0, 1))]);
-  const tot = a => r2(a.reduce((s, x) => s + +x.total, 0));
-  const nT = tot(today), nW = tot(lastW), cT = today.filter(s => s.kind === 'sale').length, cW = lastW.filter(s => s.kind === 'sale').length;
-  const pct = (a, b) => b ? Math.round((a - b) / b * 100) : null;
-  const delta = (a, b) => { const p = pct(a, b); return p == null ? '' : `<div class="d ${p >= 0 ? 'up' : 'down'}">${p >= 0 ? '▲' : '▼'} ${Math.abs(p)}% ${L('عن نفس الوقت الأسبوع اللي فات','vs same time last week')}</div>`; };
-  const profit = r2(items.reduce((a, i) => a + +i.line_total - +i.qty * +i.unit_cost, 0));
-  const by = {}; for (const i of items) if (i.product_id && +i.qty > 0){ const k = i.product_id; (by[k] ||= { k: pName(prodById(k)) || i.name, v: 0, q: 0 }); by[k].v += +i.line_total; by[k].q += +i.qty; }
-  const top = Object.values(by).sort((a, b) => b.v - a.v).slice(0, 10);
-  const hours = Array.from({ length: 24 }, (_, h) => ({ k: `${h}:00`, v: tot(today.filter(s => new Date(s.created_at).getHours() === h)) })).filter(r => r.v);
-  box.innerHTML = `<h2>${money(nT)} ${L('النهارده لحد دلوقتي','so far today')}</h2><div class="kpis">
-    <div class="kpi"><div class="k">${L('صافي المبيعات','Net sales')}</div><div class="v num">${money(nT)}</div>${delta(nT, nW)}</div>
-    <div class="kpi"><div class="k">${L('عدد الفواتير','Receipts')}</div><div class="v num">${cT}</div>${delta(cT, cW)}</div>
-    <div class="kpi"><div class="k">${L('متوسط الفاتورة','Average receipt')}</div><div class="v num">${money(cT ? nT / cT : 0)}</div></div>
-    <div class="kpi"><div class="k">${L('ربح تقريبي','Approx. profit')}</div><div class="v num">${money(profit)}</div></div>
-    <div class="kpi"><div class="k">${L('إنستاباي','InstaPay')}</div><div class="v num">${money(tot(today.filter(s => s.payment === 'instapay')))}</div></div></div>
-    <div class="grid2"><div class="section"><h3>${L('الأكثر مبيعاً النهارده','Top items today')}</h3>${top.length ? bars(top) : `<p class="muted">—</p>`}</div>
-    <div class="section"><h3>${L('المبيعات بالساعة','Sales by hour')}</h3>${hours.length ? bars(hours) : `<p class="muted">—</p>`}</div></div>
-    <p class="muted">${L('افتح نفس الرابط من موبايلك وسجل دخول بحساب المالك عشان تتابع من أي مكان.','Open the same link on your phone and sign in as owner to follow from anywhere.')}</p>`;
+async function todayStrip(box){
+  try {
+    const now = new Date(), t0 = startOfDay(now);
+    const [today, lastW] = await Promise.all([salesRange(t0, addDays(t0, 1)), salesRange(addDays(t0, -7), addDays(now, -7))]);
+    const net = a => sum(a, s => s.total), cnt = a => a.filter(s => s.kind === 'sale').length;
+    const d = (a, b) => { if (!b) return ''; const p = Math.round((a - b) / b * 100); return `<div class="d ${p >= 0 ? 'up' : 'down'}">${p >= 0 ? '▲' : '▼'} ${Math.abs(p)}% ${L('عن الأسبوع اللي فات','vs last week')}</div>`; };
+    box.innerHTML = `<div class="kpi main"><div class="k">${L('مبيعات النهارده','Sales today')}</div><div class="v num">${money(net(today))}</div>${d(net(today), net(lastW))}</div>
+      <div class="kpi"><div class="k">${L('فواتير','Receipts')}</div><div class="v num">${cnt(today)}</div>${d(cnt(today), cnt(lastW))}</div>
+      <div class="kpi"><div class="k">${L('متوسط الفاتورة','Average receipt')}</div><div class="v num">${money(cnt(today) ? net(today) / cnt(today) : 0)}</div></div>
+      <div class="kpi"><div class="k">${t('instapay')}</div><div class="v num">${money(sum(today.filter(s => s.payment === 'instapay'), s => s.total))}</div></div>`;
+  } catch { box.innerHTML = `<p class="muted">${t('offline')}</p>`; }
 }
 
-function rangePicker(box, run){
-  box.innerHTML = `<div class="row" style="margin-bottom:12px"><label>${L('من','From')}<input type="date" id="rgF" value="${repTab.from}"></label><label>${L('إلى','To')}<input type="date" id="rgT" value="${repTab.to}"></label>
-    <button class="btn" id="rgGo" style="align-self:end">${L('اعرض','Show')}</button><button class="btn alt" id="rgCsv" style="align-self:end">CSV</button></div><div id="rgOut">…</div>`;
-  const go = () => { repTab.from = $('#rgF').value; repTab.to = $('#rgT').value; run(startOfDay(new Date(repTab.from)), addDays(startOfDay(new Date(repTab.to)), 1), $('#rgOut')).catch(e => $('#rgOut').textContent = e.message); };
-  $('#rgGo').onclick = go; go();
+function openReport(el, rep){
+  const ranged = rep.range !== 'none', dayOnly = rep.range === 'day';
+  const presets = dayOnly ? [['today', L('النهارده','Today')], ['yesterday', L('امبارح','Yesterday')], ['custom', L('يوم معين','Pick a day')]]
+    : [['today', L('النهارده','Today')], ['yesterday', L('امبارح','Yesterday')], ['week', L('الأسبوع ده','This week')], ['month', L('الشهر ده','This month')], ['lastmonth', L('الشهر اللي فات','Last month')], ['30', L('آخر 30 يوم','Last 30 days')], ['custom', L('من - إلى','Custom')]];
+  if (!presets.some(p => p[0] === repState.preset)) repState.preset = 'today';
+  el.innerHTML = `<div class="rep-head"><button class="btn alt sm" id="repBack">${LANG === 'ar' ? '→' : '←'} ${L('التقارير','Reports')}</button>
+      <h2>${ri(rep.i)} ${L(...rep.t)}</h2><span class="grow"></span><button class="btn alt sm" id="repCsv">${L('تنزيل CSV','Download CSV')}</button></div>
+    ${ranged ? `<div class="rep-range"><div class="seg3">${presets.map(([k, n]) => `<button data-pr="${k}" class="${repState.preset === k ? 'on' : ''}">${n}</button>`).join('')}</div>
+      <span id="repCustom" style="display:${repState.preset === 'custom' ? 'contents' : 'none'}"><input type="date" id="repFrom" value="${repState.from}">${dayOnly ? '' : `<input type="date" id="repTo" value="${repState.to}">`}</span>
+      <span class="muted" id="repLabel"></span></div>` : ''}
+    <div id="repOut">…</div>`;
+  $('#repBack').onclick = () => { repState.open = null; viewReports(el); };
+  const run = async () => {
+    const [from, to] = dayOnly && repState.preset === 'custom' ? [startOfDay(new Date(repState.from)), addDays(startOfDay(new Date(repState.from)), 1)] : presetRange(repState.preset);
+    if (ranged) $('#repLabel').textContent = `${localDate(from)}${(to - from) > 864e5 + 1 ? ' → ' + localDate(addDays(to, -1)) : ''}`;
+    $('#repOut').innerHTML = `<p class="muted">${L('جاري التحميل…','Loading…')}</p>`;
+    try { await rep.run(from, to, $('#repOut')); } catch (e) { $('#repOut').innerHTML = `<p class="down">${t('offline')} — ${esc(e.message)}</p>`; }
+  };
+  $$('[data-pr]', el).forEach(b => b.onclick = () => { repState.preset = b.dataset.pr; $$('[data-pr]', el).forEach(x => x.classList.toggle('on', x === b)); $('#repCustom').style.display = repState.preset === 'custom' ? 'contents' : 'none'; run(); });
+  const rf = $('#repFrom'), rt = $('#repTo');
+  if (rf) rf.onchange = () => { repState.from = rf.value; if (dayOnly) repState.to = rf.value; run(); };
+  if (rt) rt.onchange = () => { repState.to = rt.value; run(); };
+  $('#repCsv').onclick = () => { const tb = REP_LAST; if (!tb) return; downloadFile(`${rep.id}-${localDate()}.csv`, [csvRow(tb.cols.map(c => c.label))].concat(tb.rows.map(r => csvRow(tb.cols.map(c => c.csv ? c.csv(r) : r[c.k])))).join('\n')); };
+  run();
 }
 
-async function repTime(box){
-  rangePicker(box, async (from, to, out) => {
-    const sales = (await salesRange(from, to)).filter(s => s.kind !== 'return');
-    const days = L('الأحد,الاتنين,التلات,الأربع,الخميس,الجمعة,السبت','Sun,Mon,Tue,Wed,Thu,Fri,Sat').split(',');
-    const nDays = {}; for (let d = new Date(from); d < to; d = addDays(d, 1)) nDays[d.getDay()] = (nDays[d.getDay()] || 0) + 1;
-    const byDay = days.map((k, i) => ({ k, v: r2(sales.filter(s => new Date(s.created_at).getDay() === i).reduce((a, s) => a + +s.total, 0) / (nDays[i] || 1)) }));
-    const totalDays = Math.max(1, Math.round((to - from) / 864e5));
-    const byHour = Array.from({ length: 24 }, (_, h) => ({ k: `${h}:00`, v: r2(sales.filter(s => new Date(s.created_at).getHours() === h).reduce((a, s) => a + +s.total, 0) / totalDays) })).filter(r => r.v);
-    const best = [...byDay].sort((a, b) => b.v - a.v)[0];
-    out.innerHTML = `<h3>${L('أحسن يوم','Best day')}: ${best ? esc(best.k) : '—'}</h3><div class="grid2"><div class="section"><h3>${L('متوسط المبيعات لكل يوم في الأسبوع','Average sales per weekday')}</h3>${bars(byDay)}</div>
-      <div class="section"><h3>${L('متوسط المبيعات لكل ساعة','Average sales per hour')}</h3>${bars(byHour)}</div></div>`;
-    $('#rgCsv').onclick = () => downloadFile(`by-hour-weekday-${repTab.from}-${repTab.to}.csv`, [csvRow(['type','key','avg_sales'])].concat(byDay.map(r => csvRow(['weekday', r.k, r.v])), byHour.map(r => csvRow(['hour', r.k, r.v]))).join('\n'));
-  });
+/* table with click-to-sort headers and a search box; the last one drawn is what CSV downloads */
+let REP_LAST = null;
+function repTable(box, cols, rows, { search = true, sortBy, total } = {}){
+  REP_LAST = { cols, rows };
+  let key = sortBy || null, dir = -1, q = '';
+  const wrap = document.createElement('div'); wrap.className = 'section'; box.appendChild(wrap);
+  const draw = () => {
+    let list = rows.filter(r => !q || cols.some(c => norm(String(r[c.k] ?? '')).includes(norm(q))));
+    if (key){ const c = cols.find(c => c.k === key); list = [...list].sort((a, b) => (c.num ? (+a[key] || 0) - (+b[key] || 0) : String(a[key] ?? '').localeCompare(String(b[key] ?? ''), 'ar')) * dir); }
+    wrap.querySelector('tbody').innerHTML = list.map(r => `<tr>${cols.map(c => `<td class="${c.num ? 'num' : ''} ${c.cls ? c.cls(r) : ''}">${c.fmt ? c.fmt(r[c.k], r) : esc(r[c.k] ?? '')}</td>`).join('')}</tr>`).join('')
+      || `<tr><td colspan="${cols.length}" class="muted">${L('مفيش بيانات في الفترة دي','No data for this period')}</td></tr>`;
+    wrap.querySelector('.cnt').textContent = `${list.length} ${L('سطر','rows')}`;
+    $$('th', wrap).forEach(th => th.classList.toggle('sorted', th.dataset.k === key));
+  };
+  wrap.innerHTML = `<div class="row" style="margin-bottom:8px">${search ? `<input class="grow" placeholder="${L('بحث في الجدول…','Search the table…')}" style="max-width:320px">` : ''}<span class="muted cnt"></span></div>
+    <div class="scroll"><table class="rep-table"><thead><tr>${cols.map(c => `<th data-k="${c.k}" class="${c.num ? 'num' : ''}">${c.label} ↕</th>`).join('')}</tr></thead><tbody></tbody>
+    ${total ? `<tfoot><tr>${cols.map(c => `<td class="${c.num ? 'num' : ''}"><b>${total[c.k] != null ? (c.fmt ? c.fmt(total[c.k], total) : esc(total[c.k])) : ''}</b></td>`).join('')}</tr></tfoot>` : ''}</table></div>`;
+  $$('th', wrap).forEach(th => th.onclick = () => { if (key === th.dataset.k) dir = -dir; else { key = th.dataset.k; dir = -1; } draw(); });
+  const inp = wrap.querySelector('input'); if (inp) inp.oninput = () => { q = inp.value; draw(); };
+  draw();
+}
+const kpiRow = items => `<div class="kpis">${items.map(([k, v, cls = '']) => `<div class="kpi ${cls}"><div class="k">${k}</div><div class="v num">${v}</div></div>`).join('')}</div>`;
+const M = v => money(v);
+
+/* ---------- Sales reports ---------- */
+async function repDaily(from, to, box){
+  const [sales, cash] = await Promise.all([salesRange(from, to), cashRange(from, to)]);
+  const by = (k, p) => sum(sales.filter(s => s.kind === k && (!p || s.payment === p)), s => s.total);
+  const inc = sum(cash.filter(c => c.kind === 'income'), c => c.amount), exp = sum(cash.filter(c => c.kind === 'expense'), c => c.amount);
+  const cashNet = sum(sales.filter(s => s.payment === 'cash'), s => s.total) + inc - exp;
+  box.innerHTML = kpiRow([
+    [L('صافي الكاش في الدرج','Net cash in drawer'), M(cashNet), 'main'],
+    [L('مبيعات كاش','Cash sales'), M(by('sale','cash'))], [L('مبيعات إنستاباي','InstaPay sales'), M(by('sale','instapay'))],
+    [L('مرتجعات','Returns'), M(-by('return'))], [L('فرق استبدال','Exchange difference'), M(by('exchange'))],
+    [t('income'), M(inc)], [t('expense'), M(exp)], [L('فواتير','Receipts'), sales.filter(s => s.kind === 'sale').length],
+  ]) + `<p class="muted">${L(`صافي الكاش من غير الـ ${cashFloat()} الثابتين.`, `Net cash leaves out the fixed ${cashFloat()} float.`)}</p>`;
+  const staff = {};
+  for (const s of sales){ const o = staff[s.staff_id] ||= { name: staffName(s.staff_id) || '—', receipts: 0, cash: 0, insta: 0, returns: 0 };
+    if (s.kind === 'sale') o.receipts++; if (s.kind === 'return') o.returns += -s.total; else if (s.payment === 'cash') o.cash += +s.total; else o.insta += +s.total; }
+  box.insertAdjacentHTML('beforeend', `<h3>${L('حسب الكاشير','By cashier')}</h3>`);
+  repTable(box, [{ k:'name', label:L('الكاشير','Cashier') }, { k:'receipts', label:L('فواتير','Receipts'), num:1 }, { k:'cash', label:t('cash'), num:1, fmt:M }, { k:'insta', label:t('instapay'), num:1, fmt:M }, { k:'returns', label:L('مرتجعات','Returns'), num:1, fmt:M }],
+    Object.values(staff), { search:false, sortBy:'cash' });
+  if (cash.length){
+    box.insertAdjacentHTML('beforeend', `<h3>${t('expense')} / ${t('income')}</h3>`);
+    repTable(box, [{ k:'time', label:L('الوقت','Time') }, { k:'kind', label:L('النوع','Type') }, { k:'reason', label:t('reason') }, { k:'amount', label:t('amount'), num:1, fmt:M }],
+      cash.map(c => ({ time: timeFmt(c.created_at), kind: c.kind === 'expense' ? t('expense') : t('income'), reason: c.reason, amount: +c.amount })), { search:false });
+  }
 }
 
-async function repProfit(box){
-  rangePicker(box, async (from, to, out) => {
-    const items = await itemsRange(from, to);
-    const by = {}, byCat = {}; let noCost = new Set();
-    for (const i of items){
-      const p = prodById(i.product_id);
-      const k = i.product_id || i.name;
-      const o = by[k] ||= { name: p ? pName(p) : i.name, qty: 0, sales: 0, cost: 0 };
-      o.qty += +i.qty; o.sales += +i.line_total; o.cost += +i.qty * +i.unit_cost;
-      if (p && !(+i.unit_cost) && +i.qty > 0) noCost.add(pName(p));
-      const cn = p ? catName(S.categories.find(c => c.id === p.category_id)) || L('بدون قسم','No category') : L('خصومات وعروض','Discounts');
-      const c = byCat[cn] ||= { sales: 0, cost: 0 }; c.sales += +i.line_total; c.cost += +i.qty * +i.unit_cost;
-    }
-    const rows = Object.values(by).map(o => ({ ...o, profit: o.sales - o.cost, margin: o.sales ? (o.sales - o.cost) / o.sales * 100 : 0 })).sort((a, b) => b.profit - a.profit);
-    const tS = rows.reduce((a, r) => a + r.sales, 0), tP = rows.reduce((a, r) => a + r.profit, 0);
-    out.innerHTML = `<div class="kpis"><div class="kpi"><div class="k">${L('المبيعات','Sales')}</div><div class="v num">${money(tS)}</div></div>
-      <div class="kpi"><div class="k">${L('الربح','Profit')}</div><div class="v num">${money(tP)}</div></div><div class="kpi"><div class="k">${L('نسبة الربح','Margin')}</div><div class="v num">${tS ? Math.round(tP / tS * 100) : 0}%</div></div></div>
-      ${noCost.size ? `<p class="tag red" style="padding:8px">${L('أصناف اتباعت من غير تكلفة، ربحها مش حقيقي: ','Items sold with no cost, so their profit is not real: ')}${esc([...noCost].slice(0, 12).join('، '))}${noCost.size > 12 ? '…' : ''}</p>` : ''}
-      <div class="section"><h3>${L('الربح حسب القسم','Profit by category')}</h3>${bars(Object.entries(byCat).map(([k, c]) => ({ k, v: r2(c.sales - c.cost) })).sort((a, b) => b.v - a.v))}</div>
-      <div class="section scroll"><h3>${L('الربح حسب الصنف','Profit by item')}</h3><table><thead><tr><th>${t('name')}</th><th>${L('الكمية','Qty')}</th><th>${L('المبيعات','Sales')}</th><th>${t('cost')}</th><th>${L('الربح','Profit')}</th><th>%</th></tr></thead><tbody>
-      ${rows.map(r => `<tr><td>${esc(r.name)}</td><td class="num">${r2(r.qty)}</td><td class="num">${money(r.sales)}</td><td class="num">${money(r.cost)}</td><td class="num ${r.profit < 0 ? 'down' : ''}">${money(r.profit)}</td><td class="num">${Math.round(r.margin)}%</td></tr>`).join('')}</tbody></table></div>`;
-    $('#rgCsv').onclick = () => downloadFile(`profit-${repTab.from}-${repTab.to}.csv`, [csvRow(['item','qty','sales','cost','profit','margin_pct'])].concat(rows.map(r => csvRow([r.name, r2(r.qty), r2(r.sales), r2(r.cost), r2(r.profit), Math.round(r.margin)]))).join('\n'));
-  });
+async function repSummary(from, to, box){
+  const sales = await salesRange(from, to);
+  const days = {};
+  for (let d = new Date(from); d < to; d = addDays(d, 1)) days[localDate(d)] = { day: localDate(d), receipts: 0, gross: 0, discount: 0, returns: 0, net: 0, insta: 0 };
+  for (const s of sales){ const o = days[localDate(new Date(s.created_at))]; if (!o) continue;
+    if (s.kind === 'sale'){ o.receipts++; o.gross += +s.total + +s.discount; o.discount += +s.discount; }
+    if (s.kind === 'return') o.returns += -s.total;
+    o.net += +s.total; if (s.payment === 'instapay') o.insta += +s.total; }
+  const rows = Object.values(days).map(o => ({ ...o, avg: o.receipts ? o.net / o.receipts : 0 }));
+  const tot = rows.reduce((a, r) => ({ day: L('الإجمالي','Total'), receipts: a.receipts + r.receipts, gross: a.gross + r.gross, discount: a.discount + r.discount, returns: a.returns + r.returns, net: a.net + r.net, insta: a.insta + r.insta }), { receipts:0, gross:0, discount:0, returns:0, net:0, insta:0 });
+  tot.avg = tot.receipts ? tot.net / tot.receipts : 0;
+  box.innerHTML = kpiRow([[L('صافي المبيعات','Net sales'), M(tot.net), 'main'], [L('فواتير','Receipts'), tot.receipts], [L('متوسط الفاتورة','Average receipt'), M(tot.avg)],
+    [L('خصومات','Discounts'), M(tot.discount)], [L('مرتجعات','Returns'), M(tot.returns)], [L('متوسط اليوم','Average per day'), M(tot.net / Math.max(1, rows.length))]]);
+  if (rows.length > 1 && rows.length <= 62) box.insertAdjacentHTML('beforeend', `<div class="section">${bars(rows.map(r => ({ k: r.day.slice(5), v: r2(r.net) })))}</div>`);
+  repTable(box, [{ k:'day', label:L('اليوم','Day') }, { k:'receipts', label:L('فواتير','Receipts'), num:1 }, { k:'gross', label:L('قبل الخصم','Before discount'), num:1, fmt:M },
+    { k:'discount', label:t('discount'), num:1, fmt:M }, { k:'returns', label:L('مرتجعات','Returns'), num:1, fmt:M }, { k:'net', label:L('صافي','Net'), num:1, fmt:M },
+    { k:'insta', label:t('instapay'), num:1, fmt:M }, { k:'avg', label:L('متوسط الفاتورة','Avg receipt'), num:1, fmt:M }], rows, { search:false, total: tot });
+}
+
+function aggItems(items){
+  const by = {};
+  for (const i of items){
+    const p = prodById(i.product_id); const k = i.product_id || i.name;
+    const o = by[k] ||= { name: p ? pName(p) : i.name, cat: catOf(p), qty: 0, returned: 0, sales: 0, cost: 0, discount: 0, noCost: false, isLine: !i.product_id };
+    if (+i.qty < 0) o.returned += -i.qty; else o.qty += +i.qty;
+    o.sales += +i.line_total; o.cost += +i.qty * +i.unit_cost; o.discount += +i.discount;
+    if (p && +i.qty > 0 && !(+i.unit_cost)) o.noCost = true;
+  }
+  return Object.values(by).map(o => ({ ...o, qty: r2(o.qty), returned: r2(o.returned), sales: r2(o.sales), cost: r2(o.cost), profit: r2(o.sales - o.cost), margin: o.sales ? Math.round((o.sales - o.cost) / o.sales * 100) : 0 }));
+}
+async function repItems(from, to, box){
+  const rows = aggItems(await itemsRange(from, to)).filter(r => !r.isLine);
+  const tS = sum(rows, r => r.sales), tP = sum(rows, r => r.profit);
+  const noCost = rows.filter(r => r.noCost).length;
+  box.innerHTML = kpiRow([[L('المبيعات','Sales'), M(tS), 'main'], [L('الربح','Profit'), M(tP)], [L('نسبة الربح','Margin'), pct(tP, tS)], [L('أصناف اتباعت','Items sold'), rows.filter(r => r.qty > 0).length]])
+    + (noCost ? `<p class="tag red" style="padding:6px 10px">${noCost} ${L('صنف من غير تكلفة — ربحهم مش حقيقي (معلّمين بالأحمر)','items have no cost — their profit is not real (marked red)')}</p>` : '');
+  repTable(box, [{ k:'name', label:t('name'), cls: r => r.noCost ? 'down' : '' }, { k:'cat', label:t('category') }, { k:'qty', label:L('اتباع','Sold'), num:1 }, { k:'returned', label:L('رجع','Returned'), num:1 },
+    { k:'sales', label:L('المبيعات','Sales'), num:1, fmt:M }, { k:'cost', label:t('cost'), num:1, fmt:M }, { k:'profit', label:L('الربح','Profit'), num:1, fmt:M }, { k:'margin', label:'%', num:1, fmt: v => v + '%' }],
+    rows, { sortBy:'sales' });
+}
+async function repCats(from, to, box){
+  const items = aggItems(await itemsRange(from, to)).filter(r => !r.isLine);
+  const by = {}; for (const r of items){ const o = by[r.cat] ||= { cat: r.cat, qty: 0, sales: 0, cost: 0 }; o.qty += r.qty; o.sales += r.sales; o.cost += r.cost; }
+  const rows = Object.values(by).map(o => ({ ...o, qty: r2(o.qty), profit: r2(o.sales - o.cost), margin: o.sales ? Math.round((o.sales - o.cost) / o.sales * 100) : 0 }));
+  const tS = sum(rows, r => r.sales);
+  rows.forEach(r => r.share = tS ? Math.round(r.sales / tS * 100) : 0);
+  box.innerHTML = `<div class="section">${bars(rows.sort((a, b) => b.sales - a.sales).map(r => ({ k: r.cat, v: r2(r.sales) })))}</div>`;
+  repTable(box, [{ k:'cat', label:t('category') }, { k:'qty', label:L('الكمية','Qty'), num:1 }, { k:'sales', label:L('المبيعات','Sales'), num:1, fmt:M }, { k:'share', label:L('من المبيعات','Share'), num:1, fmt: v => v + '%' },
+    { k:'profit', label:L('الربح','Profit'), num:1, fmt:M }, { k:'margin', label:'%', num:1, fmt: v => v + '%' }], rows, { search:false, sortBy:'sales' });
+}
+async function repTime(from, to, box){
+  const sales = (await salesRange(from, to)).filter(s => s.kind !== 'return');
+  const names = L('الأحد,الاتنين,التلات,الأربع,الخميس,الجمعة,السبت','Sun,Mon,Tue,Wed,Thu,Fri,Sat').split(',');
+  const nDays = {}; for (let d = new Date(from); d < to; d = addDays(d, 1)) nDays[d.getDay()] = (nDays[d.getDay()] || 0) + 1;
+  const totalDays = Math.max(1, Math.round((to - from) / 864e5));
+  const byDay = names.map((k, i) => ({ k, v: r2(sum(sales.filter(s => new Date(s.created_at).getDay() === i), s => s.total) / (nDays[i] || 1)), n: sales.filter(s => new Date(s.created_at).getDay() === i).length }));
+  const byHour = Array.from({ length: 24 }, (_, h) => ({ k: `${h}:00`, v: r2(sum(sales.filter(s => new Date(s.created_at).getHours() === h), s => s.total) / totalDays), n: sales.filter(s => new Date(s.created_at).getHours() === h).length })).filter(r => r.n);
+  const bd = [...byDay].sort((a, b) => b.v - a.v)[0], bh = [...byHour].sort((a, b) => b.v - a.v)[0];
+  box.innerHTML = kpiRow([[L('أحسن يوم','Best day'), bd && bd.v ? bd.k : '—', 'main'], [L('أحسن ساعة','Best hour'), bh ? bh.k : '—']])
+    + `<div class="grid2"><div class="section"><h3>${L('متوسط المبيعات لكل يوم','Average sales per weekday')}</h3>${bars(byDay)}</div><div class="section"><h3>${L('متوسط المبيعات لكل ساعة','Average sales per hour')}</h3>${bars(byHour)}</div></div>`;
+  REP_LAST = { cols: [{ k:'type', label:'type' }, { k:'k', label:'key' }, { k:'v', label:'avg_sales' }, { k:'n', label:'receipts' }], rows: byDay.map(r => ({ type:'weekday', ...r })).concat(byHour.map(r => ({ type:'hour', ...r }))) };
+}
+async function repStaff(from, to, box){
+  const sales = await salesRange(from, to);
+  const by = {};
+  for (const s of sales){ const o = by[s.staff_id] ||= { name: staffName(s.staff_id) || '—', receipts: 0, sales: 0, returns: 0, exchanges: 0, discount: 0 };
+    if (s.kind === 'sale'){ o.receipts++; o.sales += +s.total; o.discount += +s.discount; } else if (s.kind === 'return') o.returns += -s.total; else o.exchanges++; }
+  const rows = Object.values(by).map(o => ({ ...o, avg: o.receipts ? o.sales / o.receipts : 0 }));
+  box.innerHTML = '';
+  repTable(box, [{ k:'name', label:L('الكاشير','Cashier') }, { k:'receipts', label:L('فواتير','Receipts'), num:1 }, { k:'sales', label:L('المبيعات','Sales'), num:1, fmt:M }, { k:'avg', label:L('متوسط الفاتورة','Avg receipt'), num:1, fmt:M },
+    { k:'discount', label:t('discount'), num:1, fmt:M }, { k:'returns', label:L('مرتجعات','Returns'), num:1, fmt:M }, { k:'exchanges', label:L('استبدال','Exchanges'), num:1 }], rows, { search:false, sortBy:'sales' });
+}
+async function repReturns(from, to, box){
+  const items = (await itemsRange(from, to)).filter(i => i.sales.kind !== 'sale' && +i.qty < 0 && i.product_id);
+  const by = {}; for (const i of items){ const p = prodById(i.product_id); const o = by[i.product_id] ||= { name: p ? pName(p) : i.name, qty: 0, value: 0, returns: 0, exchanges: 0 };
+    o.qty += -i.qty; o.value += -i.line_total; if (i.sales.kind === 'return') o.returns++; else o.exchanges++; }
+  const rows = Object.values(by).map(o => ({ ...o, qty: r2(o.qty), value: r2(o.value) }));
+  box.innerHTML = kpiRow([[L('قطع رجعت','Pieces returned'), r2(sum(rows, r => r.qty)), 'main'], [L('قيمتها','Their value'), M(sum(rows, r => r.value))]]);
+  repTable(box, [{ k:'name', label:t('name') }, { k:'qty', label:L('رجع','Returned'), num:1 }, { k:'value', label:L('القيمة','Value'), num:1, fmt:M }, { k:'returns', label:L('مرتجع','Returns'), num:1 }, { k:'exchanges', label:L('استبدال','Exchanges'), num:1 }], rows, { sortBy:'qty' });
+}
+
+/* ---------- Stock reports ---------- */
+const stockItems = () => S.products.filter(p => p.active && p.track_stock && !p.is_cafe);
+async function repValue(from, to, box){
+  await refreshData().catch(() => {});
+  const rows = stockItems().map(p => ({ name: pName(p), cat: catOf(p), stock: r2(p.stock), cost: +p.cost, price: +p.price, atCost: r2(Math.max(0, p.stock) * p.cost), atPrice: r2(Math.max(0, p.stock) * p.price) }));
+  const c = sum(rows, r => r.atCost), pr = sum(rows, r => r.atPrice);
+  box.innerHTML = kpiRow([[L('قيمة المخزون بالتكلفة','Stock value at cost'), M(c), 'main'], [L('بسعر البيع','At selling price'), M(pr)], [L('ربح متوقع','Expected profit'), M(pr - c)], [L('أصناف في المخزون','Items in stock'), rows.filter(r => r.stock > 0).length]]);
+  const byCat = {}; rows.forEach(r => byCat[r.cat] = (byCat[r.cat] || 0) + r.atCost);
+  box.insertAdjacentHTML('beforeend', `<div class="section">${bars(Object.entries(byCat).map(([k, v]) => ({ k, v: r2(v) })).sort((a, b) => b.v - a.v))}</div>`);
+  repTable(box, [{ k:'name', label:t('name') }, { k:'cat', label:t('category') }, { k:'stock', label:t('stockQty'), num:1 }, { k:'cost', label:t('cost'), num:1, fmt:M }, { k:'price', label:t('price'), num:1, fmt:M },
+    { k:'atCost', label:L('القيمة بالتكلفة','Value at cost'), num:1, fmt:M }, { k:'atPrice', label:L('القيمة بالبيع','Value at price'), num:1, fmt:M }], rows, { sortBy:'atCost' });
+}
+async function repLow(from, to, box){
+  await refreshData().catch(() => {});
+  const rows = stockItems().filter(p => +p.stock <= 0 || (+p.min_stock > 0 && +p.stock <= +p.min_stock)).map(p => ({ name: pName(p), cat: catOf(p),
+    supplier: S.suppliers.find(s => s.id === p.supplier_id)?.name || '', stock: r2(p.stock), min: +p.min_stock || 0, state: +p.stock <= 0 ? L('خلص','Out') : L('قليل','Low') }));
+  box.innerHTML = kpiRow([[L('خلصان','Out of stock'), rows.filter(r => r.stock <= 0).length, 'main'], [L('قليل','Low'), rows.filter(r => r.stock > 0).length]])
+    + `<p class="muted">${L('لو أغلب الأصناف ظاهرة هنا، يبقى محتاج تعمل جرد الأول (المخزون ← جرد).','If most items show here, do a stock count first (Stock → Count).')}</p>`;
+  repTable(box, [{ k:'name', label:t('name') }, { k:'cat', label:t('category') }, { k:'supplier', label:t('supplier') }, { k:'stock', label:t('stockQty'), num:1 }, { k:'min', label:t('minStock'), num:1 },
+    { k:'state', label:L('الحالة','Status'), fmt: (v, r) => `<span class="tag ${r.stock <= 0 ? 'red' : 'orange'}">${esc(v)}</span>` }], rows, { sortBy:'stock' });
+}
+async function repMoves(from, to, box){
+  const moves = await movesRange(from, to);
+  const R = { sale:L('بيع','Sold'), return:L('مرتجع','Returned'), exchange:L('استبدال','Exchange'), purchase:L('شراء','Bought'), purchase_cancel:L('إلغاء شراء','Purchase cancelled'), supplier_return:L('رجع للمورد','To supplier'), waste:L('هالك','Wasted'), adjust:L('تعديل','Adjusted'), count:L('جرد','Counted'), import:L('استيراد','Imported') };
+  const by = {};
+  for (const m of moves){ const p = prodById(m.product_id); const o = by[m.product_id] ||= { name: p ? pName(p) : '?', sold: 0, bought: 0, back: 0, wasted: 0, other: 0, net: 0, now: p ? r2(p.stock) : 0 };
+    const q = +m.qty_change; o.net += q;
+    if (m.reason === 'sale' || m.reason === 'exchange' && q < 0) o.sold += -q; else if (m.reason === 'purchase') o.bought += q;
+    else if (m.reason === 'return' || m.reason === 'exchange') o.back += q; else if (m.reason === 'waste') o.wasted += -q; else o.other += q; }
+  const rows = Object.values(by).map(o => ({ ...o, sold: r2(o.sold), bought: r2(o.bought), back: r2(o.back), wasted: r2(o.wasted), other: r2(o.other), net: r2(o.net) }));
+  box.innerHTML = kpiRow(Object.entries(moves.reduce((a, m) => (a[m.reason] = (a[m.reason] || 0) + Math.abs(+m.qty_change), a), {})).map(([k, v]) => [R[k] || k, r2(v)]));
+  repTable(box, [{ k:'name', label:t('name') }, { k:'sold', label:L('اتباع','Sold'), num:1 }, { k:'bought', label:L('اتشرى','Bought'), num:1 }, { k:'back', label:L('رجع','Returned'), num:1 },
+    { k:'wasted', label:L('هالك','Wasted'), num:1 }, { k:'other', label:L('جرد/تعديل','Count/adjust'), num:1 }, { k:'net', label:L('الصافي','Net'), num:1, cls: r => r.net < 0 ? 'down' : 'up' }, { k:'now', label:L('المخزون دلوقتي','Stock now'), num:1 }], rows, { sortBy:'sold' });
+}
+async function repDead(from, to, box){
+  const sold = new Set((await itemsRange(from, to)).filter(i => +i.qty > 0).map(i => i.product_id));
+  const rows = stockItems().filter(p => +p.stock > 0 && !sold.has(p.id)).map(p => ({ name: pName(p), cat: catOf(p), stock: r2(p.stock), value: r2(p.stock * p.cost) }));
+  box.innerHTML = kpiRow([[L('أصناف مباعتش','Items not sold'), rows.length, 'main'], [L('فلوس واقفة فيها','Money tied up'), M(sum(rows, r => r.value))]]);
+  repTable(box, [{ k:'name', label:t('name') }, { k:'cat', label:t('category') }, { k:'stock', label:t('stockQty'), num:1 }, { k:'value', label:L('القيمة','Value'), num:1, fmt:M }], rows, { sortBy:'value' });
+}
+
+/* ---------- Money reports ---------- */
+async function repPL(from, to, box){
+  const [items, cash, waste] = await Promise.all([itemsRange(from, to), cashRange(from, to), movesRange(from, to, 'waste')]);
+  const salesV = sum(items, i => i.line_total), cogs = sum(items, i => +i.qty * +i.unit_cost);
+  const exp = sum(cash.filter(c => c.kind === 'expense'), c => c.amount), inc = sum(cash.filter(c => c.kind === 'income'), c => c.amount);
+  const wasteV = sum(waste, m => -m.qty_change * (+m.unit_cost || 0));
+  const gross = salesV - cogs, net = gross - exp - wasteV + inc;
+  const lines = [[L('صافي المبيعات','Net sales'), salesV], [L('تكلفة البضاعة المباعة','Cost of goods sold'), -cogs], [L('مجمل الربح','Gross profit'), gross, 1],
+    [L('المصروفات','Expenses'), -exp], [L('الهالك','Wastage'), -wasteV], [L('إيرادات أخرى','Other income'), inc], [L('صافي الربح','Net profit'), net, 1]];
+  box.innerHTML = kpiRow([[L('صافي الربح','Net profit'), M(net), 'main'], [L('مجمل الربح','Gross profit'), M(gross)], [L('نسبة مجمل الربح','Gross margin'), pct(gross, salesV)]])
+    + `<div class="card pl">${lines.map(([k, v, b]) => `<div class="tot ${b ? 'big' : ''}"><span>${k}</span><span class="num ${v < 0 ? 'down' : ''}">${M(v)}</span></div>`).join('')}</div>
+    <p class="muted">${L('الربح محسوب بتكلفة الصنف وقت البيع. الأصناف اللي من غير تكلفة بتطلع ربحها أعلى من الحقيقي.','Profit uses each item\'s cost at the time of sale. Items with no cost show more profit than they really make.')}</p>`;
+  REP_LAST = { cols: [{ k:'k', label:'line' }, { k:'v', label:'amount' }], rows: lines.map(([k, v]) => ({ k, v: r2(v) })) };
+}
+async function repExp(from, to, box){
+  const cash = await cashRange(from, to);
+  const rows = cash.map(c => ({ time: timeFmt(c.created_at), kind: c.kind === 'expense' ? t('expense') : t('income'), reason: c.reason, amount: +c.amount, who: staffName(c.staff_id) }));
+  const byR = {}; cash.filter(c => c.kind === 'expense').forEach(c => byR[c.reason] = (byR[c.reason] || 0) + +c.amount);
+  box.innerHTML = kpiRow([[t('expense'), M(sum(cash.filter(c => c.kind === 'expense'), c => c.amount)), 'main'], [t('income'), M(sum(cash.filter(c => c.kind === 'income'), c => c.amount))]])
+    + (Object.keys(byR).length ? `<div class="section">${bars(Object.entries(byR).map(([k, v]) => ({ k, v: r2(v) })).sort((a, b) => b.v - a.v))}</div>` : '');
+  repTable(box, [{ k:'time', label:L('الوقت','Time') }, { k:'kind', label:L('النوع','Type') }, { k:'reason', label:t('reason') }, { k:'amount', label:t('amount'), num:1, fmt:M }, { k:'who', label:L('مين','Who') }], rows);
+}
+async function repBuy(from, to, box){
+  const [pur, debt] = await Promise.all([
+    fetchAll('purchases', 'id,supplier_id,created_at,status,total', q => q.gte('created_at', from.toISOString()).lt('created_at', to.toISOString())),
+    fetchAll('supplier_debt', '*')]);
+  const by = {};
+  for (const s of S.suppliers) by[s.id] = { name: s.name, deliveries: 0, total: 0, owed: +(debt.find(d => d.supplier_id === s.id)?.owed || 0) };
+  for (const p of pur.filter(p => p.status !== 'cancelled')){ const o = by[p.supplier_id] ||= { name: '?', deliveries: 0, total: 0, owed: 0 }; o.deliveries++; o.total += +p.total; }
+  const rows = Object.values(by).filter(o => o.deliveries || o.owed);
+  box.innerHTML = kpiRow([[L('مشتريات الفترة','Bought in period'), M(sum(rows, r => r.total)), 'main'], [L('علينا للموردين كلهم','We owe all suppliers'), M(sum(Object.values(by), r => r.owed))]]);
+  repTable(box, [{ k:'name', label:t('supplier') }, { k:'deliveries', label:L('استلامات','Deliveries'), num:1 }, { k:'total', label:L('في الفترة','In period'), num:1, fmt:M }, { k:'owed', label:L('علينا دلوقتي','Owed now'), num:1, fmt:M, cls: r => r.owed > 0 ? 'down' : '' }], rows, { search:false, sortBy:'total' });
+}
+async function repWaste(from, to, box){
+  const moves = await movesRange(from, to, 'waste');
+  const rows = moves.map(m => ({ time: timeFmt(m.created_at), name: pName(prodById(m.product_id)), qty: r2(-m.qty_change), reason: m.note || '', value: r2(-m.qty_change * (+m.unit_cost || 0)), who: staffName(m.staff_id) }));
+  box.innerHTML = kpiRow([[L('قيمة الهالك','Wastage value'), M(sum(rows, r => r.value)), 'main'], [L('مرات','Entries'), rows.length]]);
+  repTable(box, [{ k:'time', label:L('الوقت','Time') }, { k:'name', label:t('name') }, { k:'qty', label:L('الكمية','Qty'), num:1 }, { k:'reason', label:t('reason') }, { k:'value', label:L('القيمة','Value'), num:1, fmt:M }, { k:'who', label:L('مين','Who') }], rows, { sortBy:'value' });
 }
 
 /* ---------- Sales: every receipt, and every shift with its cash count (manager web) ---------- */
