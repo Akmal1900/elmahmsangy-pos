@@ -42,14 +42,13 @@ const REPORTS = [
   { id:'items', g:'sales', i:'items', t:['مبيعات الأصناف','Item sales'], d:['كل صنف: الكمية والمبيعات والربح','Every item: quantity, sales, profit'], run: repItems },
   { id:'cats', g:'sales', i:'cats', t:['مبيعات الأقسام','Category sales'], d:['المبيعات والربح لكل قسم','Sales and profit per category'], run: repCats },
   { id:'time', g:'sales', i:'time', t:['أوقات البيع','Busy times'], d:['أحسن ساعات وأيام في الأسبوع','Best hours and weekdays'], run: repTime },
-  { id:'staff', g:'sales', i:'staff', t:['حسب الكاشير','By cashier'], d:['فواتير ومبيعات كل كاشير','Receipts and sales per cashier'], run: repStaff },
   { id:'returns', g:'sales', i:'ret', t:['المرتجعات والاستبدال','Returns & exchanges'], d:['الأصناف اللي رجعت','Items that came back'], run: repReturns },
   { id:'value', g:'stock', i:'value', t:['قيمة المخزون','Stock value'], d:['المخزون الحالي بالتكلفة وبسعر البيع','Stock on hand at cost and at price'], range:'none', run: repValue },
   { id:'low', g:'stock', i:'low', t:['نواقص المخزون','Low & out of stock'], d:['اللي خلص أو تحت الحد الأدنى','Out of stock or below minimum'], range:'none', run: repLow },
   { id:'moves', g:'stock', i:'moves', t:['حركة المخزون','Stock movement'], d:['بيع، شراء، مرتجع، هالك، جرد لكل صنف','Sold, bought, returned, wasted, counted per item'], run: repMoves },
   { id:'dead', g:'stock', i:'dead', t:['أصناف واقفة','Dead stock'], d:['مباعتش في الفترة دي','Not sold in the period'], run: repDead },
   { id:'pl', g:'money', i:'pl', t:['الأرباح والخسائر','Profit & loss'], d:['المبيعات − التكلفة − المصروفات − الهالك','Sales − cost − expenses − wastage'], run: repPL },
-  { id:'exp', g:'money', i:'exp', t:['المصروفات والإيرادات','Expenses & income'], d:['كل مصروف وإيراد من الدرج','Every drawer expense and income'], run: repExp },
+  { id:'exp', g:'money', i:'exp', t:['المصروفات والإيرادات','Expenses & income'], d:['كل مصروف وإيراد، وتضيف لأي يوم','Every expense and income — add for any day'], run: repExp },
   { id:'buy', g:'money', i:'buy', t:['المشتريات','Purchases'], d:['الاستلامات لكل مورد وحسابه','Deliveries per supplier and balance'], run: repBuy },
   { id:'waste', g:'money', i:'waste', t:['الهالك','Wastage'], d:['المكسور والمنتهي وقيمته','Broken and expired, with its cost'], run: repWaste },
 ];
@@ -306,11 +305,42 @@ async function repPL(from, to, box){
 }
 async function repExp(from, to, box){
   const cash = await cashRange(from, to);
-  const rows = cash.map(c => ({ time: timeFmt(c.created_at), kind: c.kind === 'expense' ? t('expense') : t('income'), reason: c.reason, amount: +c.amount, who: staffName(c.staff_id) }));
+  const rows = cash.map(c => ({ id: c.id, time: timeFmt(c.created_at), kind: c.kind === 'expense' ? t('expense') : t('income'), reason: c.reason, amount: +c.amount, who: staffName(c.staff_id) }));
+  const last = new Date(to - 1), defDay = localDate() <= localDate(last) && localDate() >= localDate(from) ? localDate() : localDate(last);
   const byR = {}; cash.filter(c => c.kind === 'expense').forEach(c => byR[c.reason] = (byR[c.reason] || 0) + +c.amount);
   box.innerHTML = kpiRow([[t('expense'), M(sum(cash.filter(c => c.kind === 'expense'), c => c.amount)), 'main'], [t('income'), M(sum(cash.filter(c => c.kind === 'income'), c => c.amount))]])
+    + `<div class="card add-cash"><h3>${L('إضافة مصروف أو إيراد لأي يوم','Add an expense or income for any day')}</h3>
+      <div class="row wrap" style="gap:8px;align-items:flex-end">
+        <label style="width:160px">${L('اليوم','Day')}<input id="xcD" type="date" value="${defDay}" max="${localDate()}"></label>
+        <div class="seg3" style="margin-bottom:2px"><button class="on" data-xk="expense">${t('expense')}</button><button data-xk="income">${t('income')}</button></div>
+        <label style="width:130px">${t('amount')}<input id="xcA" type="number" step="any" min="0"></label>
+        <label style="flex:1;min-width:180px">${t('reason')}<input id="xcR" placeholder="${L('مثلاً: كهربا، إيجار، تنظيف','e.g. electricity, rent, cleaning')}"></label>
+        <button class="btn" id="xcSave">${L('إضافة','Add')}</button>
+      </div></div>`
     + (Object.keys(byR).length ? `<div class="section">${bars(Object.entries(byR).map(([k, v]) => ({ k, v: r2(v) })).sort((a, b) => b.v - a.v))}</div>` : '');
-  repTable(box, [{ k:'time', label:L('الوقت','Time') }, { k:'kind', label:L('النوع','Type') }, { k:'reason', label:t('reason') }, { k:'amount', label:t('amount'), num:1, fmt:M }, { k:'who', label:L('مين','Who') }], rows);
+  let xk = 'expense';
+  box.querySelectorAll('[data-xk]').forEach(b => b.onclick = () => { xk = b.dataset.xk; box.querySelectorAll('[data-xk]').forEach(x => x.classList.toggle('on', x === b)); });
+  box.querySelector('#xcSave').onclick = async () => {
+    const day = box.querySelector('#xcD').value, amount = +box.querySelector('#xcA').value, reason = box.querySelector('#xcR').value.trim();
+    if (!day || !(amount > 0) || !reason) return toast(L('اكتب اليوم والمبلغ والسبب','Enter the day, amount and reason'), true);
+    const at = day === localDate() ? new Date() : new Date(day + 'T12:00:00');
+    const row = { id: uuid(), kind: xk, amount, reason, staff_id: S.user.id, shift_id: null, created_at: at.toISOString() };
+    queue({ type:'insert', table:'cash_entries', row }); logAct(xk, { amount, reason, day });
+    await flush(); toast(t('saved'));
+    if (at >= from && at < to) repExp(from, to, box);
+    else toast(L('اتحفظ — اليوم ده برّه الفترة اللي فاتحها','Saved — that day is outside the dates shown'));
+  };
+  if (box._delH) box.removeEventListener('click', box._delH);
+  box._delH = async e => {
+    const b = e.target.closest('[data-delcash]'); if (!b) return;
+    if (!(await confirmBox(L('مسح البند ده؟','Delete this entry?'), L('مسح','Delete')))) return;
+    const { error } = await sb.from('cash_entries').delete().eq('id', b.dataset.delcash);
+    if (error) return toast(error.message, true);
+    logAct('cash_delete', { id: b.dataset.delcash }); toast(L('اتمسح','Deleted')); repExp(from, to, box);
+  };
+  box.addEventListener('click', box._delH);
+  repTable(box, [{ k:'time', label:L('الوقت','Time') }, { k:'kind', label:L('النوع','Type') }, { k:'reason', label:t('reason') }, { k:'amount', label:t('amount'), num:1, fmt:M }, { k:'who', label:L('مين','Who') },
+    { k:'id', label:'', fmt: (v, r) => r.time ? `<button class="btn alt sm" data-delcash="${esc(v)}" title="${L('مسح','Delete')}">✕</button>` : '' }], rows);
 }
 async function repBuy(from, to, box){
   const [pur, debt] = await Promise.all([
