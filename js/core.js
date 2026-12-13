@@ -237,18 +237,20 @@ function renderLogin(msg){
   const till = MODE === 'till';
   $('#app').innerHTML = `<div class="center"><div class="app-title">${till ? L('الكاشير','Till') : L('الإدارة','Manager')}</div>
     <form class="card login" id="loginForm"><h2>${t('signIn')}</h2>
-    <label>${L('رقم الموظف أو الإيميل','Staff number or email')}<input id="lgUser" required autocomplete="username" dir="ltr"></label>
+    <label>${L('رقم الموظف أو الإيميل','Staff number or email')}<input id="lgUser" required autocomplete="username" dir="ltr" value="${esc(store.get('rememberUser', ''))}"></label>
     <label>${t('password')}<input type="password" id="lgPass" required autocomplete="current-password" dir="ltr"></label>
     ${till ? `<label>${t('device')}<input id="lgDev" value="${esc(S.device || '')}" placeholder="${L('كاشير الكمبيوتر','PC till')}"></label>` : ''}
     <button class="btn">${t('signIn')}</button><div class="muted" id="lgMsg">${esc(msg || '')}</div>
     <button type="button" class="btn alt sm" id="lgLang">${t('lang')}</button></form></div>`;
   $('#lgLang').onclick = () => { setLang(LANG === 'ar' ? 'en' : 'ar'); renderLogin(); };
-  setTimeout(() => $('#lgUser').focus(), 30);
+  setTimeout(() => ($('#lgUser').value ? $('#lgPass') : $('#lgUser')).focus(), 30);
   $('#loginForm').onsubmit = async e => {
     e.preventDefault(); $('#lgMsg').textContent = '…';
     if (till){ S.device = $('#lgDev').value.trim() || S.device || 'till'; store.set('device', S.device); }
     const { error } = await sb.auth.signInWithPassword({ email: loginToEmail($('#lgUser').value), password: $('#lgPass').value });
     if (error) { $('#lgMsg').textContent = /invalid/i.test(error.message) ? L('الرقم أو كلمة السر غلط','Wrong number/email or password') : error.message; return; }
+    // Always remembered: the login name is kept, and the device stays signed in until Sign out.
+    store.set('rememberUser', $('#lgUser').value.trim());
     boot();
   };
 }
