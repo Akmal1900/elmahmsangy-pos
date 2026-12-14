@@ -203,11 +203,25 @@ function itemPicker(input, { filter = () => true, onPick, keep = false }){
 }
 async function syncNow(btn){
   btn && btn.classList.add('spin');
+  const t0 = Date.now();
   try { await flush(); await refreshData(); S.online = true; store.set('lastSync', new Date().toISOString());
-    if ($('#tiles')) drawTiles();
+    redrawAfterSync();
+    if (Date.now() - t0 < 500) await new Promise(r => setTimeout(r, 500 - (Date.now() - t0)));
     toast(outbox.length ? L('في عمليات لسه متبعتتش','Some items are still waiting to send') : L('تمت المزامنة','Synced'), !!outbox.length);
   } catch { S.online = false; toast(L('مفيش إنترنت — هيتزامن لوحده أول ما يرجع','No internet — it will sync by itself when it is back'), true); }
   btn && btn.classList.remove('spin'); updateNetPill();
+}
+/* Shows the fresh data on whatever screen is open, without losing the cart or a form being filled. */
+function redrawAfterSync(){
+  if (typeof current === 'undefined' || !S.user) return;
+  const v = $('#view'); if (!v) return;
+  if (['sell', 'returns', 'exchange'].includes(current)){
+    if ($('#tiles') && typeof drawTiles === 'function') drawTiles();
+    if (typeof drawCart === 'function' && $('#cart')) drawCart();
+    return;
+  }
+  if (current === 'settings' || $('.modal-bg')) return;
+  if (typeof VIEWS !== 'undefined' && VIEWS[current]) VIEWS[current].fn(v);
 }
 const isOwner = () => S.user && S.user.role === 'owner';
 const prodById = id => S.products.find(p => p.id === id);

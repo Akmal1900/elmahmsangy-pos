@@ -351,7 +351,6 @@ function receiptHtml(sale, stOver){
       <div><span>${R('التاريخ', 'Date')}</span><b dir="ltr">${date}</b></div>
       <div><span>${R('الوقت', 'Time')}</span><b>${time}</b></div>
       <div><span>${R('رقم', 'No.')}</span><b dir="ltr">${esc(sale.id.slice(0, 6).toUpperCase())}</b></div>
-      <div><span>${R('الكاشير', 'Cashier')}</span><b>${esc(sale.staff_name || S.user?.name || '')}</b></div>
     </div>
     <table class="rc-items">
       <thead>${wide ? `<tr><th class="nm">${R('الصنف', 'Item')}</th><th>${R('كمية', 'Qty')}</th><th>${R('سعر', 'Price')}</th><th>${R('إجمالي', 'Total')}</th></tr>`

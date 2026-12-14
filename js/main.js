@@ -64,7 +64,7 @@ async function boot(){
   await startSession(data.session); flush();
 }
 // Refresh items, prices and offers every 2 minutes so both tills stay the same.
-setInterval(() => { if (S.user && navigator.onLine) refreshData().then(() => { if (current === 'sell' && $('#tiles')) drawTiles(); }).catch(() => {}); }, 120000);
+setInterval(() => { if (S.user && navigator.onLine) refreshData().then(() => { if (current === 'sell' && $('#tiles')) drawTiles(); updateNetPill(); }).catch(() => {}); }, 120000);
 
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => P.theme === 'system' && applyPrefs());
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
