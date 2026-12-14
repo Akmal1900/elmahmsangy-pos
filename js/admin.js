@@ -406,6 +406,7 @@ async function viewStaff(el){
 const SET_ICON = {
   look: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   print: '<path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/>',
+  pc: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
   sound: '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   sell: '<path d="M3 4h2l2.4 10.2a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 7H6"/><circle cx="9" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/>',
@@ -418,7 +419,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '14';
+const APP_VERSION = '15';
 
 function viewSettings(el){
   el.className = 'view';
@@ -446,10 +447,18 @@ function viewSettings(el){
       ${setRow(L('اللوجو واسم المحل فوق','Logo & store name on top'), L('اللوجو والتليفون بيتغيّروا من برنامج المدير','Logo and phone are set in the Manager app'), swP('printLogoName'))}
       ${setRow(L('لغة الإيصال','Receipt language'), '', segP('receiptLang', [['ar', 'عربي'], ['en', 'English']]))}
       ${setRow(L('تجربة','Test'), L('يطبع إيصال تجربة','Prints a sample receipt'), `<button class="btn alt sm" id="testPrint">${L('طباعة تجربة','Test print')}</button>`)}
-      <div class="help">${L('عشان يطبع على طول من غير نافذة الطباعة: اعمل الطابعة الافتراضية في ويندوز، وبعدين كليك يمين على أيقونة POS Till على سطح المكتب ← خصائص، وزوّد في آخر خانة "الهدف" مسافة وبعدها',
+      ${window.posNative ? `
+      ${setRow(L('طابعة الإيصالات','Receipt printer'), L('بيطبع عليها على طول من غير نافذة الطباعة','Prints straight to it, no print window'), `<select id="natPrinter" style="max-width:230px"><option value="">${L('الطابعة الافتراضية','Windows default printer')}</option></select>`)}
+      ` : ''}
+      ${window.posNative ? '' : `<div class="help">${L('عشان يطبع على طول من غير نافذة الطباعة: اعمل الطابعة الافتراضية في ويندوز، وبعدين كليك يمين على أيقونة POS Till على سطح المكتب ← خصائص، وزوّد في آخر خانة "الهدف" مسافة وبعدها',
         'To print straight away without the print window: make the receipt printer the default printer in Windows, then right-click the POS Till desktop icon → Properties, and add a space and this at the end of "Target":')} <code>--kiosk-printing</code>
-        ${L('وبعدين افتح البرنامج من الأيقونة دي. اسم المحل وعنوانه وآخر الإيصال بيتغيروا من الإدارة.','Then open the app from that icon. The store name, address and footer are set in the Manager web.')}</div>
+        ${L('وبعدين افتح البرنامج من الأيقونة دي. اسم المحل وعنوانه وآخر الإيصال بيتغيروا من الإدارة.','Then open the app from that icon. The store name, address and footer are set in the Manager web.')}</div>`}
     </div>`);
+    if (window.posNative) cards.push(`<div class="card"><h3>${setIcon('pc')}${L('برنامج الكمبيوتر','Desktop app')}</h3>
+      ${setRow(L('يفتح لوحده مع الويندوز','Open when Windows starts'), '', `<label class="switch"><input type="checkbox" id="natAuto"><span></span></label>`)}
+      <div class="help">${L('F11 ملء الشاشة · F5 تحديث · Ctrl + / Ctrl - تكبير وتصغير. البرنامج بيتحدّث لوحده من النت، ولو النت فصل بيكمل بيع ويبعت أول ما يرجع.',
+        'F11 full screen · F5 reload · Ctrl + / Ctrl − zoom. The app updates itself from the internet; with no internet it keeps selling and sends everything when it is back.')}</div>
+      <div class="muted" id="natVer" style="font-size:12px;margin-top:6px"></div></div>`);
     cards.push(`<div class="card"><h3>${setIcon('sell')}${L('البيع','Selling')}</h3>
       ${setRow(L('طريقة الدفع الافتراضية','Default payment'), '', segP('payDefault', [['cash', t('cash')], ['instapay', t('instapay')]]))}
       ${setRow(L('أزرار الفلوس السريعة','Quick cash buttons'), L('أرقام بينها فاصلة','Numbers with commas'), `<input id="quickIn" value="${esc(P.quick.join(','))}" dir="ltr" style="width:150px">`)}
@@ -511,6 +520,15 @@ function viewSettings(el){
   if (till){
     $('#seDev').onchange = e => { S.device = e.target.value.trim(); store.set('device', S.device); };
     $('#quickIn').onchange = e => { const v = e.target.value.split(/[,\s،]+/).map(Number).filter(n => n > 0).slice(0, 6); if (v.length){ P.quick = v; savePrefs(); } e.target.value = P.quick.join(','); };
+    if (window.posNative){
+      posNative.info().then(inf => {
+        const sel = $('#natPrinter'), au = $('#natAuto'); if (au) au.checked = !!inf.autoStart;
+        if ($('#natVer')) $('#natVer').textContent = `POS Till ${inf.version}`;
+        posNative.printers().then(list => { if (!sel) return; sel.insertAdjacentHTML('beforeend', list.map(p => `<option value="${esc(p.name)}">${esc(p.name)}${p.isDefault ? ' ★' : ''}</option>`).join('')); sel.value = inf.printer || ''; });
+      });
+      $('#natPrinter').onchange = e => { posNative.setPrinter(e.target.value); toast(t('saved')); };
+      $('#natAuto').onchange = async e => { e.target.checked = await posNative.setAutoStart(e.target.checked); toast(t('saved')); };
+    }
     $('#testPrint').onclick = () => printReceipt({ id: 'TEST0000', kind: 'sale', created_at: new Date().toISOString(), payment: 'cash', subtotal: 45, discount: 5, total: 40, paid: 50, change_due: 10,
       staff_name: S.user?.name, items: [{ name: L('صنف تجربة','Sample item'), qty: 2, unit_price: 15, line_total: 30 }, { name: L('صنف تاني','Another item'), qty: 1, unit_price: 15, line_total: 15 }] });
     let ck = 'expense';

@@ -374,6 +374,12 @@ async function printReceipt(sale){
   let ps = $('#pageSize'); if (!ps){ ps = document.createElement('style'); ps.id = 'pageSize'; document.head.appendChild(ps); }
   ps.textContent = `@media print{@page{size:${P.paper == 58 ? 58 : 80}mm auto;margin:0}}`;
   await Promise.all([...box.querySelectorAll('img')].map(i => i.decode ? i.decode().catch(() => {}) : null));
+  if (window.posNative && window.posNative.print){
+    // desktop app: print straight to the chosen receipt printer, no print window
+    const r = await window.posNative.print({ silent: true });
+    if (!r.ok && r.why && !/cancel/i.test(r.why)) toast(L('الطباعة ما نجحتش: ', 'Printing failed: ') + r.why, true);
+    return;
+  }
   setTimeout(() => window.print(), 30);
 }
 
