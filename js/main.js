@@ -56,12 +56,23 @@ function renderShell(name = current){
   VIEWS[name].fn($('#view'));
 }
 
+// Gives up waiting after ms; used so a dead connection can't keep the app on the loading screen.
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+// The saved sign-in, read straight from this device, for starting with no internet.
+function savedSession(){
+  try { const k = Object.keys(localStorage).find(k => /^sb-.*-auth-token$/.test(k)); const v = k && JSON.parse(localStorage.getItem(k));
+    return v && v.user ? v : null; } catch { return null; }
+}
 async function boot(){
-  const { data } = await sb.auth.getSession();
-  if (!data.session) return renderLogin();
-  try { await refreshData(); S.online = true; }
+  let session = null;
+  if (navigator.onLine){
+    try { session = (await withTimeout(sb.auth.getSession(), 5000)).data.session; }
+    catch { session = savedSession(); }            // internet "connected" but not really working
+  } else session = savedSession();                  // no internet: use the sign-in saved on this PC
+  if (!session) return renderLogin(navigator.onLine ? '' : L('مفيش إنترنت — أول تسجيل دخول محتاج نت.','No internet — the first sign-in needs internet.'));
+  try { if (!navigator.onLine) throw new Error('offline'); await withTimeout(refreshData(), 8000); S.online = true; }
   catch (e) { S.online = false; if (!S.staff.length) return renderLogin(L('مفيش اتصال بقاعدة البيانات: ','Cannot reach the database: ') + e.message); }
-  await startSession(data.session); flush();
+  await startSession(session); updateNetPill(); flush();
 }
 // Refresh items, prices and offers every 2 minutes so both tills stay the same.
 setInterval(() => { if (S.user && navigator.onLine) refreshData().then(() => { if (current === 'sell' && $('#tiles')) drawTiles(); updateNetPill(); }).catch(() => {}); }, 120000);
