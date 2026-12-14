@@ -128,7 +128,7 @@ const S = {   // app state
 /* ---------- this device's settings ---------- */
 const PREFS_DEF = { theme:'light', tile:'m', photos:true, lowBadge:false, print:'ask', paper:80, copies:1, printLogoName:true,
   payDefault:'cash', quick:[20,50,100,200], beep:true, focusAfterSale:true,
-  tapSound:true, receiptLang:'ar', saleSound:true, clock:true, h24:false, dateStyle:'long', sortItems:'default', confirmClear:true, requirePaid:false };
+  tapSound:true, receiptLang:'ar', printTick:false, saleSound:true, clock:true, h24:false, dateStyle:'long', sortItems:'default', confirmClear:true, requirePaid:false };
 let P = { ...PREFS_DEF, ...store.get('prefs', {}) };
 function savePrefs(){ store.set('prefs', P); applyPrefs(); }
 function applyPrefs(){

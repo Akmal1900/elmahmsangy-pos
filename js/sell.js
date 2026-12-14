@@ -2,7 +2,7 @@
 const Till = {
   mode: 'sale',                 // sale | return | exchange
   lines: [], outLines: [],      // outLines = items coming back (return / exchange "in")
-  cat: 'all', q: '', pay: P.payDefault, paid: null, customer: null, usePoints: false, printThis: false,
+  cat: 'all', q: '', pay: P.payDefault, paid: null, customer: null, usePoints: false, printThis: !!P.printTick,
   exchSide: 'in',               // which list a scan goes to in exchange mode
   held: store.get('held', []),
 };
@@ -232,7 +232,7 @@ function drawCart(){
   const cb = $('#custBtn', el); if (cb) cb.onclick = pickCustomer;
   const cx = $('#custX', el); if (cx) cx.onclick = () => { Till.customer = null; Till.usePoints = false; drawCart(); };
   const up = $('#usePts', el); if (up) up.onchange = () => { Till.usePoints = up.checked; drawCart(); };
-  const pr = $('#prt', el); if (pr) pr.onchange = () => { Till.printThis = pr.checked; };
+  const pr = $('#prt', el); if (pr) pr.onchange = () => { Till.printThis = pr.checked; P.printTick = pr.checked; savePrefs(); };
   const hb = $('#holdBtn', el); if (hb) hb.onclick = holdCart;
   const cl = $('#clrBtn', el); if (cl) cl.onclick = async () => { if (P.confirmClear && !(await confirmBox(L('مسح كل الأصناف من السلة؟','Remove everything from the cart?'), L('مسح','Clear')))) return; Till.lines = []; Till.paid = null; drawCart(); };
   const pb = $('#payBtn', el); if (pb) pb.onclick = checkout;
@@ -314,7 +314,7 @@ async function checkout(){
   const msg = m === 'sale' ? `${t('saved')} · ${money(c.total)}${sale.change_due ? ' · ' + t('change') + ' ' + money(sale.change_due) : ''}`
     : m === 'return' ? `${t('saved')} · ${t('giveBack')} ${money(-c.total)}` : `${t('saved')} · ${c.total > 0 ? t('customerPays') + ' ' + money(c.total) : c.total < 0 ? t('giveBack') + ' ' + money(-c.total) : t('noDiff')}`;
   toast(msg);
-  Till.lines = []; Till.outLines = []; Till.paid = null; Till.customer = null; Till.usePoints = false; Till.exchSide = 'in'; Till.printThis = false; Till.pay = P.payDefault;
+  Till.lines = []; Till.outLines = []; Till.paid = null; Till.customer = null; Till.usePoints = false; Till.exchSide = 'in'; Till.printThis = !!P.printTick; Till.pay = P.payDefault;
   if (m !== 'sale') { Till.mode = 'sale'; go('sell'); } else { drawCart(); if (P.focusAfterSale) $('#q')?.focus(); }
 }
 

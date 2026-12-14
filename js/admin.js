@@ -419,7 +419,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '15';
+const APP_VERSION = '16';
 
 function viewSettings(el){
   el.className = 'view';
@@ -471,12 +471,6 @@ function viewSettings(el){
       ${setRow(L('صوت عند مسح الباركود','Beep on scan'), '', swP('beep') + ` <button class="btn alt sm" data-try="beep">▶</button>`)}
       ${setRow(L('صوت عند حفظ البيع','Sound when a sale is saved'), '', swP('saleSound') + ` <button class="btn alt sm" data-try="sale">▶</button>`)}
     </div>`);
-    cards.push(`<div class="card"><h3>${setIcon('cash')}${L('الدرج: مصروف أو إيراد','Drawer: expense or income')}</h3>
-      <div class="row"><div class="seg3"><button data-ck="expense" class="on">${t('expense')}</button><button data-ck="income">${t('income')}</button></div>
-        <input id="ceA" type="number" inputmode="decimal" placeholder="${t('amount')}" style="width:120px"></div>
-      <input id="ceR" placeholder="${t('reason')}" list="ceDl"><datalist id="ceDl"><option value="${L('مرتب','Salary')}"><option value="${L('كهرباء','Electricity')}"><option value="${L('شاي وقهوة للمحل','Shop tea/coffee')}"><option value="${L('نقل بضاعة','Delivery fare')}"><option value="${L('أكياس','Bags')}"></datalist>
-      <button class="btn" id="ceSave">${t('save')}</button>
-      <div id="ceToday" class="hint"></div></div>`);
   } else if (isOwner()){
     cards.push(`<div class="card rc-set"><h3>${setIcon('store')}${L('المحل والإيصال','Store & receipt')}</h3>
       <div class="rc-set-grid"><div>
@@ -531,17 +525,6 @@ function viewSettings(el){
     }
     $('#testPrint').onclick = () => printReceipt({ id: 'TEST0000', kind: 'sale', created_at: new Date().toISOString(), payment: 'cash', subtotal: 45, discount: 5, total: 40, paid: 50, change_due: 10,
       staff_name: S.user?.name, items: [{ name: L('صنف تجربة','Sample item'), qty: 2, unit_price: 15, line_total: 30 }, { name: L('صنف تاني','Another item'), qty: 1, unit_price: 15, line_total: 15 }] });
-    let ck = 'expense';
-    $$('[data-ck]', el).forEach(b => b.onclick = () => { ck = b.dataset.ck; $$('[data-ck]', el).forEach(x => x.classList.toggle('on', x === b)); });
-    const today = () => { const l = store.get('shiftCash', []); $('#ceToday').textContent = l.length ? l.map(c => `${c.kind === 'expense' ? '−' : '+'}${money(c.amount)} ${c.reason}`).join(' · ') : ''; };
-    $('#ceSave').onclick = () => {
-      ensureShift();
-      const row = { id: uuid(), kind: ck, amount: +$('#ceA').value, reason: $('#ceR').value.trim(), staff_id: S.user.id, shift_id: S.shift.id, created_at: new Date().toISOString() };
-      if (!(row.amount > 0) || !row.reason) return toast(L('اكتب المبلغ والسبب','Enter amount and reason'), true);
-      queue({ type:'insert', table:'cash_entries', row }); const l = store.get('shiftCash', []); l.push(row); store.set('shiftCash', l);
-      logAct(row.kind, { amount: row.amount, reason: row.reason }); toast(t('saved')); $('#ceA').value = ''; $('#ceR').value = ''; today();
-    };
-    today();
   } else if (isOwner()){
     let logo = st.logo || null;
     const form = () => ({ ...st, logo, name_ar: $('#seName').value.trim(), show_name: $('#seShowName').checked, phone: $('#sePhone').value.trim(), address: $('#seAddr').value.trim(),
