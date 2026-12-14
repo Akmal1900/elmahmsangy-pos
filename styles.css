@@ -252,3 +252,9 @@ tr.click{cursor:pointer} tr.click:hover{background:var(--hover)}
 .pu-gfoot{display:flex;align-items:flex-end;gap:10px;padding:10px 12px;border-top:1px solid var(--line2)}
 .pu-gfoot label{width:180px}
 .pu-foot{margin-top:12px;align-items:center}
+
+.cash-split{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+@media (max-width:900px){.cash-split{grid-template-columns:1fr}}
+.cash-part h3{display:flex;justify-content:space-between;margin:0 0 8px;font-size:16px}
+.cash-part h3.down{color:var(--red,#d33)}.cash-part h3.up{color:var(--green,#1a8f3c)}
+.cash-part .section{margin-top:6px}
