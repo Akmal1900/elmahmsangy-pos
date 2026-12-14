@@ -305,10 +305,12 @@ async function repPL(from, to, box){
 }
 async function repExp(from, to, box){
   const cash = await cashRange(from, to);
-  const rows = cash.map(c => ({ id: c.id, time: timeFmt(c.created_at), kind: c.kind === 'expense' ? t('expense') : t('income'), reason: c.reason, amount: +c.amount, who: staffName(c.staff_id) }));
   const last = new Date(to - 1), defDay = localDate() <= localDate(last) && localDate() >= localDate(from) ? localDate() : localDate(last);
-  const byR = {}; cash.filter(c => c.kind === 'expense').forEach(c => byR[c.reason] = (byR[c.reason] || 0) + +c.amount);
-  box.innerHTML = kpiRow([[t('expense'), M(sum(cash.filter(c => c.kind === 'expense'), c => c.amount)), 'main'], [t('income'), M(sum(cash.filter(c => c.kind === 'income'), c => c.amount))]])
+  const part = kind => cash.filter(c => c.kind === kind).map(c => ({ id: c.id, time: timeFmt(c.created_at), reason: c.reason, amount: +c.amount, who: staffName(c.staff_id) }));
+  const ex = part('expense'), inc = part('income');
+  const byReason = rows => { const o = {}; rows.forEach(c => o[c.reason] = (o[c.reason] || 0) + c.amount); return Object.entries(o).map(([k, v]) => ({ k, v: r2(v) })).sort((a, b) => b.v - a.v); };
+  const net = r2(sum(inc, c => c.amount) - sum(ex, c => c.amount));
+  box.innerHTML = kpiRow([[t('expense'), M(sum(ex, c => c.amount)), 'main'], [t('income'), M(sum(inc, c => c.amount))], [L('الفرق','Net'), M(net)]])
     + `<div class="card add-cash"><h3>${L('إضافة مصروف أو إيراد لأي يوم','Add an expense or income for any day')}</h3>
       <div class="row wrap" style="gap:8px;align-items:flex-end">
         <label style="width:160px">${L('اليوم','Day')}<input id="xcD" type="date" value="${defDay}" max="${localDate()}"></label>
@@ -316,19 +318,36 @@ async function repExp(from, to, box){
         <label style="width:130px">${t('amount')}<input id="xcA" type="number" step="any" min="0"></label>
         <label style="flex:1;min-width:180px">${t('reason')}<input id="xcR" placeholder="${L('مثلاً: كهربا، إيجار، تنظيف','e.g. electricity, rent, cleaning')}"></label>
         <button class="btn" id="xcSave">${L('إضافة','Add')}</button>
-      </div></div>`
-    + (Object.keys(byR).length ? `<div class="section">${bars(Object.entries(byR).map(([k, v]) => ({ k, v: r2(v) })).sort((a, b) => b.v - a.v))}</div>` : '');
+      </div></div>
+    <div class="cash-split">
+      <div class="card cash-part"><h3 class="down">${L('المصروفات','Expenses')} <span class="num">${M(sum(ex, c => c.amount))}</span></h3><div id="xcEx"></div></div>
+      <div class="card cash-part"><h3 class="up">${L('الإيرادات','Income')} <span class="num">${M(sum(inc, c => c.amount))}</span></h3><div id="xcIn"></div></div>
+    </div>`;
+  const cols = [{ k:'time', label:L('الوقت','Time') }, { k:'reason', label:t('reason') }, { k:'amount', label:t('amount'), num:1, fmt:M }, { k:'who', label:L('مين','Who') },
+    { k:'id', label:'', fmt: (v, r) => r.time ? `<button class="btn alt sm" data-delcash="${esc(v)}" title="${L('مسح','Delete')}">✕</button>` : '' }];
+  for (const [id, rows] of [['#xcEx', ex], ['#xcIn', inc]]){
+    const el = box.querySelector(id);
+    if (!rows.length){ el.innerHTML = `<p class="muted">${L('مفيش في الفترة دي','Nothing in these dates')}</p>`; continue; }
+    if (byReason(rows).length > 1) el.innerHTML = bars(byReason(rows));
+    repTable(el, cols, rows, { search: rows.length > 8, sortBy: null });
+  }
+  REP_LAST = { cols: [{ k:'kind', label:L('النوع','Type') }, ...cols.slice(0, 4)], rows: ex.map(r => ({ ...r, kind: t('expense') })).concat(inc.map(r => ({ ...r, kind: t('income') }))) };
   let xk = 'expense';
   box.querySelectorAll('[data-xk]').forEach(b => b.onclick = () => { xk = b.dataset.xk; box.querySelectorAll('[data-xk]').forEach(x => x.classList.toggle('on', x === b)); });
-  box.querySelector('#xcSave').onclick = async () => {
+  const saveBtn = box.querySelector('#xcSave');
+  saveBtn.onclick = async () => {
     const day = box.querySelector('#xcD').value, amount = +box.querySelector('#xcA').value, reason = box.querySelector('#xcR').value.trim();
     if (!day || !(amount > 0) || !reason) return toast(L('اكتب اليوم والمبلغ والسبب','Enter the day, amount and reason'), true);
+    saveBtn.disabled = true;
     const at = day === localDate() ? new Date() : new Date(day + 'T12:00:00');
     const row = { id: uuid(), kind: xk, amount, reason, staff_id: S.user.id, shift_id: null, created_at: at.toISOString() };
-    queue({ type:'insert', table:'cash_entries', row }); logAct(xk, { amount, reason, day });
-    await flush(); toast(t('saved'));
-    if (at >= from && at < to) repExp(from, to, box);
-    else toast(L('اتحفظ — اليوم ده برّه الفترة اللي فاتحها','Saved — that day is outside the dates shown'));
+    const { error } = await sb.from('cash_entries').insert(row);
+    if (error){ saveBtn.disabled = false; return toast(error.message, true); }
+    logAct(xk, { amount, reason, day });
+    const dayTxt = new Date(day + 'T12:00:00').toLocaleDateString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { weekday:'long', day:'numeric', month:'long' });
+    if (at >= from && at < to) { toast(`${t('saved')} · ${dayTxt}`); return repExp(from, to, box); }
+    // the day is outside the dates on screen: jump to that day so the new entry is visible
+    repState.preset = 'custom'; repState.from = repState.to = day; toast(`${t('saved')} · ${dayTxt}`); viewReports($('#view'));
   };
   if (box._delH) box.removeEventListener('click', box._delH);
   box._delH = async e => {
@@ -339,8 +358,6 @@ async function repExp(from, to, box){
     logAct('cash_delete', { id: b.dataset.delcash }); toast(L('اتمسح','Deleted')); repExp(from, to, box);
   };
   box.addEventListener('click', box._delH);
-  repTable(box, [{ k:'time', label:L('الوقت','Time') }, { k:'kind', label:L('النوع','Type') }, { k:'reason', label:t('reason') }, { k:'amount', label:t('amount'), num:1, fmt:M }, { k:'who', label:L('مين','Who') },
-    { k:'id', label:'', fmt: (v, r) => r.time ? `<button class="btn alt sm" data-delcash="${esc(v)}" title="${L('مسح','Delete')}">✕</button>` : '' }], rows);
 }
 async function repBuy(from, to, box){
   const [pur, debt] = await Promise.all([
@@ -386,27 +403,43 @@ async function salesReceipts(box){
       q = q.gte('created_at', from.toISOString()).lt('created_at', to.toISOString()).order('created_at', { ascending: false });
       return salesTab.kind === 'all' ? q : q.eq('kind', salesTab.kind);
     });
-    $('#sdList').innerHTML = rows.length ? `<table><thead><tr><th>#</th><th>${L('الوقت','Time')}</th><th>${L('النوع','Type')}</th><th>${L('الكاشير','Cashier')}</th><th>${L('الجهاز','Till')}</th><th>${L('الدفع','Payment')}</th><th>${t('discount')}</th><th>${t('total')}</th></tr></thead><tbody>
+    $('#sdList').innerHTML = rows.length ? `<table><thead><tr><th>#</th><th>${L('الوقت','Time')}</th><th>${L('النوع','Type')}</th><th>${L('الكاشير','Cashier')}</th><th>${L('الجهاز','Till')}</th><th>${L('الدفع','Payment')}</th><th>${t('discount')}</th><th>${t('total')}</th><th></th></tr></thead><tbody>
       ${rows.map(s => `<tr class="click" data-s="${s.id}"><td class="num">${s.bill_no}</td><td>${new Date(s.created_at).toLocaleTimeString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { hour:'2-digit', minute:'2-digit' })}</td>
         <td>${kindTag(s.kind)}</td><td>${esc(staffName(s.staff_id))}</td><td>${esc(s.device || '')}</td><td>${s.payment === 'instapay' ? t('instapay') : t('cash')}</td>
-        <td class="num">${+s.discount ? money(s.discount) : ''}</td><td class="num ${+s.total < 0 ? 'down' : ''}"><b>${money(s.total)}</b></td></tr>`).join('')}</tbody></table>`
+        <td class="num">${+s.discount ? money(s.discount) : ''}</td><td class="num ${+s.total < 0 ? 'down' : ''}"><b>${money(s.total)}</b></td>
+        <td>${isOwner() ? `<button class="btn alt sm" data-sdel="${s.id}" title="${L('مسح الفاتورة','Delete receipt')}">✕</button>` : ''}</td></tr>`).join('')}</tbody></table>`
       : `<p class="muted">${L('مفيش فواتير في اليوم ده.','No receipts that day.')}</p>`;
-    $$('[data-s]', box).forEach(r => r.onclick = () => showReceipt(rows.find(s => s.id === r.dataset.s)));
+    $$('[data-s]', box).forEach(r => r.onclick = e => { if (e.target.closest('[data-sdel]')) return; showReceipt(rows.find(s => s.id === r.dataset.s), load); });
+    $$('[data-sdel]', box).forEach(b => b.onclick = () => deleteSale(rows.find(s => s.id === b.dataset.sdel), load));
   };
   $('#sdDay').onchange = load; $('#sdKind').onchange = load;
   $('#sdCsv').onclick = () => exportDaySales(salesTab.day).catch(e => toast(e.message, true));
   await load();
 }
 
-async function showReceipt(s){
+async function deleteSale(s, after){
+  if (!s || !isOwner()) return;
+  const what = s.kind === 'sale' ? L('البيعة','sale') : s.kind === 'return' ? L('المرتجع','return') : L('الاستبدال','exchange');
+  if (!(await confirmBox(L(`مسح فاتورة #${s.bill_no} (${money(s.total)})؟ الأصناف هترجع للمخزون زي ما كانت، والفاتورة هتختفي من المبيعات والتقارير. مش هينفع ترجعها.`,
+    `Delete receipt #${s.bill_no} (${money(s.total)})? Its items go back to stock as before, and it disappears from sales and reports. This can't be undone.`), L('مسح الفاتورة','Delete receipt')))) return false;
+  const { data, error } = await sb.rpc('delete_sale', { sid: s.id });
+  if (error) { toast(/function|schema cache/i.test(error.message) ? L('مسح الفواتير لسه مش متفعّل في قاعدة البيانات','Deleting receipts is not set up in the database yet') : error.message, true); return false; }
+  logAct('sale_delete', { bill_no: s.bill_no, kind: s.kind, total: s.total });
+  toast(L(`اتمسحت فاتورة #${s.bill_no}`, `Receipt #${s.bill_no} deleted`)); await refreshData(); if (after) after();
+  return true;
+}
+
+async function showReceipt(s, after){
   const { data, error } = await sb.from('sale_items').select('*').eq('sale_id', s.id).order('id');
   if (error) return toast(error.message, true);
-  modal(`<h3>${L('فاتورة','Receipt')} #${s.bill_no} ${kindTag(s.kind)}</h3><div class="muted">${timeFmt(s.created_at)} · ${esc(staffName(s.staff_id))} · ${esc(s.device || '')}</div>
+  const m = modal(`<h3>${L('فاتورة','Receipt')} #${s.bill_no} ${kindTag(s.kind)}</h3><div class="muted">${timeFmt(s.created_at)} · ${esc(staffName(s.staff_id))} · ${esc(s.device || '')}</div>
     <table><thead><tr><th>${L('الصنف','Item')}</th><th>${L('الكمية','Qty')}</th><th>${t('price')}</th><th>${t('discount')}</th><th>${t('total')}</th></tr></thead><tbody>
     ${data.map(i => `<tr><td>${esc(i.name)}${i.options ? ` <span class="muted">(${esc(Object.values(i.options).join('، '))})</span>` : ''}</td><td class="num">${r2(i.qty)}</td><td class="num">${money(i.unit_price)}</td>
       <td class="num">${+i.discount ? money(i.discount) : ''}</td><td class="num">${money(i.line_total)}</td></tr>`).join('')}</tbody></table>
     <div class="tot big"><span>${t('total')}</span><span class="num">${money(s.total)}</span></div>
-    <div class="foot"><button class="btn alt" data-x>${t('close')}</button></div>`).el.querySelector('[data-x]').onclick = e => e.target.closest('.modal-bg').remove();
+    <div class="foot">${isOwner() ? `<button class="btn danger" data-del>${L('مسح الفاتورة','Delete receipt')}</button>` : ''}<button class="btn alt" data-x autofocus>${t('close')}</button></div>`);
+  m.el.querySelector('[data-x]').onclick = () => m.close();
+  const del = m.el.querySelector('[data-del]'); if (del) del.onclick = async () => { if (await deleteSale(s, after)) m.close(); };
 }
 
 async function salesShifts(box){
