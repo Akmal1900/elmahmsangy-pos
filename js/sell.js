@@ -310,7 +310,7 @@ async function checkout(){
   hist.push({ ...sale, staff_name: S.user.name }); store.set('todaySales', hist);
   if (Till.customer) Till.customer.points = +Till.customer.points + pointsEarned - pointsUsed;
   if (m !== 'sale') logAct(m, { total: c.total, items: items.map(i => `${i.name} ×${i.qty}`) });
-  if (P.print === 'auto' || (P.print === 'ask' && Till.printThis)) printReceipt(sale);
+  if (P.print === 'auto' || (P.print === 'ask' && Till.printThis)) printReceipt({ ...sale, staff_name: S.user.name, _cust: Till.customer && Till.customer.phone ? { ...Till.customer } : null });
   const msg = m === 'sale' ? `${t('saved')} · ${money(c.total)}${sale.change_due ? ' · ' + t('change') + ' ' + money(sale.change_due) : ''}`
     : m === 'return' ? `${t('saved')} · ${t('giveBack')} ${money(-c.total)}` : `${t('saved')} · ${c.total > 0 ? t('customerPays') + ' ' + money(c.total) : c.total < 0 ? t('giveBack') + ' ' + money(-c.total) : t('noDiff')}`;
   toast(msg);
@@ -318,29 +318,64 @@ async function checkout(){
   if (m !== 'sale') { Till.mode = 'sale'; go('sell'); } else { drawCart(); if (P.focusAfterSale) $('#q')?.focus(); }
 }
 
-function receiptHtml(sale){
-  const st = S.settings.store || {};
-  const kind = sale.kind === 'sale' ? '' : sale.kind === 'return' ? L('مرتجع','RETURN') : L('استبدال','EXCHANGE');
-  const row = (a, b, cls = '') => `<div class="r ${cls}"><span>${a}</span><span>${b}</span></div>`;
-  const items = sale.items.map(i => `<div>${esc(i.name)}${i.options ? ' (' + esc(Object.values(i.options).join('، ')) + ')' : ''}</div>
-    ${row(`${r2(i.qty)} × ${r2(i.unit_price)}`, r2(i.line_total))}`).join('');
-  return `${P.printLogoName ? `<div class="c big">${esc(st.name_ar || '')}</div>` : ''}
-    ${(st.receipt_header || '').split('\n').filter(Boolean).map(l => `<div class="c">${esc(l)}</div>`).join('')}
-    ${kind ? `<div class="c big">${esc(kind)}</div>` : ''}<hr>
-    ${row(L('التاريخ','Date'), timeFmt(sale.created_at))}${row(L('رقم','No.'), sale.id.slice(0, 8).toUpperCase())}${row(L('الكاشير','Cashier'), esc(S.user?.name || ''))}<hr>
-    ${items}<hr>
-    ${sale.discount ? row(t('subtotal'), r2(sale.subtotal)) + row(t('discount'), '-' + r2(sale.discount)) : ''}
-    ${row('<b>' + t('total') + '</b>', '<b>' + r2(sale.total) + '</b>', 'big')}
-    ${sale.change_due ? row(t('paid'), r2(sale.paid)) + row(t('change'), r2(sale.change_due)) : ''}
-    ${row(L('الدفع','Payment'), sale.payment === 'instapay' ? t('instapay') : t('cash'))}<hr>
-    ${(st.receipt_footer || '').split('\n').filter(Boolean).map(l => `<div class="c">${esc(l)}</div>`).join('')}`;
+/* Receipt. Printed in Arabic by default (P.receiptLang), whatever language the screen uses. */
+function receiptHtml(sale, stOver){
+  const st = stOver || S.settings.store || {};
+  const en = P.receiptLang === 'en', R = (a, b) => en ? b : a;
+  const n = v => { const x = r2(v); return Number.isInteger(x) ? String(x) : x.toFixed(2); };
+  const cur = R('ج', 'EGP');
+  const kind = sale.kind === 'return' ? R('مرتجع', 'RETURN') : sale.kind === 'exchange' ? R('استبدال', 'EXCHANGE') : '';
+  const d = new Date(sale.created_at);
+  const date = d.toLocaleDateString('en-GB', { day:'2-digit', month:'2-digit', year:'numeric' });
+  const time = d.toLocaleTimeString(en ? 'en-GB' : 'ar-EG', { hour:'numeric', minute:'2-digit', hour12: !P.h24 });
+  const ab = sale.kind === 'return' ? v => Math.abs(+v) : v => +v;
+  const lines = txt => (txt || '').split('\n').map(x => x.trim()).filter(Boolean);
+  const wide = P.paper != 58;
+  const items = sale.items.map(i => {
+    const name = esc(i.name) + (i.options ? ` <small>(${esc(Object.values(i.options).join('، '))})</small>` : '');
+    return wide
+      ? `<tr><td class="nm">${name}</td><td>${n(ab(i.qty))}</td><td>${n(i.unit_price)}</td><td><b>${n(ab(i.line_total))}</b></td></tr>`
+      : `<tr><td class="nm" colspan="2">${name}</td></tr><tr class="sub"><td><span dir="ltr">${n(ab(i.qty))} × ${n(i.unit_price)}</span></td><td><b dir="ltr">${n(ab(i.line_total))}</b></td></tr>`;
+  }).join('');
+  const kv = (a, b, cls = '') => `<div class="kv ${cls}"><span>${a}</span><span>${b}</span></div>`;
+  const cust = sale._cust;
+  return `<div class="rc-head">
+      ${P.printLogoName !== false && st.logo ? `<img class="rc-logo" src="${st.logo}" alt="">` : ''}
+      ${P.printLogoName !== false && (st.show_name !== false || !st.logo) && st.name_ar ? `<div class="rc-name">${esc(st.name_ar)}</div>` : ''}
+      ${lines(st.address).map(l => `<div class="rc-sm">${esc(l)}</div>`).join('')}
+      ${st.phone ? `<div class="rc-phone">☎ <span dir="ltr">${esc(st.phone)}</span></div>` : ''}
+      ${lines(st.receipt_header).map(l => `<div class="rc-sm">${esc(l)}</div>`).join('')}
+    </div>
+    ${kind ? `<div class="rc-kind">${kind}</div>` : ''}
+    <div class="rc-meta">
+      <div><span>${R('التاريخ', 'Date')}</span><b dir="ltr">${date}</b></div>
+      <div><span>${R('الوقت', 'Time')}</span><b>${time}</b></div>
+      <div><span>${R('رقم', 'No.')}</span><b dir="ltr">${esc(sale.id.slice(0, 6).toUpperCase())}</b></div>
+      <div><span>${R('الكاشير', 'Cashier')}</span><b>${esc(sale.staff_name || S.user?.name || '')}</b></div>
+    </div>
+    <table class="rc-items">
+      <thead>${wide ? `<tr><th class="nm">${R('الصنف', 'Item')}</th><th>${R('كمية', 'Qty')}</th><th>${R('سعر', 'Price')}</th><th>${R('إجمالي', 'Total')}</th></tr>`
+                    : `<tr><th class="nm">${R('الصنف', 'Item')}</th><th>${R('إجمالي', 'Total')}</th></tr>`}</thead>
+      <tbody>${items}</tbody>
+    </table>
+    <div class="rc-count">${R(`عدد الأصناف: ${sale.items.length}`, `Items: ${sale.items.length}`)}</div>
+    ${+sale.discount ? kv(R('المجموع', 'Subtotal'), `${n(ab(sale.subtotal))} ${cur}`) + kv(R('الخصم', 'Discount'), `- ${n(sale.discount)} ${cur}`) : ''}
+    <div class="rc-total"><span>${sale.kind === 'sale' ? R('الإجمالي', 'TOTAL') : +sale.total < 0 ? R('مرتجع للعميل', 'REFUND') : +sale.total > 0 ? R('المطلوب', 'TO PAY') : R('الإجمالي', 'TOTAL')}</span><span>${n(Math.abs(+sale.total))} ${cur}</span></div>
+    ${sale.paid != null && +sale.paid ? kv(R('المدفوع', 'Paid'), `${n(sale.paid)} ${cur}`) : ''}
+    ${+sale.change_due ? kv(R('الباقي', 'Change'), `${n(sale.change_due)} ${cur}`, 'bold') : ''}
+    ${kv(R('طريقة الدفع', 'Payment'), sale.payment === 'instapay' ? 'InstaPay' : R('كاش', 'Cash'))}
+    ${+sale.discount ? `<div class="rc-save">${R(`وفّرت ${n(sale.discount)} ${cur}`, `You saved ${n(sale.discount)} ${cur}`)}</div>` : ''}
+    ${cust ? kv(R('العميل', 'Customer'), esc(cust.name || cust.phone || '')) + kv(R('نقاطك', 'Your points'), n(cust.points)) : ''}
+    <div class="rc-foot">${(lines(st.receipt_footer).length ? lines(st.receipt_footer) : [R('شكراً لزيارتكم', 'Thank you for visiting')]).map(l => `<div>${esc(l)}</div>`).join('')}</div>`;
 }
-function printReceipt(sale){
-  const one = `<div class="rcpt">${receiptHtml(sale)}</div>`;
-  $('#receipt').innerHTML = Array.from({ length: Math.max(1, +P.copies || 1) }, () => one).join('<div style="break-after:page"></div>');
+async function printReceipt(sale){
+  const one = `<div class="rcpt paper${P.paper == 58 ? 58 : 80}" dir="${P.receiptLang === 'en' ? 'ltr' : 'rtl'}">${receiptHtml(sale)}</div>`;
+  const box = $('#receipt');
+  box.innerHTML = Array.from({ length: Math.max(1, +P.copies || 1) }, () => one).join('<div style="break-after:page"></div>');
   let ps = $('#pageSize'); if (!ps){ ps = document.createElement('style'); ps.id = 'pageSize'; document.head.appendChild(ps); }
-  ps.textContent = `@media print{@page{size:${P.paper == 58 ? 58 : 80}mm auto;margin:2mm}}`;
-  setTimeout(() => window.print(), 50);
+  ps.textContent = `@media print{@page{size:${P.paper == 58 ? 58 : 80}mm auto;margin:0}}`;
+  await Promise.all([...box.querySelectorAll('img')].map(i => i.decode ? i.decode().catch(() => {}) : null));
+  setTimeout(() => window.print(), 30);
 }
 
 /* barcode scanner works anywhere on the till screen, even when the search box isn't focused */

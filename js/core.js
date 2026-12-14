@@ -128,7 +128,7 @@ const S = {   // app state
 /* ---------- this device's settings ---------- */
 const PREFS_DEF = { theme:'light', tile:'m', photos:true, lowBadge:false, print:'ask', paper:80, copies:1, printLogoName:true,
   payDefault:'cash', quick:[20,50,100,200], beep:true, focusAfterSale:true,
-  tapSound:true, saleSound:true, clock:true, h24:false, dateStyle:'long', sortItems:'default', confirmClear:true, requirePaid:false };
+  tapSound:true, receiptLang:'ar', saleSound:true, clock:true, h24:false, dateStyle:'long', sortItems:'default', confirmClear:true, requirePaid:false };
 let P = { ...PREFS_DEF, ...store.get('prefs', {}) };
 function savePrefs(){ store.set('prefs', P); applyPrefs(); }
 function applyPrefs(){
@@ -151,6 +151,27 @@ function sound(kind){
 }
 const fmtTime = d => new Date(d).toLocaleTimeString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { hour:'numeric', minute:'2-digit', hour12: !P.h24 });
 const fmtDate = d => new Date(d).toLocaleDateString(LANG === 'ar' ? 'ar-EG' : 'en-GB', P.dateStyle === 'long' ? { weekday:'long', day:'numeric', month:'long', year:'numeric' } : { day:'2-digit', month:'2-digit', year:'numeric' });
+
+/* Turns an uploaded logo into a small black-and-white PNG that prints well on a thermal printer. */
+async function logoFromFile(file){
+  const bmp = await createImageBitmap(file);
+  const W = 384, scale = Math.min(1, W / bmp.width, 260 / bmp.height);
+  const w = Math.max(1, Math.round(bmp.width * scale)), h = Math.max(1, Math.round(bmp.height * scale));
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, w, h); cx.drawImage(bmp, 0, 0, w, h);
+  const im = cx.getImageData(0, 0, w, h), px = im.data;
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){
+    const k = (y * w + x) * 4; let v = 0.299 * px[k] + 0.587 * px[k + 1] + 0.114 * px[k + 2];
+    v = Math.max(0, Math.min(255, (v - 128) * 1.35 + 128)); px[k] = px[k + 1] = px[k + 2] = v; px[k + 3] = 255;
+    if (v < 235){ if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  }
+  cx.putImageData(im, 0, 0);
+  if (x1 < 0) throw new Error('empty');
+  const out = document.createElement('canvas'); out.width = x1 - x0 + 1; out.height = y1 - y0 + 1;
+  out.getContext('2d').drawImage(cv, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+  return out.toDataURL('image/png');
+}
 
 /* Search box that drops down matching items; click or Enter adds one. A scanned barcode adds its item at once. */
 function itemPicker(input, { filter = () => true, onPick, keep = false }){

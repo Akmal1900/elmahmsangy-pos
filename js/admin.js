@@ -418,7 +418,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '12';
+const APP_VERSION = '13';
 
 function viewSettings(el){
   el.className = 'view';
@@ -443,7 +443,8 @@ function viewSettings(el){
       ${setRow(L('طباعة الإيصال','Print receipts'), '', segP('print', [['off', L('لا','Off')], ['ask', L('أختار كل مرة','Ask')], ['auto', L('كل بيعة','Every sale')]]))}
       ${setRow(L('عرض الورق','Paper width'), '', segP('paper', [[58, '58 mm'], [80, '80 mm']]))}
       ${setRow(L('عدد النسخ','Copies'), '', segP('copies', [[1, '1'], [2, '2'], [3, '3']]))}
-      ${setRow(L('اسم المحل أعلى الإيصال','Store name on top'), '', swP('printLogoName'))}
+      ${setRow(L('اللوجو واسم المحل فوق','Logo & store name on top'), L('اللوجو والتليفون بيتغيّروا من برنامج المدير','Logo and phone are set in the Manager app'), swP('printLogoName'))}
+      ${setRow(L('لغة الإيصال','Receipt language'), '', segP('receiptLang', [['ar', 'عربي'], ['en', 'English']]))}
       ${setRow(L('تجربة','Test'), L('يطبع إيصال تجربة','Prints a sample receipt'), `<button class="btn alt sm" id="testPrint">${L('طباعة تجربة','Test print')}</button>`)}
       <div class="help">${L('عشان يطبع على طول من غير نافذة الطباعة: اعمل الطابعة الافتراضية في ويندوز، وبعدين كليك يمين على أيقونة POS Till على سطح المكتب ← خصائص، وزوّد في آخر خانة "الهدف" مسافة وبعدها',
         'To print straight away without the print window: make the receipt printer the default printer in Windows, then right-click the POS Till desktop icon → Properties, and add a space and this at the end of "Target":')} <code>--kiosk-printing</code>
@@ -468,12 +469,24 @@ function viewSettings(el){
       <button class="btn" id="ceSave">${t('save')}</button>
       <div id="ceToday" class="hint"></div></div>`);
   } else if (isOwner()){
-    cards.push(`<div class="card"><h3>${setIcon('store')}${L('المحل والإيصال','Store & receipt')}</h3>
+    cards.push(`<div class="card rc-set"><h3>${setIcon('store')}${L('المحل والإيصال','Store & receipt')}</h3>
+      <div class="rc-set-grid"><div>
+      <label>${L('اللوجو','Logo')}</label>
+      <div class="row" style="align-items:center;gap:10px;margin-bottom:8px">
+        <div class="logo-box" id="seLogoBox">${st.logo ? `<img src="${st.logo}" alt="">` : `<span class="muted">${L('مفيش لوجو','No logo')}</span>`}</div>
+        <label class="btn alt sm" style="margin:0">${L('اختار صورة','Choose image')}<input id="seLogo" type="file" accept="image/*" hidden></label>
+        <button class="btn alt sm" id="seLogoX" ${st.logo ? '' : 'hidden'}>${L('شيل','Remove')}</button>
+      </div>
+      <div class="help" style="margin-top:-4px">${L('بيتحوّل لأبيض وأسود عشان يطلع واضح على الطابعة. أحسن حاجة لوجو على خلفية بيضا.','It is turned black-and-white so it prints clearly. A logo on a white background works best.')}</div>
       <label>${L('اسم المحل','Store name')}<input id="seName" value="${esc(st.name_ar || '')}"></label>
-      <label>${L('سطور تحت الاسم (عنوان، تليفون)','Lines under the name (address, phone)')}<textarea id="seHead" rows="2">${esc(st.receipt_header || '')}</textarea></label>
-      <label>${L('آخر الإيصال','Receipt footer')}<textarea id="seFoot" rows="2">${esc(st.receipt_footer || '')}</textarea></label>
+      ${setRow(L('اكتب الاسم تحت اللوجو','Print the name under the logo'), '', `<label class="switch"><input type="checkbox" id="seShowName" ${st.show_name !== false ? 'checked' : ''}><span></span></label>`)}
+      <label>${L('التليفون','Phone')}<input id="sePhone" dir="ltr" value="${esc(st.phone || '')}" placeholder="010xxxxxxxx - 02xxxxxxx"></label>
+      <label>${L('العنوان','Address')}<textarea id="seAddr" rows="2">${esc(st.address || '')}</textarea></label>
+      <label>${L('سطور زيادة تحت الاسم (اختياري)','Extra lines under the name (optional)')}<textarea id="seHead" rows="2" placeholder="${L('مثلاً: توصيل للمنازل','e.g. Home delivery')}">${esc(st.receipt_header || '')}</textarea></label>
+      <label>${L('آخر الإيصال','Receipt footer')}<textarea id="seFoot" rows="2" placeholder="${L('شكراً لزيارتكم','Thank you for visiting')}">${esc(st.receipt_footer || '')}</textarea></label>
       <label>${L('الفلوس الثابتة في الدرج (مش بتتحسب)','Fixed drawer float (not counted)')}<input id="seFloat" type="number" value="${cashFloat()}"></label>
-      <button class="btn" id="seSave">${t('save')}</button></div>`);
+      <button class="btn" id="seSave">${t('save')}</button>
+      </div><div><div class="muted" style="margin-bottom:6px">${L('شكل الإيصال','Receipt preview')}</div><div class="rc-preview"><div class="rcpt paper80" id="seRcpt"></div></div></div></div></div>`);
     cards.push(`<div class="card"><h3>${setIcon('star')}${L('نقاط العملاء','Loyalty points')}</h3>
       ${setRow(L('جنيه لكل نقطة','EGP per point'), '', `<input id="seE" type="number" value="${loy.egp_per_point ?? 10}" style="width:100px">`)}
       ${setRow(L('قيمة النقطة (جنيه)','Point value (EGP)'), '', `<input id="seV" type="number" step="any" value="${loy.point_value_egp ?? 0.5}" style="width:100px">`)}
@@ -499,7 +512,7 @@ function viewSettings(el){
     $('#seDev').onchange = e => { S.device = e.target.value.trim(); store.set('device', S.device); };
     $('#quickIn').onchange = e => { const v = e.target.value.split(/[,\s،]+/).map(Number).filter(n => n > 0).slice(0, 6); if (v.length){ P.quick = v; savePrefs(); } e.target.value = P.quick.join(','); };
     $('#testPrint').onclick = () => printReceipt({ id: 'TEST0000', kind: 'sale', created_at: new Date().toISOString(), payment: 'cash', subtotal: 45, discount: 5, total: 40, paid: 50, change_due: 10,
-      items: [{ name: L('صنف تجربة','Sample item'), qty: 2, unit_price: 15, line_total: 30 }, { name: L('صنف تاني','Another item'), qty: 1, unit_price: 15, line_total: 10, }] });
+      staff_name: S.user?.name, items: [{ name: L('صنف تجربة','Sample item'), qty: 2, unit_price: 15, line_total: 30 }, { name: L('صنف تاني','Another item'), qty: 1, unit_price: 15, line_total: 15 }] });
     let ck = 'expense';
     $$('[data-ck]', el).forEach(b => b.onclick = () => { ck = b.dataset.ck; $$('[data-ck]', el).forEach(x => x.classList.toggle('on', x === b)); });
     const today = () => { const l = store.get('shiftCash', []); $('#ceToday').textContent = l.length ? l.map(c => `${c.kind === 'expense' ? '−' : '+'}${money(c.amount)} ${c.reason}`).join(' · ') : ''; };
@@ -512,9 +525,25 @@ function viewSettings(el){
     };
     today();
   } else if (isOwner()){
+    let logo = st.logo || null;
+    const form = () => ({ ...st, logo, name_ar: $('#seName').value.trim(), show_name: $('#seShowName').checked, phone: $('#sePhone').value.trim(), address: $('#seAddr').value.trim(),
+      receipt_header: $('#seHead').value.trim(), receipt_footer: $('#seFoot').value.trim(), cash_float: +$('#seFloat').value || 0 });
+    const sample = { id: 'A1B2C3D4', kind: 'sale', created_at: new Date().toISOString(), payment: 'cash', subtotal: 65, discount: 5, total: 60, paid: 100, change_due: 40, staff_name: S.user?.name,
+      items: [{ name: 'بيبسي كانز', qty: 2, unit_price: 20, line_total: 40 }, { name: 'لب سوري', qty: 0.25, unit_price: 100, line_total: 25 }] };
+    const preview = () => { const box = $('#seRcpt'); if (!box) return; box.dir = P.receiptLang === 'en' ? 'ltr' : 'rtl'; const keep = P.paper; P.paper = 80; box.innerHTML = receiptHtml(sample, form()); P.paper = keep; };
+    ['#seName', '#sePhone', '#seAddr', '#seHead', '#seFoot'].forEach(id => $(id).addEventListener('input', preview));
+    $('#seShowName').onchange = preview;
+    $('#seLogo').onchange = async e => {
+      const f = e.target.files[0]; if (!f) return;
+      try { logo = await logoFromFile(f); } catch { return toast(L('مش قادر أقرا الصورة دي','Could not read that image'), true); }
+      $('#seLogoBox').innerHTML = `<img src="${logo}" alt="">`; $('#seLogoX').hidden = false; preview();
+      toast(L('اللوجو جاهز — اضغط حفظ','Logo ready — press Save'));
+    };
+    $('#seLogoX').onclick = () => { logo = null; $('#seLogoBox').innerHTML = `<span class="muted">${L('مفيش لوجو','No logo')}</span>`; $('#seLogoX').hidden = true; preview(); };
+    preview();
     $('#seSave').onclick = async () => {
-      const r = await sb.from('settings').upsert({ key:'store', value:{ ...st, name_ar: $('#seName').value.trim(), receipt_header: $('#seHead').value.trim(), receipt_footer: $('#seFoot').value.trim(), cash_float: +$('#seFloat').value || 0 } });
-      if (r.error) return toast(r.error.message, true); await refreshData(); toast(t('saved'));
+      const r = await sb.from('settings').upsert({ key:'store', value: form() });
+      if (r.error) return toast(r.error.message, true); await refreshData(); logAct('settings', { store: 'receipt' }); toast(t('saved'));
     };
     $('#seLoy').onclick = async () => {
       const r = await sb.from('settings').upsert({ key:'loyalty', value:{ egp_per_point: +$('#seE').value, point_value_egp: +$('#seV').value, min_points_to_use: +$('#seM').value } });
