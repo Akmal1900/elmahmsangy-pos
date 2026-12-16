@@ -291,3 +291,26 @@ tr.click{cursor:pointer} tr.click:hover{background:var(--hover)}
 .cash-part h3.down{color:var(--red,#d33)}.cash-part h3.up{color:var(--green,#1a8f3c)}
 .cash-part .section{margin-top:6px}
 .settings .rc-set{grid-column:1/-1}
+
+/* workers & money */
+.mon-nav{display:flex;align-items:center;gap:6px}.mon-nav input{width:150px}.mon-nav b{margin-inline-start:6px;white-space:nowrap}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line3);background:var(--card);color:var(--ink);border-radius:18px;padding:6px 14px;cursor:pointer;font:inherit}
+.chip.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.table-wrap{overflow:auto;max-width:100%}
+table.att td,table.money td{padding:4px 6px;vertical-align:middle}
+table.att input,table.att select,table.money input{padding:5px 6px;font-size:13px;min-width:0}
+table.att input[type=time]{width:110px}table.att input[type=number]{width:80px}table.att input[data-f=note]{width:150px}
+table.att tr.fut,table.money tr.fut{opacity:.45}
+table.att tr.off td{background:var(--soft)}table.att tr.abs td{background:rgba(217,48,37,.08)}
+td.dn{white-space:nowrap}
+.pay-box{display:flex;gap:24px;justify-content:flex-end;align-items:baseline;margin-top:12px;font-size:15px}
+.pay-box .big{font-size:20px}
+table.money input[type=number]{width:110px}table.money input[data-f=note]{width:220px}
+table.money input.auto{color:var(--green,#1a8f3c)}table.money input.edited{color:var(--blue);font-weight:700}
+.cell{display:flex;align-items:center;gap:2px}.cell .x{border:0;background:none;cursor:pointer;color:var(--muted);font-size:15px;padding:2px 4px}
+td.ctr{text-align:center}
+.yn{display:inline-flex;align-items:center;gap:6px;cursor:pointer;padding:4px 10px;border-radius:14px;border:1px solid var(--line3);font-size:13px}
+.yn input{margin:0}.yn.yes{background:rgba(30,142,62,.12);border-color:#1e8e3e;color:#1e8e3e;font-weight:700}.yn.no{background:rgba(217,48,37,.08);border-color:#d93025;color:#d93025}
+tr.clickable{cursor:pointer}tr.clickable:hover td{background:var(--hover)}
+.pay-btn{min-width:80px}
