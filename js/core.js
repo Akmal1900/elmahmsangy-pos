@@ -10,7 +10,7 @@ const sb = supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: tru
 const T = {
   sell:['بيع','Sell'], sales:['المبيعات','Sales'], returns:['مرتجع','Return'], exchange:['استبدال','Exchange'], shift:['الوردية','Shift'],
   stock:['المخزون','Stock'], purchases:['المشتريات','Purchases'], offers:['العروض','Offers'], products:['الأصناف','Items'],
-  reports:['التقارير','Reports'], customers:['العملاء','Customers'], staff:['الموظفين','Staff'], settings:['الإعدادات','Settings'],
+  reports:['التقارير','Reports'], customers:['العملاء','Customers'], staff:['الموظفين','Staff'], settings:['الإعدادات','Settings'], workers:['العمال','Workers'], money:['الإنستاباي والكاش','InstaPay & cash'], delete:['مسح','Delete'],
   search:['ابحث بالاسم أو امسح الباركود…','Search by name or scan a barcode…'], all:['الكل','All'],
   total:['الإجمالي','Total'], subtotal:['قبل الخصم','Subtotal'], discount:['الخصم','Discount'], cash:['كاش','Cash'], instapay:['إنستاباي','InstaPay'],
   paid:['المدفوع','Paid'], change:['الباقي','Change'], pay:['دفع وحفظ','Pay & save'], hold:['تعليق','Hold'], clear:['مسح','Clear'],

@@ -225,7 +225,8 @@ function purNew(box){
           <td><input type="number" step="any" min="0" data-q="${i}" value="${r.qty ?? ''}"></td>
           <td><input type="number" step="any" min="0" data-c="${i}" value="${r.cost ?? ''}"></td>
           <td class="num" data-lt="${i}"></td><td><button class="btn alt sm" data-del="${i}">✕</button></td></tr>`; }).join('')}</tbody></table>
-      <div class="pu-gfoot"><label>${L('اتدفع دلوقتي','Paid now')}<input type="number" step="any" min="0" data-gp="${gi}" value="${paidOf(g)}"></label>
+      <div class="pu-gfoot"><div><div class="muted" style="font-size:12px;margin-bottom:3px">${L('اتدفع بـ','Paid by')}</div><div class="seg3">${[['cash', L('كاش','Cash')], ['instapay', 'InstaPay']].map(([k, n]) => `<button data-gm="${gi}" data-mv="${k}" class="${(d.meth?.[g.sup] || 'cash') === k ? 'on' : ''}">${n}</button>`).join('')}</div></div>
+        <label>${L('اتدفع دلوقتي','Paid now')}<input type="number" step="any" min="0" data-gp="${gi}" value="${paidOf(g)}"></label>
         ${d.paidEdit[g.sup] ? `<button class="btn alt sm" data-gpa="${gi}">${L('ادفع الحساب كله','Pay it all')}</button>` : ''}<span class="muted" data-gr="${gi}"></span></div>
     </div>`).join('') : `<div class="empty muted">${L('دوّر على صنف فوق عشان تضيفه. لو الأصناف من أكتر من مورد، كل مورد هيظهر في جزء لوحده بحسابه.','Search for an item above to add it. Items from different suppliers show in separate parts, each with its own total.')}</div>`;
     G.querySelectorAll('[data-gs]').forEach(sel => sel.onchange = () => { const g = gs[+sel.dataset.gs]; g.rows.forEach(r => r.sup = sel.value); d.lastSup = sel.value || d.lastSup; draw(); });
@@ -233,6 +234,7 @@ function purNew(box){
     G.querySelectorAll('[data-q]').forEach(inp => inp.oninput = () => { d.items[+inp.dataset.q].qty = inp.value === '' ? null : +inp.value; totals(); });
     G.querySelectorAll('[data-c]').forEach(inp => inp.oninput = () => { d.items[+inp.dataset.c].cost = inp.value === '' ? null : +inp.value; totals(); });
     G.querySelectorAll('[data-gp]').forEach(inp => inp.oninput = () => { const g = gs[+inp.dataset.gp]; d.paidEdit[g.sup] = true; d.paid[g.sup] = +inp.value || 0; totals(); });
+    G.querySelectorAll('[data-gm]').forEach(b => b.onclick = () => { const g = gs[+b.dataset.gm]; (d.meth ||= {})[g.sup] = b.dataset.mv; draw(); });
     G.querySelectorAll('[data-gpa]').forEach(b => b.onclick = () => { const g = gs[+b.dataset.gpa]; delete d.paidEdit[g.sup]; delete d.paid[g.sup]; draw(); });
     G.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { d.items.splice(+b.dataset.del, 1); draw(); });
     totals();
@@ -257,11 +259,11 @@ function purNew(box){
       const items = g.rows.map(r => { const p = prodById(r.product_id), ppc = +p?.pieces_per_carton || 1, q = +r.qty || 0, c = +r.cost || 0;
         return r.mode === 'carton' ? { product_id: r.product_id, cartons: q, pieces: 0, carton_cost: c, line_total: r2(q * c) }
                                    : { product_id: r.product_id, cartons: 0, pieces: q, carton_cost: r2(c * ppc), line_total: r2(q * c) }; });
-      const { data, error } = await sb.rpc('record_purchase', { p: { id: uuid(), supplier_id: g.sup, items, paid: paidOf(g), staff_id: S.user.id, created_at: at } });
+      const { data, error } = await sb.rpc('record_purchase', { p: { id: uuid(), supplier_id: g.sup, items, paid: paidOf(g), paid_method: d.meth?.[g.sup] || 'cash', staff_id: S.user.id, created_at: at } });
       if (error){ btn.disabled = false; d.items = d.items.filter(r => !gs.slice(0, gs.indexOf(g)).some(x => x.sup === r.sup)); save(); draw(); return toast(error.message, true); }
-      grand += +data.total; logAct('purchase', { supplier: supName(g.sup), total: data.total, paid: paidOf(g) });
+      grand += +data.total; logAct('purchase', { supplier: supName(g.sup), total: data.total, paid: paidOf(g), method: d.meth?.[g.sup] || 'cash' });
     }
-    store.set('purDraft', { v: 2, date: '', items: [], paid: {}, paidEdit: {}, lastSup: d.lastSup });
+    store.set('purDraft', { v: 2, date: '', items: [], paid: {}, paidEdit: {}, meth: {}, lastSup: d.lastSup });
     await refreshData(); toast(`${t('saved')} · ${money(grand)}`); viewPurchases($('#view'));
   };
   draw();
@@ -274,7 +276,7 @@ async function purList(box){
   box.innerHTML = `<table><thead><tr><th>${L('التاريخ','Date')}</th><th>${t('supplier')}</th><th>${L('الأصناف','Items')}</th><th>${t('total')}</th><th>${L('الحالة','Status')}</th><th></th></tr></thead><tbody>
     ${data.map(p => `<tr><td>${timeFmt(p.created_at)}</td><td>${esc(S.suppliers.find(s => s.id === p.supplier_id)?.name || '')}</td>
       <td style="font-size:13px">${p.purchase_items.map(i => `${esc(pName(prodById(i.product_id)))} ×${+i.cartons}${+i.pieces ? '+' + +i.pieces : ''}`).join('، ')}</td>
-      <td class="num">${money(p.total)}</td><td>${p.status === 'cancelled' ? `<span class="tag red">${L('ملغي','Cancelled')}</span>` : `<span class="tag green">${L('مستلم','Received')}</span>`}</td>
+      <td class="num">${money(p.total)}${p.paid_method === 'instapay' ? ' <span class="tag blue">InstaPay</span>' : ''}</td><td>${p.status === 'cancelled' ? `<span class="tag red">${L('ملغي','Cancelled')}</span>` : `<span class="tag green">${L('مستلم','Received')}</span>`}</td>
       <td>${p.status !== 'cancelled' ? `<button class="btn alt sm" data-cx="${p.id}">${L('إلغاء','Cancel')}</button>` : ''}</td></tr>`).join('')}</tbody></table>`;
   $$('[data-cx]', box).forEach(b => b.onclick = async () => {
     if (!(await confirmBox(L('إلغاء الاستلام ده؟ البضاعة هتطلع من المخزون ومش هتتحسب دين.','Cancel this delivery? Its stock comes out and it no longer counts as debt.'), L('إلغاء الاستلام','Cancel delivery')))) return;
@@ -290,10 +292,25 @@ async function purDebt(box){
   box.innerHTML = `<p class="muted">${L('الاستلامات الملغية مش محسوبة.','Cancelled deliveries are not counted.')}</p><table><thead><tr><th>${t('supplier')}</th><th>${L('اشترينا','Bought')}</th><th>${L('دفعنا','Paid')}</th><th>${L('مرتجع','Returned')}</th><th>${L('علينا','We owe')}</th><th></th></tr></thead><tbody>
     ${data.map(s => `<tr><td>${esc(s.name)}</td><td class="num">${money(s.purchased)}</td><td class="num">${money(s.paid)}</td><td class="num">${money(s.returned)}</td>
       <td class="num"><b class="${+s.owed > 0 ? 'down' : ''}">${money(s.owed)}</b></td><td><button class="btn alt sm" data-pay="${s.supplier_id}">${L('سداد','Pay')}</button></td></tr>`).join('')}</tbody></table>`;
-  $$('[data-pay]', box).forEach(b => b.onclick = async () => {
-    const n = await askNumber(L('المبلغ المدفوع للمورد','Amount paid to supplier')); if (!n) return;
-    const { error } = await sb.from('supplier_payments').insert({ supplier_id: b.dataset.pay, amount: n, note: 'payment' }); if (error) return toast(error.message, true);
-    logAct('supplier_payment', { supplier: b.dataset.pay, amount: n }); purDebt(box);
+  $$('[data-pay]', box).forEach(b => b.onclick = () => {
+    const row = data.find(s => s.supplier_id === b.dataset.pay); let meth = 'cash';
+    const m = modal(`<h3>${L('سداد لـ','Pay')} ${esc(row?.name || '')}</h3>
+      <p class="muted">${L('عليك','You owe')} <b>${money(row?.owed || 0)}</b></p>
+      <label>${t('amount')}<input id="spA" type="number" step="any" value="${+row?.owed > 0 ? r2(row.owed) : ''}"></label>
+      <label>${L('اليوم','Day')}<input id="spD" type="date" value="${localDate()}" max="${localDate()}"></label>
+      <div class="muted" style="font-size:12px;margin:6px 0 3px">${L('اتدفع بـ','Paid by')}</div>
+      <div class="seg3" id="spM"><button data-m="cash" class="on">${L('كاش','Cash')}</button><button data-m="instapay">InstaPay</button></div>
+      <label style="margin-top:8px">${L('ملاحظات','Notes')}<input id="spN"></label>
+      <div class="foot"><button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`);
+    $$('#spM button', m.el).forEach(x => x.onclick = () => { meth = x.dataset.m; $$('#spM button', m.el).forEach(y => y.classList.toggle('on', y === x)); });
+    m.el.querySelector('[data-x]').onclick = () => m.close();
+    m.el.querySelector('[data-ok]').onclick = async () => {
+      const n = +$('#spA').value, day = $('#spD').value || localDate(); if (!(n > 0)) return toast(L('اكتب المبلغ','Enter the amount'), true);
+      const at = day === localDate() ? new Date() : new Date(day + 'T12:00:00');
+      const { error } = await sb.from('supplier_payments').insert({ supplier_id: b.dataset.pay, amount: n, note: $('#spN').value.trim() || 'payment', method: meth, paid_on: day, created_at: at.toISOString() });
+      if (error) return toast(error.message, true);
+      logAct('supplier_payment', { supplier: row?.name, amount: n, method: meth, day }); m.close(); toast(t('saved')); purDebt(box);
+    };
   });
 }
 

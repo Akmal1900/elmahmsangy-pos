@@ -291,15 +291,20 @@ async function repDead(from, to, box){
 
 /* ---------- Money reports ---------- */
 async function repPL(from, to, box){
-  const [items, cash, waste] = await Promise.all([itemsRange(from, to), cashRange(from, to), movesRange(from, to, 'waste')]);
+  const d1 = localDate(from), d2 = localDate(new Date(to - 1));
+  const [items, cash, waste, pay, fixed] = await Promise.all([itemsRange(from, to), cashRange(from, to), movesRange(from, to, 'waste'),
+    typeof payrollRange === 'function' ? payrollRange(d1, d2).catch(() => []) : [], typeof monthlyCostsRange === 'function' ? monthlyCostsRange(d1, d2).catch(() => 0) : 0]);
+  const salaries = sum(pay, p => p.earned);
   const salesV = sum(items, i => i.line_total), cogs = sum(items, i => +i.qty * +i.unit_cost);
   const exp = sum(cash.filter(c => c.kind === 'expense'), c => c.amount), inc = sum(cash.filter(c => c.kind === 'income'), c => c.amount);
   const wasteV = sum(waste, m => -m.qty_change * (+m.unit_cost || 0));
-  const gross = salesV - cogs, net = gross - exp - wasteV + inc;
+  const gross = salesV - cogs, net = gross - exp - wasteV + inc - salaries - fixed;
   const lines = [[L('صافي المبيعات','Net sales'), salesV], [L('تكلفة البضاعة المباعة','Cost of goods sold'), -cogs], [L('مجمل الربح','Gross profit'), gross, 1],
-    [L('المصروفات','Expenses'), -exp], [L('الهالك','Wastage'), -wasteV], [L('إيرادات أخرى','Other income'), inc], [L('صافي الربح','Net profit'), net, 1]];
+    [L('المصروفات','Expenses'), -exp], [L('المرتبات (من العمال)','Salaries (from Workers)'), -salaries], [L('مصاريف شهرية (إيجار…)','Monthly costs (rent…)'), -fixed],
+    [L('الهالك','Wastage'), -wasteV], [L('إيرادات أخرى','Other income'), inc], [L('صافي الربح','Net profit'), net, 1]];
   box.innerHTML = kpiRow([[L('صافي الربح','Net profit'), M(net), 'main'], [L('مجمل الربح','Gross profit'), M(gross)], [L('نسبة مجمل الربح','Gross margin'), pct(gross, salesV)]])
     + `<div class="card pl">${lines.map(([k, v, b]) => `<div class="tot ${b ? 'big' : ''}"><span>${k}</span><span class="num ${v < 0 ? 'down' : ''}">${M(v)}</span></div>`).join('')}</div>
+    <p class="muted">${L('المرتبات من صفحة العمال (اليومية للأيام اللي في الفترة)، والمصاريف الشهرية متوزعة على أيام الشهر. السلف مش مصروف — هي جزء من المرتب.','Salaries come from the Workers page (day pay for days in the range); monthly costs are spread over the days of the month. Advances are not an expense — they are part of salary.')}</p>
     <p class="muted">${L('الربح محسوب بتكلفة الصنف وقت البيع. الأصناف اللي من غير تكلفة بتطلع ربحها أعلى من الحقيقي.','Profit uses each item\'s cost at the time of sale. Items with no cost show more profit than they really make.')}</p>`;
   REP_LAST = { cols: [{ k:'k', label:'line' }, { k:'v', label:'amount' }], rows: lines.map(([k, v]) => ({ k, v: r2(v) })) };
 }
@@ -437,9 +442,18 @@ async function showReceipt(s, after){
     ${data.map(i => `<tr><td>${esc(i.name)}${i.options ? ` <span class="muted">(${esc(Object.values(i.options).join('، '))})</span>` : ''}</td><td class="num">${r2(i.qty)}</td><td class="num">${money(i.unit_price)}</td>
       <td class="num">${+i.discount ? money(i.discount) : ''}</td><td class="num">${money(i.line_total)}</td></tr>`).join('')}</tbody></table>
     <div class="tot big"><span>${t('total')}</span><span class="num">${money(s.total)}</span></div>
+    <div class="row" style="align-items:center;gap:10px;margin-top:8px"><span class="muted">${L('اتدفعت','Paid by')}</span>
+      ${isOwner() ? `<div class="seg3" id="rcPay">${[['cash', L('كاش','Cash')], ['instapay', 'InstaPay']].map(([k, n]) => `<button data-p="${k}" class="${s.payment === k ? 'on' : ''}">${n}</button>`).join('')}</div>`
+        : `<b>${s.payment === 'instapay' ? 'InstaPay' : L('كاش','Cash')}</b>`}</div>
     <div class="foot">${isOwner() ? `<button class="btn danger" data-del>${L('مسح الفاتورة','Delete receipt')}</button>` : ''}<button class="btn alt" data-x autofocus>${t('close')}</button></div>`);
   m.el.querySelector('[data-x]').onclick = () => m.close();
   const del = m.el.querySelector('[data-del]'); if (del) del.onclick = async () => { if (await deleteSale(s, after)) m.close(); };
+  $$('#rcPay button', m.el).forEach(b => b.onclick = async () => {
+    if (b.dataset.p === s.payment) return;
+    const { error } = await sb.from('sales').update({ payment: b.dataset.p }).eq('id', s.id); if (error) return toast(error.message, true);
+    logAct('sale_payment', { bill_no: s.bill_no, from: s.payment, to: b.dataset.p }); s.payment = b.dataset.p;
+    $$('#rcPay button', m.el).forEach(x => x.classList.toggle('on', x === b)); toast(t('saved')); if (after) after();
+  });
 }
 
 async function salesShifts(box){

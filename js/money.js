@@ -1,0 +1,440 @@
+/* Workers & salaries, monthly costs, and the daily InstaPay / cash sheet (manager only). */
+
+const MON = { ym: store.get('monYm', localDate().slice(0, 7)), worker: store.get('monWorker', ''), wTab: 'att', mTab: 'sheet' };
+const ymDays = ym => { const [y, m] = ym.split('-').map(Number); const n = new Date(y, m, 0).getDate(); return Array.from({ length: n }, (_, i) => `${ym}-${String(i + 1).padStart(2, '0')}`); };
+const ymShift = (ym, k) => { const [y, m] = ym.split('-').map(Number); const d = new Date(y, m - 1 + k, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+const ymName = ym => new Date(ym + '-15T12:00:00').toLocaleDateString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { month: 'long', year: 'numeric' });
+const dayName = d => new Date(d + 'T12:00:00').toLocaleDateString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { weekday: 'short' });
+const dayNum = d => +d.slice(8);
+const toMin = t => { if (!t) return null; const [h, m] = String(t).split(':').map(Number); return h * 60 + (m || 0); };
+const hhmm = t => t ? String(t).slice(0, 5) : '';
+const num = v => v === '' || v == null ? null : +v;
+const M2 = v => money(r2(v));
+const WEEKDAYS = () => [0, 1, 2, 3, 4, 5, 6].map(i => [i, new Date(2026, 1, 1 + i).toLocaleDateString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { weekday: 'long' })]); // 1 Feb 2026 is a Sunday
+
+function monthNav(onChange){
+  return { html: `<div class="mon-nav"><button class="btn alt sm" data-mn="-1">‹</button><input type="month" id="monYm" value="${MON.ym}"><button class="btn alt sm" data-mn="1">›</button><b>${ymName(MON.ym)}</b></div>`,
+    wire(el){
+      $$('[data-mn]', el).forEach(b => b.onclick = () => { MON.ym = ymShift(MON.ym, +b.dataset.mn); store.set('monYm', MON.ym); onChange(); });
+      const i = $('#monYm', el); if (i) i.onchange = () => { if (i.value) { MON.ym = i.value; store.set('monYm', MON.ym); onChange(); } };
+    } };
+}
+
+/* ---------------- payroll maths ---------------- */
+const PAY_DEF = { basis: '30', offPaid: true, late: [{ min: 15, kind: 'amount', value: 50 }, { min: 30, kind: 'day', value: 0.25 }, { min: 60, kind: 'day', value: 0.5 }] };
+const payRules = () => ({ ...PAY_DEF, ...(S.settings.payroll || {}) });
+
+function dayRate(w, ym, rules = payRules()){
+  const days = ymDays(ym);
+  const base = rules.basis === 'month' ? days.length
+    : rules.basis === 'work' ? days.filter(d => w.day_off == null || new Date(d + 'T12:00:00').getDay() !== +w.day_off).length
+    : 30;
+  return (+w.salary || 0) / Math.max(1, base);
+}
+function lateMinutes(w, a){ const s = toMin(w.start_time), i = toMin(a?.time_in); return s == null || i == null ? 0 : Math.max(0, i - s); }
+function autoDeduction(w, a, rate, rules = payRules()){
+  const late = lateMinutes(w, a); if (!late) return 0;
+  const hit = [...(rules.late || [])].filter(r => +r.min > 0 && late >= +r.min).sort((x, y) => +y.min - +x.min)[0];
+  if (!hit) return 0;
+  return hit.kind === 'day' ? rate * +hit.value : +hit.value;
+}
+// One day for one worker. a = attendance row or undefined.
+function dayPay(w, d, a, rules = payRules()){
+  const rate = dayRate(w, d.slice(0, 7), rules);
+  const isOff = w.day_off != null && new Date(d + 'T12:00:00').getDay() === +w.day_off;
+  const status = a ? a.status : (isOff && d <= localDate() ? 'off' : null);
+  let base = 0;
+  if (status === 'worked') base = rate;
+  else if (status === 'off') base = rules.basis === 'work' ? 0 : (rules.offPaid ? rate : 0);
+  const auto = status === 'worked' ? autoDeduction(w, a, rate, rules) : 0;
+  const ded = a && a.deduction != null ? +a.deduction : auto;
+  const bonus = +(a?.bonus || 0), advance = +(a?.advance || 0);
+  const hours = status === 'worked' && a?.time_in && a?.time_out ? ((toMin(a.time_out) - toMin(a.time_in) + 1440) % 1440) / 60 : null;
+  return { rate, status, base, auto, ded, bonus, advance, total: base - ded + bonus, late: status === 'worked' ? lateMinutes(w, a) : 0, hours };
+}
+// Totals per worker for any range of days (used by the summary and by Profit & loss).
+async function payrollRange(fromDay, toDay){
+  const [{ data: workers }, { data: att }] = await Promise.all([
+    sb.from('workers').select('*').order('name'),
+    sb.from('attendance').select('*').gte('day', fromDay).lte('day', toDay),
+  ]);
+  const rules = payRules(), out = [];
+  for (const w of workers || []){
+    const mine = (att || []).filter(a => a.worker_id === w.id), byDay = Object.fromEntries(mine.map(a => [a.day, a]));
+    if (!w.active && !mine.length) continue;
+    const t = { w, worked: 0, off: 0, absent: 0, missing: 0, lateDays: 0, earned: 0, ded: 0, bonus: 0, advance: 0 };
+    for (let d = fromDay; d <= toDay; d = localDate(new Date(new Date(d + 'T12:00:00').getTime() + 864e5))){
+      if (d < localDate(new Date(w.created_at)) && !byDay[d]) continue;
+      const p = dayPay(w, d, byDay[d], rules);
+      if (p.status === 'worked') t.worked++; else if (p.status === 'off') t.off++; else if (p.status === 'absent') t.absent++; else if (d <= localDate()) t.missing++;
+      if (p.late && p.ded) t.lateDays++;
+      t.earned += p.total; t.ded += p.ded; t.bonus += p.bonus; t.advance += p.advance;
+    }
+    t.net = t.earned - t.advance; out.push(t);
+  }
+  return out;
+}
+// Monthly costs (rent…) spread over the days of their month, for any range.
+async function monthlyCostsRange(fromDay, toDay){
+  const { data } = await sb.from('monthly_costs').select('*').gte('month', fromDay.slice(0, 7) + '-01').lte('month', toDay.slice(0, 7) + '-01');
+  let total = 0;
+  for (const c of data || []){
+    const days = ymDays(c.month.slice(0, 7)), inRange = days.filter(d => d >= fromDay && d <= toDay).length;
+    total += (+c.amount || 0) * inRange / days.length;
+  }
+  return total;
+}
+
+/* ---------------- Workers page ---------------- */
+function viewWorkers(el){
+  el.className = 'view';
+  if (!isOwner()) { el.innerHTML = `<p>${t('notAllowed')}</p>`; return; }
+  const tabs = [['att', L('الحضور واليومية','Attendance')], ['sum', L('مرتبات الشهر','Month salaries')], ['list', L('العمال','Workers')], ['rules', L('قواعد الخصم','Deduction rules')], ['costs', L('مصاريف شهرية','Monthly costs')]];
+  el.innerHTML = `<div class="tabs">${tabs.map(([k, n]) => `<button data-t="${k}" class="${MON.wTab === k ? 'on' : ''}">${n}</button>`).join('')}</div><div id="wkBody"></div>`;
+  $$('.tabs button', el).forEach(b => b.onclick = () => { MON.wTab = b.dataset.t; viewWorkers(el); });
+  const body = $('#wkBody', el);
+  ({ att: wkAttendance, sum: wkSummary, list: wkList, rules: wkRules, costs: wkCosts })[MON.wTab](body);
+}
+
+async function wkAttendance(box){
+  box.innerHTML = '…';
+  const { data: workers, error } = await sb.from('workers').select('*').eq('active', true).order('name');
+  if (error) return box.innerHTML = `<p class="muted">${t('offline')}</p>`;
+  if (!workers.length) return box.innerHTML = `<div class="empty muted">${L('ضيف العمال الأول من تبويب "العمال".','Add your workers first in the "Workers" tab.')}</div>`;
+  if (!workers.find(w => w.id === MON.worker)) MON.worker = workers[0].id;
+  const w = workers.find(x => x.id === MON.worker), days = ymDays(MON.ym), rules = payRules();
+  const { data: att } = await sb.from('attendance').select('*').eq('worker_id', w.id).gte('day', days[0]).lte('day', days.at(-1));
+  const byDay = Object.fromEntries((att || []).map(a => [a.day, a]));
+  const nav = monthNav(() => wkAttendance(box)), today = localDate();
+  const statusOpts = s => [['', '—'], ['worked', L('حضر','Worked')], ['off', L('أجازة','Day off')], ['absent', L('غياب','Absent')]]
+    .map(([k, n]) => `<option value="${k}" ${s === k || (!s && !k) ? 'selected' : ''}>${n}</option>`).join('');
+  const rowHtml = d => {
+    const a = byDay[d], p = dayPay(w, d, a, rules), fut = d > today;
+    const st = a ? a.status : (p.status || '');
+    return `<tr data-d="${d}" class="${fut ? 'fut' : ''} ${st === 'off' ? 'off' : ''} ${st === 'absent' ? 'abs' : ''}">
+      <td class="dn"><b>${dayNum(d)}</b> <span class="muted">${dayName(d)}</span></td>
+      <td><select data-f="status">${statusOpts(a ? a.status : '')}</select>${!a && p.status === 'off' ? `<small class="muted"> ${L('أجازته','his day off')}</small>` : ''}</td>
+      <td><input type="time" data-f="time_in" value="${hhmm(a?.time_in)}"></td>
+      <td><input type="time" data-f="time_out" value="${hhmm(a?.time_out)}"></td>
+      <td class="num">${p.hours != null ? r2(p.hours) : ''}</td>
+      <td class="num ${p.late ? 'down' : ''}">${p.late ? p.late + L(' د',' m') : ''}</td>
+      <td><input type="number" step="any" data-f="deduction" value="${a?.deduction ?? ''}" placeholder="${p.auto ? r2(p.auto) : '0'}" title="${L('فاضي = حسب القواعد','Empty = from the rules')}"></td>
+      <td><input type="number" step="any" data-f="bonus" value="${+a?.bonus || ''}" placeholder="0"></td>
+      <td><input type="number" step="any" data-f="advance" value="${+a?.advance || ''}" placeholder="0"></td>
+      <td class="num"><b>${p.status ? M2(p.total) : ''}</b></td>
+      <td><input data-f="note" value="${esc(a?.note || '')}"></td></tr>`;
+  };
+  const draw = () => {
+    let tot = { base: 0, ded: 0, bonus: 0, adv: 0, worked: 0, total: 0 };
+    days.forEach(d => { const p = dayPay(w, d, byDay[d], rules); tot.ded += p.ded; tot.bonus += p.bonus; tot.adv += p.advance; tot.total += p.total; if (p.status === 'worked') tot.worked++; });
+    box.innerHTML = `<div class="row wrap" style="align-items:center;gap:10px;margin-bottom:10px">
+        <div class="chips">${workers.map(x => `<button class="chip ${x.id === w.id ? 'on' : ''}" data-w="${x.id}">${esc(x.name)}</button>`).join('')}</div>
+        <div class="grow"></div>${nav.html}</div>
+      <div class="muted" style="margin-bottom:8px">${L('المرتب','Salary')} <b>${M2(w.salary)}</b> · ${L('اليومية','Day rate')} <b>${M2(dayRate(w, MON.ym, rules))}</b>
+        ${w.start_time ? ` · ${L('الميعاد','Hours')} <b dir="ltr">${hhmm(w.start_time)}–${hhmm(w.end_time)}</b>` : ` · <span class="down">${L('مفيش ميعاد حضور — الخصم مش هيتحسب لوحده','No start time set — lateness is not worked out')}</span>`}
+        · <button class="btn alt sm" id="wkFill">${L('املا المواعيد العادية للأيام الفاضية','Fill usual times for empty days')}</button></div>
+      <div class="table-wrap"><table class="att"><thead><tr><th>${L('اليوم','Day')}</th><th>${L('الحالة','Status')}</th><th>${L('حضر','In')}</th><th>${L('مشي','Out')}</th><th>${L('ساعات','Hours')}</th><th>${L('تأخير','Late')}</th>
+        <th>${L('خصم','Deduction')}</th><th>${L('مكافأة','Bonus')}</th><th>${L('سلفة','Advance')}</th><th>${L('يومية','Day pay')}</th><th>${L('ملاحظات','Notes')}</th></tr></thead>
+        <tbody>${days.map(rowHtml).join('')}</tbody>
+        <tfoot><tr><td colspan="6">${L('أيام حضور','Days worked')}: ${tot.worked}</td><td class="num">${M2(tot.ded)}</td><td class="num">${M2(tot.bonus)}</td><td class="num">${M2(tot.adv)}</td><td class="num"><b>${M2(tot.total)}</b></td><td></td></tr></tfoot></table></div>
+      <div class="pay-box"><div>${L('اتحسب له','Earned')} <b>${M2(tot.total)}</b></div><div>${L('ناقص السلف','Minus advances')} <b>${M2(tot.adv)}</b></div>
+        <div class="big">${L('يقبض','To pay')} <b>${M2(tot.total - tot.adv)}</b></div></div>`;
+    nav.wire(box);
+    $$('[data-w]', box).forEach(b => b.onclick = () => { MON.worker = b.dataset.w; store.set('monWorker', MON.worker); wkAttendance(box); });
+    $$('tr[data-d] [data-f]', box).forEach(inp => inp.onchange = () => saveCell(inp));
+    $('#wkFill', box).onclick = fillUsual;
+  };
+  const saveCell = async inp => {
+    const d = inp.closest('tr').dataset.d, f = inp.dataset.f, cur = byDay[d];
+    const row = cur ? { ...cur } : { worker_id: w.id, day: d, status: 'worked', time_in: null, time_out: null, deduction: null, bonus: 0, advance: 0, note: null };
+    let v = inp.value;
+    if (f === 'status'){
+      if (!v){ if (cur){ const { error } = await sb.from('attendance').delete().eq('id', cur.id); if (error) return toast(error.message, true); delete byDay[d]; } return draw(); }
+      row.status = v;
+      if (v === 'worked' && !row.time_in && w.start_time){ row.time_in = w.start_time; row.time_out = w.end_time; }
+    } else if (f === 'time_in' || f === 'time_out'){ row[f] = v || null; if (!cur) row.status = 'worked'; }
+    else if (f === 'deduction') row.deduction = num(v);
+    else if (f === 'bonus' || f === 'advance') row[f] = +v || 0;
+    else row.note = v.trim() || null;
+    row.updated_at = new Date().toISOString(); delete row.id;
+    const { data, error } = await sb.from('attendance').upsert(row, { onConflict: 'worker_id,day' }).select().single();
+    if (error) return toast(error.message, true);
+    byDay[d] = data; draw();
+  };
+  const fillUsual = async () => {
+    if (!w.start_time) return toast(L('حط ميعاد الحضور والانصراف للعامل الأول (تبويب العمال)','Set the worker\'s usual hours first (Workers tab)'), true);
+    const empty = days.filter(d => d <= today && !byDay[d]);
+    if (!empty.length) return toast(L('كل الأيام متسجلة','Every day is already filled'));
+    if (!(await confirmBox(L(`هيتسجل ${empty.length} يوم حضور بالميعاد العادي (${hhmm(w.start_time)}–${hhmm(w.end_time)})، ويوم أجازته أجازة. تقدر تعدّل أي يوم بعدها.`,
+      `${empty.length} days will be filled with the usual hours (${hhmm(w.start_time)}–${hhmm(w.end_time)}), and his weekly day off as off. You can change any day after.`), L('املا','Fill')))) return;
+    const rows = empty.map(d => (w.day_off != null && new Date(d + 'T12:00:00').getDay() === +w.day_off)
+      ? { worker_id: w.id, day: d, status: 'off' } : { worker_id: w.id, day: d, status: 'worked', time_in: w.start_time, time_out: w.end_time });
+    const { data, error } = await sb.from('attendance').upsert(rows, { onConflict: 'worker_id,day' }).select();
+    if (error) return toast(error.message, true);
+    data.forEach(a => byDay[a.day] = a); draw(); toast(t('saved'));
+  };
+  draw();
+}
+
+async function wkSummary(box){
+  box.innerHTML = '…';
+  const days = ymDays(MON.ym), nav = monthNav(() => wkSummary(box));
+  const [rows, costs] = await Promise.all([payrollRange(days[0], days.at(-1)), sb.from('monthly_costs').select('amount').eq('month', MON.ym + '-01')]);
+  const costT = sum(costs.data || [], c => c.amount), payT = sum(rows, r => r.earned);
+  box.innerHTML = `<div class="row" style="justify-content:flex-end;margin-bottom:10px">${nav.html}</div>
+    ${kpiRowM([[L('مرتبات الشهر','Salaries this month'), M2(payT), 'main'], [L('السلف','Advances'), M2(sum(rows, r => r.advance))], [L('يتقبض','Still to pay'), M2(sum(rows, r => r.net))], [L('مصاريف شهرية (إيجار…)','Monthly costs (rent…)'), M2(costT)], [L('الإجمالي الثابت','Fixed costs total'), M2(payT + costT)]])}
+    <div class="table-wrap"><table><thead><tr><th>${L('العامل','Worker')}</th><th>${L('المرتب','Salary')}</th><th>${L('حضور','Worked')}</th><th>${L('أجازة','Off')}</th><th>${L('غياب','Absent')}</th>
+      <th>${L('مش متسجل','Not filled')}</th><th>${L('أيام تأخير','Late days')}</th><th>${L('خصومات','Deductions')}</th><th>${L('مكافآت','Bonuses')}</th><th>${L('اتحسب له','Earned')}</th><th>${L('سلف','Advances')}</th><th>${L('يقبض','To pay')}</th></tr></thead><tbody>
+      ${rows.map(r => `<tr class="clickable" data-w="${r.w.id}"><td><b>${esc(r.w.name)}</b>${r.w.active ? '' : ` <span class="tag">${L('متوقف','Inactive')}</span>`}</td><td class="num">${M2(r.w.salary)}</td><td class="num">${r.worked}</td><td class="num">${r.off}</td>
+        <td class="num ${r.absent ? 'down' : ''}">${r.absent}</td><td class="num ${r.missing ? 'down' : ''}">${r.missing || ''}</td><td class="num">${r.lateDays || ''}</td><td class="num">${M2(r.ded)}</td><td class="num">${M2(r.bonus)}</td>
+        <td class="num">${M2(r.earned)}</td><td class="num">${M2(r.advance)}</td><td class="num"><b>${M2(r.net)}</b></td></tr>`).join('') || `<tr><td colspan="12" class="muted">${L('مفيش عمال','No workers')}</td></tr>`}
+      </tbody></table></div>
+    <p class="muted">${L('"مش متسجل" = أيام عدت ومفيهاش حضور ولا أجازة ولا غياب — مش بتتحسب في المرتب. دوس على العامل عشان تفتح أيامه.','"Not filled" = past days with nothing entered — they are not paid. Click a worker to open his days.')}</p>
+    <button class="btn alt" id="wkCsv">${L('تنزيل CSV','Download CSV')}</button>`;
+  nav.wire(box);
+  $$('[data-w]', box).forEach(tr => tr.onclick = () => { MON.worker = tr.dataset.w; store.set('monWorker', MON.worker); MON.wTab = 'att'; viewWorkers($('#view')); });
+  $('#wkCsv', box).onclick = () => downloadFile(`salaries-${MON.ym}.csv`, [csvRow(['worker','salary','worked','off','absent','not_filled','late_days','deductions','bonuses','earned','advances','to_pay'])]
+    .concat(rows.map(r => csvRow([r.w.name, r.w.salary, r.worked, r.off, r.absent, r.missing, r.lateDays, r2(r.ded), r2(r.bonus), r2(r.earned), r2(r.advance), r2(r.net)]))).join('\n'));
+}
+const kpiRowM = items => `<div class="kpis">${items.map(([k, v, cls = '']) => `<div class="kpi ${cls}"><div class="k">${k}</div><div class="v num">${v}</div></div>`).join('')}</div>`;
+
+async function wkList(box){
+  box.innerHTML = '…';
+  const { data, error } = await sb.from('workers').select('*').order('active', { ascending: false }).order('name');
+  if (error) return box.innerHTML = `<p class="muted">${t('offline')}</p>`;
+  const wd = Object.fromEntries(WEEKDAYS());
+  box.innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn" id="wkAdd">+ ${L('عامل جديد','New worker')}</button></div>
+    <table><thead><tr><th>${t('name')}</th><th>${L('المرتب الشهري','Monthly salary')}</th><th>${L('الميعاد','Usual hours')}</th><th>${L('يوم الأجازة','Day off')}</th><th>${L('ملاحظات','Notes')}</th><th></th></tr></thead><tbody>
+    ${data.map(w => `<tr class="${w.active ? '' : 'muted'}"><td><b>${esc(w.name)}</b>${w.active ? '' : ` <span class="tag">${L('متوقف','Inactive')}</span>`}</td><td class="num">${M2(w.salary)}</td>
+      <td dir="ltr">${w.start_time ? `${hhmm(w.start_time)}–${hhmm(w.end_time)}` : '—'}</td><td>${w.day_off != null ? wd[w.day_off] : '—'}</td><td>${esc(w.note || '')}</td>
+      <td><button class="btn alt sm" data-e="${w.id}">${t('edit')}</button></td></tr>`).join('') || `<tr><td colspan="6" class="muted">${L('لسه مفيش عمال','No workers yet')}</td></tr>`}</tbody></table>`;
+  $('#wkAdd', box).onclick = () => editWorker(null, () => wkList(box));
+  $$('[data-e]', box).forEach(b => b.onclick = () => editWorker(data.find(w => w.id === b.dataset.e), () => wkList(box)));
+}
+function editWorker(w, done){
+  w = w || { name: '', salary: '', start_time: '', end_time: '', day_off: null, active: true, note: '' };
+  const m = modal(`<h3>${w.id ? t('edit') : L('عامل جديد','New worker')}</h3>
+    <label>${t('name')}<input id="wN" value="${esc(w.name)}"></label>
+    <label>${L('المرتب الشهري','Monthly salary')}<input id="wS" type="number" step="any" value="${w.salary ?? ''}"></label>
+    <div class="row"><label class="grow">${L('بيحضر الساعة','Starts at')}<input id="wIn" type="time" value="${hhmm(w.start_time)}"></label><label class="grow">${L('بيمشي الساعة','Leaves at')}<input id="wOut" type="time" value="${hhmm(w.end_time)}"></label></div>
+    <label>${L('يوم الأجازة الأسبوعي','Weekly day off')}<select id="wOff"><option value="">—</option>${WEEKDAYS().map(([i, n]) => `<option value="${i}" ${w.day_off != null && +w.day_off === i ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+    <label>${L('ملاحظات','Notes')}<input id="wNote" value="${esc(w.note || '')}"></label>
+    ${w.id ? `<label class="chk"><input type="checkbox" id="wAct" ${w.active ? 'checked' : ''}>${L('شغال','Active')}</label>` : ''}
+    <div class="foot">${w.id ? `<button class="btn danger" data-del>${t('delete')}</button>` : ''}<button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`);
+  m.el.querySelector('[data-x]').onclick = () => m.close();
+  m.el.querySelector('[data-ok]').onclick = async () => {
+    const row = { name: $('#wN').value.trim(), salary: +$('#wS').value || 0, start_time: $('#wIn').value || null, end_time: $('#wOut').value || null,
+      day_off: $('#wOff').value === '' ? null : +$('#wOff').value, note: $('#wNote').value.trim() || null, active: $('#wAct') ? $('#wAct').checked : true };
+    if (!row.name) return toast(L('اكتب الاسم','Enter the name'), true);
+    const r = w.id ? await sb.from('workers').update(row).eq('id', w.id) : await sb.from('workers').insert(row);
+    if (r.error) return toast(r.error.message, true);
+    logAct('worker', { name: row.name, salary: row.salary }); m.close(); toast(t('saved')); done();
+  };
+  const del = m.el.querySelector('[data-del]');
+  if (del) del.onclick = async () => {
+    if (!(await confirmBox(L(`مسح ${w.name} وكل أيام حضوره؟ لو عايز تحتفظ بالحساب القديم، شيل علامة "شغال" بدل المسح.`, `Delete ${w.name} and all his attendance? To keep old records, untick "Active" instead.`), t('delete')))) return;
+    const { error } = await sb.from('workers').delete().eq('id', w.id); if (error) return toast(error.message, true);
+    m.close(); done();
+  };
+}
+
+function wkRules(box){
+  const r = JSON.parse(JSON.stringify(payRules()));
+  const draw = () => {
+    box.innerHTML = `<div class="card" style="max-width:760px">
+      <h3>${L('اليومية بتتحسب إزاي','How the day rate is worked out')}</h3>
+      <div class="seg3">${[['30', L('المرتب ÷ 30','Salary ÷ 30')], ['month', L('المرتب ÷ أيام الشهر','Salary ÷ days in month')], ['work', L('المرتب ÷ أيام الشغل بس','Salary ÷ working days only')]]
+        .map(([k, n]) => `<button data-b="${k}" class="${r.basis === k ? 'on' : ''}">${n}</button>`).join('')}</div>
+      ${r.basis !== 'work' ? `<label class="chk" style="margin-top:10px"><input type="checkbox" id="rOff" ${r.offPaid ? 'checked' : ''}>${L('يوم الأجازة الأسبوعي مدفوع','The weekly day off is paid')}</label>` : `<p class="muted">${L('يوم الأجازة مش بيتحسب في أيام الشغل، فمش بياخد عليه يومية.','Days off are not working days, so they are not paid separately.')}</p>`}
+      <p class="muted">${L('الغياب مش بيتدفع. لو عايز تخصم أكتر من يوم في الغياب، اكتب الخصم في اليوم ده.','Absent days are unpaid. To deduct more for an absence, type the deduction on that day.')}</p>
+      <h3 style="margin-top:16px">${L('خصم التأخير','Lateness deductions')}</h3>
+      <p class="muted">${L('بيتحسب من ميعاد حضور العامل. بياخد أكبر قاعدة تنطبق. تقدر تكتب خصم بإيدك في أي يوم وده يغلب.','Measured from the worker\'s start time. The biggest matching rule applies. A deduction typed on a day always wins.')}</p>
+      <table><thead><tr><th>${L('لو اتأخر','If late by')}</th><th>${L('نوع الخصم','Deduct')}</th><th>${L('القيمة','Amount')}</th><th></th></tr></thead><tbody>
+      ${r.late.map((x, i) => `<tr><td><input type="number" min="1" data-i="${i}" data-k="min" value="${x.min}" style="width:90px"> ${L('دقيقة أو أكتر','min or more')}</td>
+        <td><select data-i="${i}" data-k="kind"><option value="amount" ${x.kind === 'amount' ? 'selected' : ''}>${L('مبلغ ثابت','Fixed amount')}</option><option value="day" ${x.kind === 'day' ? 'selected' : ''}>${L('جزء من اليومية','Part of the day')}</option></select></td>
+        <td>${x.kind === 'day' ? `<select data-i="${i}" data-k="value">${[[0.25, L('ربع يوم','Quarter day')], [0.5, L('نص يوم','Half day')], [0.75, L('تلت أرباع يوم','¾ day')], [1, L('يوم كامل','Full day')]]
+            .map(([v, n]) => `<option value="${v}" ${+x.value === v ? 'selected' : ''}>${n}</option>`).join('')}</select>`
+          : `<input type="number" step="any" data-i="${i}" data-k="value" value="${x.value}" style="width:110px"> ${L('ج','EGP')}`}</td>
+        <td><button class="btn alt sm" data-rm="${i}">✕</button></td></tr>`).join('')}</tbody></table>
+      <div class="row" style="margin-top:10px"><button class="btn alt" id="rAdd">+ ${L('قاعدة','Rule')}</button><div class="grow"></div><button class="btn" id="rSave">${t('save')}</button></div></div>`;
+    $$('[data-b]', box).forEach(b => b.onclick = () => { r.basis = b.dataset.b; draw(); });
+    const off = $('#rOff', box); if (off) off.onchange = () => r.offPaid = off.checked;
+    $$('[data-k]', box).forEach(inp => inp.onchange = () => { const x = r.late[+inp.dataset.i]; const k = inp.dataset.k;
+      x[k] = k === 'kind' ? inp.value : +inp.value; if (k === 'kind') x.value = inp.value === 'day' ? 0.25 : 50; draw(); });
+    $$('[data-rm]', box).forEach(b => b.onclick = () => { r.late.splice(+b.dataset.rm, 1); draw(); });
+    $('#rAdd', box).onclick = () => { r.late.push({ min: (r.late.at(-1)?.min || 0) + 15, kind: 'amount', value: 50 }); draw(); };
+    $('#rSave', box).onclick = async () => {
+      r.late = r.late.filter(x => +x.min > 0).sort((a, b) => a.min - b.min);
+      const { error } = await sb.from('settings').upsert({ key: 'payroll', value: r }); if (error) return toast(error.message, true);
+      await refreshData(); logAct('settings', { payroll: true }); toast(t('saved')); draw();
+    };
+  };
+  draw();
+}
+
+async function wkCosts(box){
+  box.innerHTML = '…';
+  const nav = monthNav(() => wkCosts(box)), month = MON.ym + '-01';
+  const { data, error } = await sb.from('monthly_costs').select('*').eq('month', month).order('created_at');
+  if (error) return box.innerHTML = `<p class="muted">${t('offline')}</p>`;
+  box.innerHTML = `<div class="row" style="justify-content:space-between;align-items:center;margin-bottom:10px">
+      <div class="muted">${L('إيجار، كهربا، مياه، إنترنت… بتتحسب في الأرباح والخسائر متوزعة على أيام الشهر.','Rent, electricity, water, internet… counted in Profit & loss, spread over the days of the month.')}</div>${nav.html}</div>
+    <div class="card" style="max-width:820px"><table><thead><tr><th>${L('البند','Item')}</th><th>${t('amount')}</th><th>${L('ملاحظات','Notes')}</th><th></th></tr></thead><tbody>
+      ${data.map(c => `<tr data-c="${c.id}"><td><input data-f="name" value="${esc(c.name)}"></td><td><input type="number" step="any" data-f="amount" value="${c.amount}" style="width:130px"></td>
+        <td><input data-f="note" value="${esc(c.note || '')}"></td><td><button class="btn alt sm" data-rm="${c.id}">✕</button></td></tr>`).join('')}
+      <tr class="new"><td><input id="mcN" placeholder="${L('مثلاً: إيجار','e.g. Rent')}" list="mcDl"><datalist id="mcDl">${['إيجار', 'كهربا', 'مياه', 'إنترنت', 'زبالة', 'أمن'].map(x => `<option value="${x}">`).join('')}</datalist></td>
+        <td><input id="mcA" type="number" step="any" style="width:130px"></td><td><input id="mcNote"></td><td><button class="btn sm" id="mcAdd">${L('إضافة','Add')}</button></td></tr></tbody>
+      <tfoot><tr><td>${t('total')}</td><td class="num"><b>${M2(sum(data, c => c.amount))}</b></td><td colspan="2"></td></tr></tfoot></table>
+      <button class="btn alt" id="mcCopy" style="margin-top:10px">${L('انسخ مصاريف الشهر اللي فات','Copy last month\'s costs')}</button></div>`;
+  nav.wire(box);
+  $$('tr[data-c] [data-f]', box).forEach(inp => inp.onchange = async () => {
+    const id = inp.closest('tr').dataset.c, f = inp.dataset.f;
+    const { error } = await sb.from('monthly_costs').update({ [f]: f === 'amount' ? +inp.value || 0 : inp.value.trim() || null }).eq('id', id);
+    if (error) return toast(error.message, true); toast(t('saved')); if (f === 'amount') wkCosts(box);
+  });
+  $$('[data-rm]', box).forEach(b => b.onclick = async () => { if (!(await confirmBox(L('مسح البند ده؟','Delete this item?'), t('delete')))) return;
+    const { error } = await sb.from('monthly_costs').delete().eq('id', b.dataset.rm); if (error) return toast(error.message, true); wkCosts(box); });
+  $('#mcAdd', box).onclick = async () => {
+    const name = $('#mcN', box).value.trim(), amount = +$('#mcA', box).value;
+    if (!name || !(amount > 0)) return toast(L('اكتب البند والمبلغ','Enter the item and amount'), true);
+    const { error } = await sb.from('monthly_costs').insert({ month, name, amount, note: $('#mcNote', box).value.trim() || null }); if (error) return toast(error.message, true);
+    logAct('monthly_cost', { month, name, amount }); wkCosts(box);
+  };
+  $('#mcCopy', box).onclick = async () => {
+    const { data: prev } = await sb.from('monthly_costs').select('name,amount,note').eq('month', ymShift(MON.ym, -1) + '-01');
+    if (!prev?.length) return toast(L('الشهر اللي فات مفيهوش مصاريف','Last month has no costs'), true);
+    const have = new Set(data.map(c => c.name)), add = prev.filter(c => !have.has(c.name)).map(c => ({ ...c, month }));
+    if (!add.length) return toast(L('كلهم موجودين','All already here'));
+    const { error } = await sb.from('monthly_costs').insert(add); if (error) return toast(error.message, true); wkCosts(box);
+  };
+}
+
+/* ---------------- InstaPay & cash sheet ---------------- */
+const MONEY_DEF = { opening: 0, openingDate: '' };
+const moneyCfg = () => ({ ...MONEY_DEF, ...(S.settings.money || {}) });
+const dayOf = ts => localDate(new Date(ts));
+
+function viewMoney(el){
+  el.className = 'view';
+  if (!isOwner()) { el.innerHTML = `<p>${t('notAllowed')}</p>`; return; }
+  el.innerHTML = `<div id="mnBody"></div>`;
+  moneySheet($('#mnBody', el));
+}
+
+async function moneySheet(box){
+  box.innerHTML = '…';
+  const cfg = moneyCfg(), days = ymDays(MON.ym), today = localDate();
+  const openDay = cfg.openingDate || days[0];
+  const from = openDay < days[0] ? openDay : days[0], to = days.at(-1);
+  const startTs = new Date(from + 'T00:00:00').toISOString(), endTs = new Date(new Date(to + 'T00:00:00').getTime() + 864e5).toISOString();
+  const [sales, mdays, sp, moves] = await Promise.all([
+    fetchAllRange('sales', 'created_at,total,payment', startTs, endTs),
+    sb.from('money_days').select('*').gte('day', from).lte('day', to),
+    sb.from('supplier_payments').select('id,amount,created_at,paid_on,method,supplier_id,note,purchase_id,purchases(status)').eq('method', 'instapay').gte('created_at', new Date(new Date(from + 'T00:00:00').getTime() - 864e5 * 3).toISOString()),
+    sb.from('money_moves').select('*').gte('day', from).lte('day', to).order('created_at'),
+  ]).catch(e => [null]);
+  if (!sales || mdays.error || sp.error || moves.error) return box.innerHTML = `<p class="muted">${t('offline')} ${esc((mdays?.error || sp?.error || moves?.error)?.message || '')}</p>`;
+  const agg = {};
+  const D = d => agg[d] ||= { insta: 0, cash: 0, auto: [], manual: [] };
+  sales.forEach(s => { const x = D(dayOf(s.created_at)); if (s.payment === 'instapay') x.insta += +s.total; else x.cash += +s.total; });
+  sp.data.filter(p => p.purchases?.status !== 'cancelled').forEach(p => D(p.paid_on || dayOf(p.created_at)).auto.push(p));
+  moves.data.forEach(m => D(m.day).manual.push(m));
+  const md = Object.fromEntries(mdays.data.map(r => [r.day, r]));
+  // running balance from the opening day
+  let bal = +cfg.opening || 0; const rows = [];
+  for (let d = from; d <= to; d = localDate(new Date(new Date(d + 'T12:00:00').getTime() + 864e5))){
+    const a = agg[d] || { insta: 0, cash: 0, auto: [], manual: [] }, m = md[d] || {};
+    const instaIn = m.insta_in != null ? +m.insta_in : a.insta;
+    const manIn = sum(a.manual.filter(x => x.method === 'instapay' && x.direction === 'in'), x => x.amount);
+    const out = sum(a.auto, x => x.amount) + sum(a.manual.filter(x => x.method === 'instapay' && x.direction === 'out'), x => x.amount);
+    if (d >= openDay) bal += instaIn + manIn - out;
+    if (d >= days[0]) rows.push({ d, a, m, instaIn, manIn, out, bal: d >= openDay ? bal : null, cashIn: m.cash_in != null ? +m.cash_in : a.cash });
+  }
+  const shown = rows.filter(r => r.d <= today);
+  const notCollected = shown.filter(r => !r.m.collected && r.cashIn);
+  const nav = monthNav(() => moneySheet(box));
+  box.innerHTML = `<div class="row wrap" style="justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px">
+      <h2 style="margin:0">${L('الإنستاباي والكاش','InstaPay & cash')}</h2>${nav.html}</div>
+    ${kpiRowM([[L('رصيد الإنستاباي دلوقتي','InstaPay balance now'), M2(shown.at(-1)?.bal ?? bal), 'main'], [L('دخل إنستاباي الشهر ده','InstaPay in this month'), M2(sum(shown, r => r.instaIn + r.manIn))],
+      [L('اتدفع من الإنستاباي','Paid out of InstaPay'), M2(sum(shown, r => r.out))], [L('كاش المبيعات','Cash sales'), M2(sum(shown, r => r.cashIn))],
+      [L('كاش لسه ما استلمتوش','Cash not collected yet'), `${M2(sum(notCollected, r => r.cashIn))} <small>(${notCollected.length} ${L('يوم','days')})</small>`]])}
+    <div class="muted" style="margin-bottom:8px">${L('رصيد البداية','Starting balance')} <b>${M2(cfg.opening)}</b> ${L('من يوم','from')} <b>${cfg.openingDate || days[0]}</b>
+      <button class="btn alt sm" id="mnOpen">${t('edit')}</button> · ${L('الأرقام الخضرا جاية من الكاشير لوحدها؛ لو غيّرت رقم بيبقى أزرق وتقدر ترجّعه بـ ↺.','Numbers come from the till by themselves; a number you change turns blue and ↺ puts the till\'s number back.')}</div>
+    <div class="table-wrap"><table class="money"><thead><tr><th>${L('اليوم','Day')}</th><th>${L('إنستاباي داخل','InstaPay in')}</th><th>${L('مدفوعات (إنستاباي)','Payments (InstaPay)')}</th><th>${L('رصيد الإنستاباي','InstaPay balance')}</th>
+      <th>${L('كاش المبيعات','Cash sales')}</th><th>${L('استلمت الكاش؟','Cash collected?')}</th><th>${L('ملاحظات','Notes')}</th></tr></thead><tbody>
+      ${rows.map(r => { const fut = r.d > today, ei = r.m.insta_in != null, ec = r.m.cash_in != null;
+        return `<tr data-d="${r.d}" class="${fut ? 'fut' : ''}"><td class="dn"><b>${dayNum(r.d)}</b> <span class="muted">${dayName(r.d)}</span></td>
+          <td><div class="cell"><input type="number" step="any" data-f="insta_in" class="${ei ? 'edited' : 'auto'}" value="${fut && !ei ? '' : r2(r.instaIn)}" title="${ei ? L('الكاشير: ','Till: ') + r2(r.a.insta) : ''}">${ei ? `<button class="x" data-reset="insta_in" title="${L('رجّع رقم الكاشير','Back to the till number')}">↺</button>` : ''}</div>
+            ${r.manIn ? `<small class="up">+${M2(r.manIn)}</small>` : ''}</td>
+          <td><button class="btn alt sm pay-btn" data-pay="${r.d}">${r.out ? M2(r.out) : '+'}</button>${r.a.auto.length + r.a.manual.length ? ` <small class="muted">${r.a.auto.length + r.a.manual.length}</small>` : ''}</td>
+          <td class="num"><b>${r.bal != null && !fut ? M2(r.bal) : ''}</b></td>
+          <td><div class="cell"><input type="number" step="any" data-f="cash_in" class="${ec ? 'edited' : 'auto'}" value="${fut && !ec ? '' : r2(r.cashIn)}" title="${ec ? L('الكاشير: ','Till: ') + r2(r.a.cash) : ''}">${ec ? `<button class="x" data-reset="cash_in">↺</button>` : ''}</div></td>
+          <td class="ctr">${fut ? '' : `<label class="yn ${r.m.collected ? 'yes' : (r.cashIn ? 'no' : '')}"><input type="checkbox" data-f="collected" ${r.m.collected ? 'checked' : ''}><span>${r.m.collected ? L('أيوه','Yes') : L('لأ','No')}</span></label>`}</td>
+          <td><input data-f="note" value="${esc(r.m.note || '')}"></td></tr>`; }).join('')}</tbody>
+      <tfoot><tr><td>${t('total')}</td><td class="num">${M2(sum(shown, r => r.instaIn + r.manIn))}</td><td class="num">${M2(sum(shown, r => r.out))}</td><td class="num"><b>${M2(shown.at(-1)?.bal ?? 0)}</b></td>
+        <td class="num">${M2(sum(shown, r => r.cashIn))}</td><td class="ctr">${shown.filter(r => r.m.collected).length}/${shown.length}</td><td></td></tr></tfoot></table></div>`;
+  nav.wire(box);
+  const saveDay = async (d, patch) => {
+    const { error } = await sb.from('money_days').upsert({ day: d, ...patch, updated_at: new Date().toISOString() }, { onConflict: 'day' });
+    if (error) return toast(error.message, true); return true;
+  };
+  $$('tr[data-d] [data-f]', box).forEach(inp => inp.onchange = async () => {
+    const d = inp.closest('tr').dataset.d, f = inp.dataset.f;
+    const v = f === 'collected' ? inp.checked : f === 'note' ? (inp.value.trim() || null) : num(inp.value);
+    if (await saveDay(d, { [f]: v })){ logAct('money_day', { day: d, [f]: v }); if (f === 'note') toast(t('saved')); else moneySheet(box); }
+  });
+  $$('[data-reset]', box).forEach(b => b.onclick = async () => { if (await saveDay(b.closest('tr').dataset.d, { [b.dataset.reset]: null })) moneySheet(box); });
+  $$('[data-pay]', box).forEach(b => b.onclick = () => dayPayments(b.dataset.pay, agg[b.dataset.pay] || { auto: [], manual: [] }, () => moneySheet(box)));
+  $('#mnOpen', box).onclick = async () => {
+    const m = modal(`<h3>${L('رصيد الإنستاباي في البداية','InstaPay starting balance')}</h3>
+      <p class="muted">${L('اكتب الرصيد اللي كان في الإنستاباي في أول يوم، والبرنامج يكمل يحسب من بعده.','Enter what was in InstaPay on the first day; the sheet keeps counting from there.')}</p>
+      <label>${L('الرصيد','Balance')}<input id="opA" type="number" step="any" value="${cfg.opening || 0}"></label>
+      <label>${L('من يوم','On day')}<input id="opD" type="date" value="${cfg.openingDate || days[0]}"></label>
+      <div class="foot"><button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`);
+    m.el.querySelector('[data-x]').onclick = () => m.close();
+    m.el.querySelector('[data-ok]').onclick = async () => {
+      const { error } = await sb.from('settings').upsert({ key: 'money', value: { opening: +$('#opA').value || 0, openingDate: $('#opD').value || '' } });
+      if (error) return toast(error.message, true); await refreshData(); m.close(); moneySheet(box);
+    };
+  };
+}
+
+async function fetchAllRange(table, select, fromTs, toTs){
+  let out = [], from = 0; const size = 1000;
+  for (;;){
+    const { data, error } = await sb.from(table).select(select).gte('created_at', fromTs).lt('created_at', toTs).order('created_at').range(from, from + size - 1);
+    if (error) throw error; out = out.concat(data); if (data.length < size) break; from += size;
+  }
+  return out;
+}
+
+function dayPayments(d, a, done){
+  const supName = id => S.suppliers.find(s => s.id === id)?.name || '';
+  const m = modal(`<h3>${L('حركات الإنستاباي يوم','InstaPay moves on')} ${d}</h3>
+    ${a.auto.length ? `<div class="muted" style="margin:6px 0">${L('مدفوع لموردين (من المشتريات)','Paid to suppliers (from Purchases)')}</div>
+      <table><tbody>${a.auto.map(p => `<tr><td>${esc(supName(p.supplier_id))}</td><td class="num">${M2(p.amount)}</td><td class="muted">${p.note === 'Paid on delivery' ? L('مع الاستلام','on delivery') : L('سداد','payment')}</td></tr>`).join('')}</tbody></table>
+      <p class="muted" style="font-size:12px">${L('دي بتتغير من المشتريات ← حسابات الموردين.','Change these in Purchases → Supplier balances.')}</p>` : ''}
+    <div class="muted" style="margin:10px 0 6px">${L('حركات تانية','Other moves')}</div>
+    <table><tbody>${a.manual.map(x => `<tr data-m="${x.id}"><td><select data-f="direction"><option value="out" ${x.direction === 'out' ? 'selected' : ''}>${L('دفع (خارج)','Paid out')}</option><option value="in" ${x.direction === 'in' ? 'selected' : ''}>${L('داخل','Money in')}</option></select></td>
+      <td><input type="number" step="any" data-f="amount" value="${x.amount}" style="width:110px"></td><td><input data-f="note" value="${esc(x.note || '')}"></td><td><button class="btn alt sm" data-rm="${x.id}">✕</button></td></tr>`).join('')}
+      <tr><td><select id="mvDir"><option value="out">${L('دفع (خارج)','Paid out')}</option><option value="in">${L('داخل','Money in')}</option></select></td>
+        <td><input id="mvA" type="number" step="any" style="width:110px" placeholder="${t('amount')}"></td><td><input id="mvN" placeholder="${L('لمين / ليه','To whom / why')}"></td><td><button class="btn sm" id="mvAdd">${L('إضافة','Add')}</button></td></tr></tbody></table>
+    <div class="foot"><button class="btn" data-x>${t('close')}</button></div>`);
+  const changed = () => done();   // redraw the sheet behind the window
+  m.el.querySelector('[data-x]').onclick = () => m.close();
+  m.el.querySelector('#mvAdd').onclick = async () => {
+    const amount = +m.el.querySelector('#mvA').value; if (!(amount > 0)) return toast(L('اكتب المبلغ','Enter the amount'), true);
+    const row = { day: d, method: 'instapay', direction: m.el.querySelector('#mvDir').value, amount, note: m.el.querySelector('#mvN').value.trim() || null };
+    const { data, error } = await sb.from('money_moves').insert(row).select().single(); if (error) return toast(error.message, true);
+    logAct('money_move', row); a.manual.push(data); changed(); m.close(); dayPayments(d, a, done);
+  };
+  $$('tr[data-m] [data-f]', m.el).forEach(inp => inp.onchange = async () => {
+    const id = inp.closest('tr').dataset.m, f = inp.dataset.f, v = f === 'amount' ? +inp.value || 0 : f === 'note' ? inp.value.trim() || null : inp.value;
+    const { error } = await sb.from('money_moves').update({ [f]: v }).eq('id', id); if (error) return toast(error.message, true);
+    Object.assign(a.manual.find(x => x.id === id), { [f]: v }); changed(); toast(t('saved'));
+  });
+  $$('[data-rm]', m.el).forEach(b => b.onclick = async () => {
+    const { error } = await sb.from('money_moves').delete().eq('id', b.dataset.rm); if (error) return toast(error.message, true);
+    a.manual = a.manual.filter(x => x.id !== b.dataset.rm); changed(); m.close(); dayPayments(d, a, done);
+  });
+}
