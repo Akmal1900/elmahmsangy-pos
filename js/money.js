@@ -364,11 +364,11 @@ async function moneySheet(box){
       <th>${L('كاش المبيعات','Cash sales')}</th><th>${L('استلمت الكاش؟','Cash collected?')}</th><th>${L('ملاحظات','Notes')}</th></tr></thead><tbody>
       ${rows.map(r => { const fut = r.d > today, ei = r.m.insta_in != null, ec = r.m.cash_in != null;
         return `<tr data-d="${r.d}" class="${fut ? 'fut' : ''}"><td class="dn"><b>${dayNum(r.d)}</b> <span class="muted">${dayName(r.d)}</span></td>
-          <td><div class="cell"><input type="number" step="any" data-f="insta_in" class="${ei ? 'edited' : 'auto'}" value="${fut && !ei ? '' : r2(r.instaIn)}" title="${ei ? L('الكاشير: ','Till: ') + r2(r.a.insta) : ''}">${ei ? `<button class="x" data-reset="insta_in" title="${L('رجّع رقم الكاشير','Back to the till number')}">↺</button>` : ''}</div>
+          <td><div class="cell"><input type="number" step="any" data-f="insta_in" class="${ei ? 'edited' : 'auto'}" value="${fut && !ei ? '' : r2(r.instaIn)}" title="${ei ? L('الكاشير: ','Till: ') + r2(r.a.insta) : ''}">${ei ? `<button class="x" data-reset="insta_in" title="${L('رجّع رقم الكاشير','Back to the till number')}">↺</button>` : ''}</div>${ei ? diffTag(r.instaIn - r.a.insta) : ''}
             ${r.manIn ? `<small class="up">+${M2(r.manIn)}</small>` : ''}</td>
           <td><button class="btn alt sm pay-btn" data-pay="${r.d}">${r.out ? M2(r.out) : '+'}</button>${r.a.auto.length + r.a.manual.length ? ` <small class="muted">${r.a.auto.length + r.a.manual.length}</small>` : ''}</td>
           <td class="num"><b>${r.bal != null && !fut ? M2(r.bal) : ''}</b></td>
-          <td><div class="cell"><input type="number" step="any" data-f="cash_in" class="${ec ? 'edited' : 'auto'}" value="${fut && !ec ? '' : r2(r.cashIn)}" title="${ec ? L('الكاشير: ','Till: ') + r2(r.a.cash) : ''}">${ec ? `<button class="x" data-reset="cash_in">↺</button>` : ''}</div></td>
+          <td><div class="cell"><input type="number" step="any" data-f="cash_in" class="${ec ? 'edited' : 'auto'}" value="${fut && !ec ? '' : r2(r.cashIn)}" title="${ec ? L('الكاشير: ','Till: ') + r2(r.a.cash) : ''}">${ec ? `<button class="x" data-reset="cash_in">↺</button>` : ''}</div>${ec ? diffTag(r.cashIn - r.a.cash) : ''}</td>
           <td class="ctr">${fut ? '' : `<label class="yn ${r.m.collected ? 'yes' : (r.cashIn ? 'no' : '')}"><input type="checkbox" data-f="collected" ${r.m.collected ? 'checked' : ''}><span>${r.m.collected ? L('أيوه','Yes') : L('لأ','No')}</span></label>`}</td>
           <td><input data-f="note" value="${esc(r.m.note || '')}"></td></tr>`; }).join('')}</tbody>
       <tfoot><tr><td>${t('total')}</td><td class="num">${M2(sum(shown, r => r.instaIn + r.manIn))}</td><td class="num">${M2(sum(shown, r => r.out))}</td><td class="num"><b>${M2(shown.at(-1)?.bal ?? 0)}</b></td>
@@ -399,6 +399,7 @@ async function moneySheet(box){
   };
 }
 
+const diffTag = v => { v = r2(v); return v ? `<small class="${v > 0 ? 'up' : 'down'}" title="${L('الفرق عن السيستم','Difference from the system')}">${v > 0 ? '+' : ''}${money(v)}</small>` : ''; };
 async function fetchAllRange(table, select, fromTs, toTs){
   let out = [], from = 0; const size = 1000;
   for (;;){

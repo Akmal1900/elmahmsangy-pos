@@ -3,6 +3,21 @@
 async function salesRange(from, to){
   return fetchAll('sales', 'id,bill_no,created_at,kind,payment,total,discount,staff_id,device', q => q.gte('created_at', from.toISOString()).lt('created_at', to.toISOString()));
 }
+/* Days where the owner typed the real cash or InstaPay over the till's number (InstaPay & cash sheet). */
+async function diffsRange(from, to, salesIn){
+  const d1 = localDate(from), d2 = localDate(new Date(to - 1));
+  const { data: md, error } = await sb.from('money_days').select('day,insta_in,cash_in,note').gte('day', d1).lte('day', d2);
+  if (error || !md) return [];
+  const edited = md.filter(m => m.insta_in != null || m.cash_in != null); if (!edited.length) return [];
+  const sales = salesIn || await salesRange(from, to);
+  const till = {}; sales.forEach(s => { const d = localDate(new Date(s.created_at)), x = till[d] ||= { cash: 0, insta: 0 }; if (s.payment === 'instapay') x.insta += +s.total; else x.cash += +s.total; });
+  return edited.map(m => { const t = till[m.day] || { cash: 0, insta: 0 };
+    const cashReal = m.cash_in != null ? +m.cash_in : t.cash, instaReal = m.insta_in != null ? +m.insta_in : t.insta;
+    return { day: m.day, note: m.note || '', cashTill: r2(t.cash), cashReal: r2(cashReal), dCash: r2(cashReal - t.cash), instaTill: r2(t.insta), instaReal: r2(instaReal), dInsta: r2(instaReal - t.insta) }; })
+    .map(x => ({ ...x, dAll: r2(x.dCash + x.dInsta) })).filter(x => x.dCash || x.dInsta).sort((a, b) => a.day < b.day ? -1 : 1);
+}
+const signed = v => `<span class="num ${v > 0 ? 'up' : v < 0 ? 'down' : ''}">${v > 0 ? '+' : ''}${money(v)}</span>`;
+
 async function itemsRange(from, to){
   return fetchAll('sale_items', 'product_id,name,qty,unit_price,unit_cost,discount,line_total,sales!inner(created_at,kind,payment,staff_id)',
     q => q.gte('sales.created_at', from.toISOString()).lt('sales.created_at', to.toISOString()));
@@ -32,6 +47,7 @@ const RI = {
   dead: '<circle cx="12" cy="12" r="9"/><path d="M8 15h8M9 9h.01M15 9h.01"/>',
   pl: '<path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/>',
   exp: '<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6"/>',
+  diff: '<path d="M7 4v16M3 8l4-4 4 4"/><path d="M17 20V4M13 16l4 4 4-4"/>',
   buy: '<path d="M2 6h11v10H2z"/><path d="M13 9h4l4 4v3h-8"/><circle cx="6" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>',
   waste: '<path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15"/>',
 };
@@ -48,6 +64,7 @@ const REPORTS = [
   { id:'moves', g:'stock', i:'moves', t:['حركة المخزون','Stock movement'], d:['بيع، شراء، مرتجع، هالك، جرد لكل صنف','Sold, bought, returned, wasted, counted per item'], run: repMoves },
   { id:'dead', g:'stock', i:'dead', t:['أصناف واقفة','Dead stock'], d:['مباعتش في الفترة دي','Not sold in the period'], run: repDead },
   { id:'pl', g:'money', i:'pl', t:['الأرباح والخسائر','Profit & loss'], d:['المبيعات − التكلفة − المصروفات − الهالك','Sales − cost − expenses − wastage'], run: repPL },
+  { id:'diff', g:'money', i:'diff', t:['فرق الكاشير عن الحقيقي','Till vs actual'], d:['الأيام اللي الكاش أو الإنستاباي الحقيقي اختلف عن السيستم','Days the real cash or InstaPay was different from the system'], run: repDiff },
   { id:'exp', g:'money', i:'exp', t:['المصروفات والإيرادات','Expenses & income'], d:['كل مصروف وإيراد، وتضيف لأي يوم','Every expense and income — add for any day'], run: repExp },
   { id:'buy', g:'money', i:'buy', t:['المشتريات','Purchases'], d:['الاستلامات لكل مورد وحسابه','Deliveries per supplier and balance'], run: repBuy },
   { id:'waste', g:'money', i:'waste', t:['الهالك','Wastage'], d:['المكسور والمنتهي وقيمته','Broken and expired, with its cost'], run: repWaste },
@@ -145,11 +162,13 @@ const M = v => money(v);
 /* ---------- Sales reports ---------- */
 async function repDaily(from, to, box){
   const [sales, cash] = await Promise.all([salesRange(from, to), cashRange(from, to)]);
+  const diffs = await diffsRange(from, to, sales).catch(() => []), dC = sum(diffs, x => x.dCash), dI = sum(diffs, x => x.dInsta);
   const by = (k, p) => sum(sales.filter(s => s.kind === k && (!p || s.payment === p)), s => s.total);
   const inc = sum(cash.filter(c => c.kind === 'income'), c => c.amount), exp = sum(cash.filter(c => c.kind === 'expense'), c => c.amount);
-  const cashNet = sum(sales.filter(s => s.payment === 'cash'), s => s.total) + inc - exp;
+  const cashNet = sum(sales.filter(s => s.payment === 'cash'), s => s.total) + inc - exp + dC;
   box.innerHTML = kpiRow([
-    [L('صافي الكاش في الدرج','Net cash in drawer'), M(cashNet), 'main'],
+    [L('صافي الكاش في الدرج','Net cash in drawer'), M(cashNet) + (dC ? ` <small>(${L('فيه فرق','incl. difference')} ${signed(dC)})</small>` : ''), 'main'],
+    ...(dI ? [[L('فرق الإنستاباي','InstaPay difference'), signed(dI)]] : []),
     [L('مبيعات كاش','Cash sales'), M(by('sale','cash'))], [L('مبيعات إنستاباي','InstaPay sales'), M(by('sale','instapay'))],
     [L('مرتجعات','Returns'), M(-by('return'))], [L('فرق استبدال','Exchange difference'), M(by('exchange'))],
     [t('income'), M(inc)], [t('expense'), M(exp)], [L('فواتير','Receipts'), sales.filter(s => s.kind === 'sale').length],
@@ -295,18 +314,31 @@ async function repPL(from, to, box){
   const [items, cash, waste, pay, fixed] = await Promise.all([itemsRange(from, to), cashRange(from, to), movesRange(from, to, 'waste'),
     typeof payrollRange === 'function' ? payrollRange(d1, d2).catch(() => []) : [], typeof monthlyCostsRange === 'function' ? monthlyCostsRange(d1, d2).catch(() => 0) : 0]);
   const salaries = sum(pay, p => p.earned);
+  const diffs = await diffsRange(from, to).catch(() => []), dAll = sum(diffs, x => x.dAll);
   const salesV = sum(items, i => i.line_total), cogs = sum(items, i => +i.qty * +i.unit_cost);
   const exp = sum(cash.filter(c => c.kind === 'expense'), c => c.amount), inc = sum(cash.filter(c => c.kind === 'income'), c => c.amount);
   const wasteV = sum(waste, m => -m.qty_change * (+m.unit_cost || 0));
-  const gross = salesV - cogs, net = gross - exp - wasteV + inc - salaries - fixed;
+  const gross = salesV - cogs, net = gross - exp - wasteV + inc - salaries - fixed + dAll;
   const lines = [[L('صافي المبيعات','Net sales'), salesV], [L('تكلفة البضاعة المباعة','Cost of goods sold'), -cogs], [L('مجمل الربح','Gross profit'), gross, 1],
     [L('المصروفات','Expenses'), -exp], [L('المرتبات (من العمال)','Salaries (from Workers)'), -salaries], [L('مصاريف شهرية (إيجار…)','Monthly costs (rent…)'), -fixed],
-    [L('الهالك','Wastage'), -wasteV], [L('إيرادات أخرى','Other income'), inc], [L('صافي الربح','Net profit'), net, 1]];
+    [L('الهالك','Wastage'), -wasteV], [L('إيرادات أخرى','Other income'), inc], ...(dAll ? [[L('فرق الكاشير عن الحقيقي','Till vs actual difference'), dAll]] : []), [L('صافي الربح','Net profit'), net, 1]];
   box.innerHTML = kpiRow([[L('صافي الربح','Net profit'), M(net), 'main'], [L('مجمل الربح','Gross profit'), M(gross)], [L('نسبة مجمل الربح','Gross margin'), pct(gross, salesV)]])
     + `<div class="card pl">${lines.map(([k, v, b]) => `<div class="tot ${b ? 'big' : ''}"><span>${k}</span><span class="num ${v < 0 ? 'down' : ''}">${M(v)}</span></div>`).join('')}</div>
     <p class="muted">${L('المرتبات من صفحة العمال (اليومية للأيام اللي في الفترة)، والمصاريف الشهرية متوزعة على أيام الشهر. السلف مش مصروف — هي جزء من المرتب.','Salaries come from the Workers page (day pay for days in the range); monthly costs are spread over the days of the month. Advances are not an expense — they are part of salary.')}</p>
     <p class="muted">${L('الربح محسوب بتكلفة الصنف وقت البيع. الأصناف اللي من غير تكلفة بتطلع ربحها أعلى من الحقيقي.','Profit uses each item\'s cost at the time of sale. Items with no cost show more profit than they really make.')}</p>`;
   REP_LAST = { cols: [{ k:'k', label:'line' }, { k:'v', label:'amount' }], rows: lines.map(([k, v]) => ({ k, v: r2(v) })) };
+}
+async function repDiff(from, to, box){
+  const rows = await diffsRange(from, to);
+  const over = sum(rows.filter(x => x.dAll > 0), x => x.dAll), short = sum(rows.filter(x => x.dAll < 0), x => x.dAll);
+  box.innerHTML = kpiRow([[L('صافي الفرق','Net difference'), signed(r2(over + short)), 'main'], [L('أيام فيها فرق','Days with a difference'), rows.length],
+      [L('زيادة عن السيستم','More than the system'), signed(over)], [L('ناقص عن السيستم','Less than the system'), signed(short)]])
+    + `<p class="muted">${L('الأرقام دي من صفحة الإنستاباي والكاش: لما تكتب المبلغ الحقيقي بدل رقم الكاشير. موجب = الحقيقي أكتر من السيستم، سالب = ناقص.','These come from the InstaPay & cash page, when you type the real amount over the till\'s number. Plus = more than the system, minus = less.')}</p>`;
+  if (!rows.length){ box.innerHTML += `<div class="empty muted">${L('مفيش فروق في الفترة دي 👍','No differences in these dates 👍')}</div>`; REP_LAST = { cols: [], rows: [] }; return; }
+  repTable(box, [{ k:'day', label:L('اليوم','Day') }, { k:'cashTill', label:L('كاش السيستم','Cash (system)'), num:1, fmt:M }, { k:'cashReal', label:L('كاش حقيقي','Cash (real)'), num:1, fmt:M },
+    { k:'dCash', label:L('فرق الكاش','Cash diff'), num:1, fmt:signed }, { k:'instaTill', label:L('إنستاباي السيستم','InstaPay (system)'), num:1, fmt:M },
+    { k:'instaReal', label:L('إنستاباي حقيقي','InstaPay (real)'), num:1, fmt:M }, { k:'dInsta', label:L('فرق الإنستاباي','InstaPay diff'), num:1, fmt:signed },
+    { k:'dAll', label:L('الفرق الكلي','Total diff'), num:1, fmt:signed }, { k:'note', label:L('ملاحظات','Notes') }], rows);
 }
 async function repExp(from, to, box){
   const cash = await cashRange(from, to);
