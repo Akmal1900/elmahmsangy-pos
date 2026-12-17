@@ -72,10 +72,27 @@ function moreTiles(){
 document.addEventListener('click', e => { const tile = e.target.closest('#tiles .tile'); if (tile){ sound('tap'); pickProduct(prodById(tile.dataset.p)); } });
 document.addEventListener('dragstart', e => { if (e.target.closest && e.target.closest('#tiles, .cart')) e.preventDefault(); });
 
+/* Scale labels (لب، سوداني…): 13 digits starting with 2 = prefix + item code (5) + weight in grams or price (5) + check digit. */
+function parseScale(s){
+  if (!/^2\d{11,12}$/.test(s)) return null;
+  const byCode = code => { const n = +code; if (!n) return null;
+    return S.products.find(x => [x.barcode, x.sku].some(v => v && /^\d{1,6}$/.test(v) && +v === n)); };
+  for (const [pre, len] of [[2, 5], [1, 6], [1, 5]]){
+    const p = byCode(s.substr(pre, len)); if (!p) continue;
+    const val = +s.substr(pre + len, 5);
+    if (!val) continue;
+    let qty = P.scaleMode === 'price' ? (+p.price ? (val / 100) / +p.price : 0) : val / 1000;
+    qty = Math.round(qty * 1000) / 1000; if (!(qty > 0)) continue;
+    return { p, qty };
+  }
+  return null;
+}
 function scanOrSearch(text){
   const s = text.trim(); if (!s) return;
   const p = S.products.find(x => x.barcode && x.barcode === s) || S.products.find(x => x.sku && x.sku === s);
   if (p){ beep(true); pickProduct(p); $('#q').value=''; Till.q=''; drawTiles(); return; }
+  const sc = parseScale(s);
+  if (sc){ beep(true); addLine(sc.p, sc.qty, +sc.p.price, null); toast(`${pName(sc.p)} · ${sc.qty} ${L('كجم','kg')}`); $('#q').value=''; Till.q=''; drawTiles(); return; }
   const list = visibleProducts(); if (list.length === 1){ pickProduct(list[0]); $('#q').value=''; Till.q=''; drawTiles(); return; }
   beep(false); toast(L('الصنف مش موجود: ','Item not found: ') + s, true);
 }

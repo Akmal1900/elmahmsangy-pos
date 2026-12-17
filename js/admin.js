@@ -422,7 +422,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '19';
+const APP_VERSION = '20';
 
 function viewSettings(el){
   el.className = 'view';
@@ -467,6 +467,7 @@ function viewSettings(el){
       ${setRow(L('أزرار الفلوس السريعة','Quick cash buttons'), L('أرقام بينها فاصلة','Numbers with commas'), `<input id="quickIn" value="${esc(P.quick.join(','))}" dir="ltr" style="width:150px">`)}
       ${setRow(L('يرجع للبحث بعد البيع','Back to search after a sale'), '', swP('focusAfterSale'))}
       ${setRow(L('تأكيد قبل مسح السلة','Confirm before clearing the cart'), '', swP('confirmClear'))}
+      ${setRow(L('باركود الميزان (لب، سوداني…)','Scale barcode (لب، سوداني…)'), L('الرقم اللي في ملصق الميزان: الوزن ولا السعر؟','What the scale label holds: weight or price?'), segP('scaleMode', [['weight', L('الوزن','Weight')], ['price', L('السعر','Price')]]))}
       ${setRow(L('لازم يكتب المبلغ المدفوع (كاش)','Amount paid required (cash)'), L('عشان الباقي يتحسب دايماً','So change is always worked out'), swP('requirePaid'))}
     </div>`);
     cards.push(`<div class="card"><h3>${setIcon('sound')}${L('الأصوات','Sounds')}</h3>
