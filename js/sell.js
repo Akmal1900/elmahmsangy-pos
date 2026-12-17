@@ -34,7 +34,7 @@ function visibleProducts(){
   const nq = norm(Till.q);
   const list = S.products.filter(p => p.active && !p.is_ingredient &&
     (Till.cat === 'all' || p.category_id === Till.cat) &&
-    (!nq || norm(p.name_ar).includes(nq) || norm(p.name_en).includes(nq) || (p.barcode || '').includes(nq) || norm(p.sku).includes(nq)));
+    (!nq || norm(p.name_ar).includes(nq) || norm(p.name_en).includes(nq) || norm(p.alt_name).includes(nq) || (p.barcode || '').includes(nq) || norm(p.sku).includes(nq)));
   if (P.sortItems === 'priceUp') list.sort((a, b) => a.price - b.price);
   else if (P.sortItems === 'priceDown') list.sort((a, b) => b.price - a.price);
   else if (P.sortItems === 'name') list.sort((a, b) => pName(a).localeCompare(pName(b), 'ar'));

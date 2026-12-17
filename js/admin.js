@@ -117,9 +117,9 @@ function viewProducts(el){
   $('#ipC').value = itemsTab.cat;
   const draw = () => {
     const nq = norm(itemsTab.q);
-    const list = S.products.filter(p => (!nq || norm(p.name_ar).includes(nq) || norm(p.name_en).includes(nq) || (p.barcode || '').includes(nq))
+    const list = S.products.filter(p => (!nq || norm(p.name_ar).includes(nq) || norm(p.name_en).includes(nq) || norm(p.alt_name).includes(nq) || (p.barcode || '').includes(nq))
       && (itemsTab.kind === 'sup' ? p.is_ingredient : !p.is_ingredient)
-      && (itemsTab.kind === 'sup' || itemsTab.cat === 'all' || (itemsTab.cat === 'nocost' ? !(+p.cost) && !p.is_cafe : p.category_id === itemsTab.cat)));
+      && (itemsTab.kind === 'sup' || itemsTab.cat === 'all' || (itemsTab.cat === 'nocost' ? !(+p.cost) && !p.is_cafe : p.category_id === itemsTab.cat))).sort(byName);
     if (itemsTab.kind === 'sup'){
       const usedIn = id => [...new Set(S.recipes.filter(r => r.ingredient_id === id).map(r => r.product_id))].map(x => pName(prodById(x))).filter(Boolean);
       $('#ipList').innerHTML = `<p class="muted">${L('البضاعة دي مش بتظهر في برنامج البيع. بتنقص لوحدها لما المشروب اللي بيستخدمها يتباع.','Supplies never show on the till. They go down by themselves when a drink that uses them is sold.')}</p>
@@ -158,6 +158,7 @@ function editProduct(p, after){
   }
   const m = modal(`<h3>${p.id ? t('edit') : t('add')}</h3>
     <div class="grid2"><label>${L('الاسم بالعربي','Arabic name')}<input id="pA" value="${esc(p.name_ar)}"></label><label>${L('الاسم بالإنجليزي','English name')}<input id="pE" value="${esc(p.name_en || '')}"></label>
+    <label title="${L('الاسم اللي المورد بيسمي بيه الصنف — بيظهر في البحث','The name the supplier uses for it — found by search')}">${L('اسمه عند المورد','Supplier\'s name for it')}<input id="pAlt" value="${esc(p.alt_name || '')}" placeholder="${L('مثلاً: مصاصه مروحيه','e.g. مصاصه مروحيه')}"></label>
     <label>${t('barcode')}<input id="pB" value="${esc(p.barcode || '')}"></label><label>SKU<input id="pS" value="${esc(p.sku || '')}"></label>
     <label>${t('category')}<select id="pC"><option value="">—</option>${S.categories.map(c => `<option value="${c.id}">${esc(catName(c))}</option>`).join('')}</select></label>
     <label>${t('supplier')}<select id="pSu"><option value="">—</option>${S.suppliers.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>
@@ -169,7 +170,7 @@ function editProduct(p, after){
       <label class="row"><input type="checkbox" id="pCf" ${p.is_cafe ? 'checked' : ''} style="width:auto;min-height:0">${L('مشروب كافيه','Café drink')}</label>
       <label class="row"><input type="checkbox" id="pIng" ${p.is_ingredient ? 'checked' : ''} style="width:auto;min-height:0">${L('بضاعة (مش بتتباع)','Supply (not sold)')}</label>
       <label class="row"><input type="checkbox" id="pAc" ${p.active ? 'checked' : ''} style="width:auto;min-height:0">${L('شغال','Active')}</label></div>
-    <label>${L('صورة','Photo')}<input type="file" id="pImg" accept="image/*"></label>${p.image_url ? `<img src="${esc(p.image_url)}" style="max-width:120px;border-radius:8px">` : ''}
+    <label>${L('صورة','Photo')}<input type="file" id="pImg" accept="image/*"></label><img id="pImgPrev" src="${esc(p.image_url || '')}" style="max-width:120px;border-radius:8px;${p.image_url ? '' : 'display:none'}">
     <div class="card" style="padding:12px" id="pRecBox"><b>${L('الوصفة','Recipe')}</b> <span class="muted">${L('الكوباية والخامات اللي بتنقص من البضاعة مع كل واحد بيتباع','The cup and supplies used up with each one sold')}</span><div id="pRec"></div>
       <div class="row"><input id="pRecAdd" placeholder="${L('أضف بضاعة','Add supply')}" class="grow"></div>
       <div class="muted" id="pRecCost"></div>
@@ -180,17 +181,21 @@ function editProduct(p, after){
     <div class="foot">${p.id ? `<button class="btn danger" id="pDel" style="margin-inline-end:auto">${t('delete')}</button><button class="btn alt" id="pHist">${L('تاريخ الأسعار','Price history')}</button>` : ''}<button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`, { wide: true });
   const E = s => m.el.querySelector(s);
   E('#pC').value = p.category_id || ''; E('#pSu').value = p.supplier_id || ''; E('#pU').value = p.unit;
+  const swap = (arr, i, d) => { const j = i + d; if (j < 0 || j >= arr.length) return; [arr[i], arr[j]] = [arr[j], arr[i]]; };
+  E('#pImg').onchange = () => { const f = E('#pImg').files[0], im = E('#pImgPrev'); if (f){ im.src = URL.createObjectURL(f); im.style.display = ''; } };
   const defQty = u => u === 'kg' ? 0.01 : u === 'l' ? 0.1 : u === 'g' ? 10 : u === 'ml' ? 100 : 1;
   const recCost = list => list.reduce((a, r) => a + +r.qty * +(prodById(r.ingredient_id)?.cost || 0), 0);
   const recRows = (list, tag) => list.map((r, i) => { const ing = prodById(r.ingredient_id); const loose = ing && (ing.unit === 'kg' || ing.unit === 'l');
     return `<div class="row" style="margin:4px 0"><span class="grow">${esc(pName(ing))}</span>
       <input type="number" step="any" data-${tag}="${i}" value="${+r.qty}" style="width:100px"><span class="muted" style="min-width:70px">${esc(unitLbl(ing?.unit))}${loose && +r.qty ? ` = ${qtyFmt(+r.qty, ing.unit)}` : ''}</span>
+      <span class="mv"><button class="btn alt sm" data-${tag}up="${i}" ${i ? '' : 'disabled'} title="${L('لفوق','Up')}">▲</button><button class="btn alt sm" data-${tag}dn="${i}" ${i < list.length - 1 ? '' : 'disabled'} title="${L('لتحت','Down')}">▼</button></span>
       <span class="num" style="min-width:90px;text-align:end">${+ing?.cost ? money(Math.round(+r.qty * +ing.cost * 100) / 100) : `<span class="tag red">${t('noCostWarn')}</span>`}</span><button class="btn alt sm" data-${tag}d="${i}">✕</button></div>`; }).join('');
   const drawOpts = () => {
     const base = +E('#pP').value || 0;
     E('#pOpts').innerHTML = opts.map((o, i) => `<div class="var-card">
       <div class="row"><b class="muted">${i + 1}</b><input data-oi="${i}" data-k="name" value="${esc(o.name)}" placeholder="${L('الاسم (عادي، دبل، كبير...)','Name (Normal, Double, Large...)')}" class="grow">
       <label class="row muted" style="gap:4px">${t('price')}<input data-oi="${i}" data-k="price" type="number" step="any" value="${r2(base + (+o.price_delta || 0))}" style="width:90px"></label>
+      <span class="mv"><button class="btn alt sm" data-oup="${i}" ${i ? '' : 'disabled'} title="${L('لفوق','Up')}">▲</button><button class="btn alt sm" data-odn="${i}" ${i < opts.length - 1 ? '' : 'disabled'} title="${L('لتحت','Down')}">▼</button></span>
       <button class="btn alt sm" data-od="${i}" title="${t('delete')}">✕</button></div>
       <div class="row" style="margin-top:6px"><span class="muted">${L('اللون','Colour')}</span><div class="cdots">
         <button class="none ${!o.color ? 'on' : ''}" data-oc="${i}" data-c="" title="${L('بدون لون','No colour')}"></button>
@@ -204,9 +209,13 @@ function editProduct(p, after){
       if (opts.length === 1){ rec = opts[0].rec; E('#pP').value = r2((+E('#pP').value || 0) + (+opts[0].price_delta || 0)); opts.length = 0; } // one size left = no sizes
       drawRec(); showBoxes(); });
     $$('[data-oc]', E('#pOpts')).forEach(b => b.onclick = () => { opts[+b.dataset.oc].color = b.dataset.c || null; drawOpts(); });
+    $$('[data-oup]', E('#pOpts')).forEach(b => b.onclick = () => { swap(opts, +b.dataset.oup, -1); drawOpts(); });
+    $$('[data-odn]', E('#pOpts')).forEach(b => b.onclick = () => { swap(opts, +b.dataset.odn, 1); drawOpts(); });
     opts.forEach((o, i) => {
       $$(`[data-or${i}]`, E('#pOpts')).forEach(inp => inp.onchange = () => { o.rec[+inp.getAttribute('data-or' + i)].qty = +inp.value; drawOpts(); });
       $$(`[data-or${i}d]`, E('#pOpts')).forEach(b => b.onclick = () => { o.rec.splice(+b.getAttribute(`data-or${i}d`), 1); drawOpts(); });
+      $$(`[data-or${i}up]`, E('#pOpts')).forEach(b => b.onclick = () => { swap(o.rec, +b.getAttribute(`data-or${i}up`), -1); drawOpts(); });
+      $$(`[data-or${i}dn]`, E('#pOpts')).forEach(b => b.onclick = () => { swap(o.rec, +b.getAttribute(`data-or${i}dn`), 1); drawOpts(); });
       itemPicker(E(`[data-orAdd="${i}"]`), { filter: x => x.id !== p.id && x.is_ingredient, onPick: ing => { firstRec(); o.rec.push({ ingredient_id: ing.id, qty: defQty(ing.unit) }); drawOpts(); } });
     });
   };
@@ -215,6 +224,8 @@ function editProduct(p, after){
     E('#pRecCost').textContent = rec.length ? `${L('تكلفة الواحد','Cost each')}: ${money(recCost(rec))}` : '';
     $$('[data-ri]', E('#pRec')).forEach(i => i.onchange = () => { rec[+i.dataset.ri].qty = +i.value; drawRec(); });
     $$('[data-rid]', E('#pRec')).forEach(b => b.onclick = () => { rec.splice(+b.dataset.rid, 1); drawRec(); });
+    $$('[data-riup]', E('#pRec')).forEach(b => b.onclick = () => { swap(rec, +b.dataset.riup, -1); drawRec(); });
+    $$('[data-ridn]', E('#pRec')).forEach(b => b.onclick = () => { swap(rec, +b.dataset.ridn, 1); drawRec(); });
     drawOpts();
   };
   let tTouched = !!p.id; E('#pT').addEventListener('change', () => tTouched = true);
@@ -227,6 +238,7 @@ function editProduct(p, after){
   const showBoxes = () => { const ing = E('#pIng').checked; E('#pVarBox').style.display = ing ? 'none' : ''; E('#pRecBox').style.display = ing || opts.length ? 'none' : '';
     // with sizes, each size has its own price: the main price box is not used
     const pp = E('#pP'); pp.disabled = !!opts.length; pp.closest('label').style.opacity = opts.length ? '.45' : '';
+    const pc = E('#pCo'); pc.disabled = !!opts.length; pc.closest('label').style.opacity = opts.length ? '.45' : ''; pc.title = opts.length ? L('كل حجم ليه تكلفته من وصفته','Each size has its own cost from its recipe') : '';
     pp.title = opts.length ? L('كل حجم ليه سعره تحت','Each size has its own price below') : ''; };
   E('#pIng').onchange = showBoxes; showBoxes();
   E('#pP').addEventListener('change', () => { if (opts.length){ // keep each size's own price when the main price changes
@@ -262,7 +274,7 @@ function editProduct(p, after){
   };
   E('[data-x]').onclick = () => m.close();
   E('[data-ok]').onclick = async () => {
-    const row = { name_ar: E('#pA').value.trim(), name_en: E('#pE').value.trim() || null, barcode: E('#pB').value.trim() || null, sku: E('#pS').value.trim() || null,
+    const row = { name_ar: E('#pA').value.trim(), name_en: E('#pE').value.trim() || null, alt_name: E('#pAlt').value.trim() || null, barcode: E('#pB').value.trim() || null, sku: E('#pS').value.trim() || null,
       category_id: E('#pC').value || null, supplier_id: E('#pSu').value || null, unit: E('#pU').value, price: +E('#pP').value || 0, cost: +E('#pCo').value || 0,
       pieces_per_carton: +E('#pPc').value || 1, min_stock: +E('#pMin').value || 0, track_stock: E('#pT').checked, is_cafe: E('#pCf').checked, is_ingredient: E('#pIng').checked, active: E('#pAc').checked, updated_at: new Date().toISOString() };
     if (!row.name_ar) return toast(L('اكتب الاسم','Enter a name'), true);
@@ -287,17 +299,20 @@ function editProduct(p, after){
       if (mv.error) toast(mv.error.message, true);
     }
     if (file){
-      const path = `${id}-${Date.now()}.${(file.name.split('.').pop() || 'jpg').toLowerCase()}`;
-      const up = await sb.storage.from('product-images').upload(path, file, { upsert: true });
-      if (up.error) toast(up.error.message, true);
-      else await sb.from('products').update({ image_url: sb.storage.from('product-images').getPublicUrl(path).data.publicUrl }).eq('id', id);
+      toast(L('بيرفع الصورة…','Uploading photo…'));
+      const { blob, ext } = await shrinkImage(file);
+      const path = `${id}-${Date.now()}.${ext}`;
+      const up = await sb.storage.from('product-images').upload(path, blob, { upsert: true, contentType: blob.type || 'image/jpeg' });
+      if (up.error) toast(L('الصورة ما اترفعتش: ','Photo not uploaded: ') + up.error.message, true);
+      else { const u = await sb.from('products').update({ image_url: sb.storage.from('product-images').getPublicUrl(path).data.publicUrl }).eq('id', id);
+        if (u.error) toast(L('الصورة ما اتحفظتش: ','Photo not saved: ') + u.error.message, true); }
     }
     await sb.from('recipes').delete().eq('product_id', id);
     await sb.from('product_options').delete().eq('product_id', id);
     const optRows = goodO.map((o, i) => ({ id: uuid(), product_id: id, group_name: o.group_name, name: o.name, price_delta: +o.price_delta || 0, color: o.color || null, sort: i }));
     if (optRows.length){ const r = await sb.from('product_options').insert(optRows); if (r.error) toast(r.error.message, true); }
-    const recRowsOut = rec.map(r => ({ product_id: id, ingredient_id: r.ingredient_id, qty: +r.qty, option_id: null }))
-      .concat(goodO.flatMap((o, i) => o.rec.map(r => ({ product_id: id, ingredient_id: r.ingredient_id, qty: +r.qty, option_id: optRows[i].id }))));
+    const recRowsOut = rec.map((r, k) => ({ product_id: id, ingredient_id: r.ingredient_id, qty: +r.qty, option_id: null, sort: k }))
+      .concat(goodO.flatMap((o, i) => o.rec.map((r, k) => ({ product_id: id, ingredient_id: r.ingredient_id, qty: +r.qty, option_id: optRows[i].id, sort: k }))));
     if (recRowsOut.length){ const r = await sb.from('recipes').insert(recRowsOut); if (r.error) toast(r.error.message, true); }
     logAct(p.id ? 'item_edit' : 'item_add', { name: row.name_ar, price: row.price, cost: row.cost });
     await refreshData(); m.close(); toast(t('saved')); after && after();
@@ -526,7 +541,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '29';
+const APP_VERSION = '30';
 
 function viewSettings(el){
   el.className = 'view';

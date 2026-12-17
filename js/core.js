@@ -80,6 +80,7 @@ function modal(html, { wide = false, onClose } = {}){
   bg.innerHTML = `<div class="modal ${wide ? 'wide' : ''}" role="dialog"><button class="modal-x" type="button" title="${L('قفل','Close')}">✕</button>${html}</div>`;
   root.appendChild(bg);
   const close = () => { bg.remove(); onClose && onClose(); };
+  bg._close = close;
   // clicking outside does nothing: windows close only with ✕, Cancel/Close or Esc
   bg.querySelector('.modal-x').onclick = close;
   bg.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
@@ -201,7 +202,7 @@ function itemPicker(input, { filter = () => true, onPick, keep = false }){
   };
   const show = () => {
     const raw = input.value.trim(), q = norm(raw); if (!q){ list.hidden = true; return; }
-    items = S.products.filter(p => filter(p) && (norm(p.name_ar).includes(q) || norm(p.name_en).includes(q) || (p.barcode || '').includes(raw) || norm(p.sku).includes(q))).slice(0, 12);
+    items = S.products.filter(p => filter(p) && (norm(p.name_ar).includes(q) || norm(p.name_en).includes(q) || norm(p.alt_name).includes(q) || (p.barcode || '').includes(raw) || norm(p.sku).includes(q))).slice(0, 12);
     idx = 0; render();
   };
   const pick = p => { if (!p) return; list.hidden = true; input.value = keep ? p.name_ar : ''; sound('tap'); onPick(p); };
@@ -255,7 +256,7 @@ async function fetchAll(table, select = '*', build){
 async function refreshData(){
   const [products, categories, suppliers, offers, options, recipes, staff, settings] = await Promise.all([
     fetchAll('products', '*', q => q.order('name_ar')), fetchAll('categories', '*', q => q.order('sort')), fetchAll('suppliers', '*', q => q.order('name')),
-    fetchAll('offers'), fetchAll('product_options', '*', q => q.order('sort')), fetchAll('recipes'), fetchAll('staff', 'id,name,role,active,login,auth_id'),
+    fetchAll('offers'), fetchAll('product_options', '*', q => q.order('sort')), fetchAll('recipes', '*', q => q.order('sort')), fetchAll('staff', 'id,name,role,active,login,auth_id'),
     fetchAll('settings'),
   ]);
   Object.assign(S, { products, categories, suppliers, offers, options, recipes, staff, settings: Object.fromEntries(settings.map(s => [s.key, s.value])) });
@@ -356,4 +357,27 @@ async function signOutNow(){
   logAct('logout', { app: MODE }); await flush();
   if (MODE === 'till' && store.get('lastExport') !== localDate()) exportDaySales(localDate()).then(() => store.set('lastExport', localDate())).catch(() => {});
   await sb.auth.signOut(); S.user = null; renderLogin();
+}
+
+// Esc closes the top window wherever the cursor is
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  const top = [...document.querySelectorAll('.modal-bg')].pop();
+  if (top && top._close){ e.preventDefault(); e.stopPropagation(); top._close(); }
+}, true);
+// shrink a photo before upload: max 800px, JPEG (phone photos upload fast and tiles load fast)
+async function shrinkImage(file){
+  try {
+    const bmp = await createImageBitmap(file); const k = Math.min(1, 800 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+    return blob ? { blob, ext: 'jpg' } : { blob: file, ext: (file.name.split('.').pop() || 'jpg').toLowerCase() };
+  } catch { return { blob: file, ext: (file.name.split('.').pop() || 'jpg').toLowerCase() }; }
+}
+// item lists: English / Latin names A–Z first, then Arabic أ–ي
+function byName(a, b){
+  const na = pName(a) || '', nb = pName(b) || '', la = /^[A-Za-z0-9]/.test(na.trim()), lb = /^[A-Za-z0-9]/.test(nb.trim());
+  if (la !== lb) return la ? -1 : 1;
+  return na.localeCompare(nb, la ? 'en' : 'ar', { sensitivity: 'base', numeric: true });
 }
