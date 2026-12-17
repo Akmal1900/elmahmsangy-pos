@@ -13,7 +13,7 @@ function stockList(box){
   const items = S.products.filter(p => p.active && p.track_stock);
   const draw = () => {
     const nq = norm(stockTab.q);
-    let list = items.filter(p => !nq || norm(p.name_ar).includes(nq) || norm(p.name_en).includes(nq) || (p.barcode || '').includes(nq));
+    let list = items.filter(p => !nq || norm(p.name_ar).includes(nq) || norm(p.name_en).includes(nq) || norm(p.alt_name).includes(nq) || (p.barcode || '').includes(nq));
     if (stockTab.filter === 'low') list = list.filter(p => +p.min_stock > 0 && +p.stock <= +p.min_stock);
     if (stockTab.filter === 'out') list = list.filter(p => +p.stock <= 0);
     const value = items.reduce((a, p) => a + Math.max(0, +p.stock) * +p.cost, 0);
