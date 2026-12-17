@@ -47,7 +47,20 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 const r2 = n => Math.round((+n || 0) * 100) / 100;
 const money = n => { const v = r2(n); return (Number.isInteger(v) ? v.toString() : v.toFixed(2)) + L(' ج',' EGP'); };
-const qtyFmt = (q, unit) => unit === 'kg' ? (q >= 1 ? r2(q) + L(' ك',' kg') : Math.round(q * 1000) + L(' جم',' g')) : String(r2(q));
+const UNITS = { piece: ['قطعة','Piece'], kg: ['كيلو','Kg'], g: ['جرام','Gram'], l: ['لتر','Litre'], ml: ['مللي','ml'], pack: ['علبة / باكو','Pack'] };
+const unitLbl = u => L(...(UNITS[u] || UNITS.piece));
+const isLoose = u => u === 'kg' || u === 'g' || u === 'l' || u === 'ml';
+const qtyFmt = (q, unit) => {
+  const n = r2(q);
+  if (unit === 'kg') return q >= 1 ? n + L(' ك',' kg') : Math.round(q * 1000) + L(' جم',' g');
+  if (unit === 'l') return q >= 1 ? n + L(' لتر',' L') : Math.round(q * 1000) + L(' مل',' ml');
+  if (unit === 'g') return n + L(' جم',' g');
+  if (unit === 'ml') return n + L(' مل',' ml');
+  return String(n);
+};
+const OPT_COLORS = { red: ['أحمر','Red','#e53935'], blue: ['أزرق','Blue','#1e88e5'], yellow: ['أصفر','Yellow','#fdd835'], green: ['أخضر','Green','#43a047'],
+  orange: ['برتقالي','Orange','#fb8c00'], purple: ['بنفسجي','Purple','#8e24aa'], pink: ['بمبي','Pink','#ec407a'], brown: ['بني','Brown','#6d4c41'], black: ['أسود','Black','#212121'], white: ['أبيض','White','#f5f5f5'] };
+const optColor = c => OPT_COLORS[c]?.[2] || '';
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random()*16|0; return (c === 'x' ? r : (r&3|8)).toString(16); }));
 const localDate = (d = new Date()) => { const z = n => String(n).padStart(2,'0'); return `${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}`; };
 const startOfDay = d => { const x = new Date(d); x.setHours(0,0,0,0); return x; };

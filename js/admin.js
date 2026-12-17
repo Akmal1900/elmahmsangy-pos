@@ -104,11 +104,13 @@ async function exportDaySales(day){
 }
 
 /* ---------- Items ---------- */
-const itemsTab = { q: '', cat: 'all' };
+const itemsTab = { q: '', cat: 'all', kind: 'sell' };
 function viewProducts(el){
   el.className = 'view';
   if (!isOwner()) { el.innerHTML = `<p>${t('notAllowed')}</p>`; return; }
-  el.innerHTML = `<div class="row" style="margin-bottom:10px"><input id="ipQ" class="grow" placeholder="${t('search')}" value="${esc(itemsTab.q)}">
+  const nSup = S.products.filter(p => p.is_ingredient).length;
+  el.innerHTML = `<div class="seg" id="ipKind" style="margin-bottom:10px"><button data-k="sell" class="${itemsTab.kind === 'sell' ? 'on' : ''}">${L('أصناف البيع','Items for sale')}</button><button data-k="sup" class="${itemsTab.kind === 'sup' ? 'on' : ''}">${L('بضاعة','Supplies')} (${nSup})</button></div>
+    <div class="row" style="margin-bottom:10px"><input id="ipQ" class="grow" placeholder="${t('search')}" value="${esc(itemsTab.q)}">
     <select id="ipC" style="width:auto"><option value="all">${t('all')}</option><option value="nocost">${L('بدون تكلفة','No cost')}</option>${S.categories.map(c => `<option value="${c.id}">${esc(catName(c))}</option>`).join('')}</select>
     <button class="btn" id="ipAdd">+ ${L('صنف جديد','New item')}</button><button class="btn alt" id="ipCats">${L('الأقسام','Categories')}</button><button class="btn alt" id="ipImp">${L('استيراد CSV','Import CSV')}</button></div>
     <div class="scroll" id="ipList"></div>`;
@@ -116,10 +118,22 @@ function viewProducts(el){
   const draw = () => {
     const nq = norm(itemsTab.q);
     const list = S.products.filter(p => (!nq || norm(p.name_ar).includes(nq) || norm(p.name_en).includes(nq) || (p.barcode || '').includes(nq))
+      && (itemsTab.kind === 'sup' ? p.is_ingredient : !p.is_ingredient)
       && (itemsTab.cat === 'all' || (itemsTab.cat === 'nocost' ? !(+p.cost) && !p.is_cafe : p.category_id === itemsTab.cat)));
+    if (itemsTab.kind === 'sup'){
+      const usedIn = id => [...new Set(S.recipes.filter(r => r.ingredient_id === id).map(r => r.product_id))].map(x => pName(prodById(x))).filter(Boolean);
+      $('#ipList').innerHTML = `<p class="muted">${L('البضاعة دي مش بتظهر في برنامج البيع. بتنقص لوحدها لما المشروب اللي بيستخدمها يتباع.','Supplies never show on the till. They go down by themselves when a drink that uses them is sold.')}</p>
+      <table><thead><tr><th>${t('name')}</th><th>${t('unit')}</th><th>${t('cost')}</th><th>${t('stockQty')}</th><th>${L('بيدخل في','Used in')}</th></tr></thead><tbody>
+      ${list.map(p => { const u = usedIn(p.id); return `<tr class="click" data-p="${p.id}"><td>${esc(pName(p))}</td><td>${esc(unitLbl(p.unit))}</td>
+        <td class="num">${+p.cost ? money(p.cost) + ' / ' + esc(unitLbl(p.unit)) : `<span class="tag red">${t('noCostWarn')}</span>`}</td>
+        <td class="num">${p.track_stock ? `<span class="${+p.stock < 0 ? 'red' : ''}">${qtyFmt(+p.stock, p.unit)}</span>` : '—'}</td>
+        <td class="muted">${u.length ? esc(u.slice(0, 4).join('، ')) + (u.length > 4 ? ` +${u.length - 4}` : '') : '—'}</td></tr>`; }).join('')}</tbody></table>`;
+      $$('[data-p]').forEach(r => r.onclick = () => editProduct(prodById(r.dataset.p), draw));
+      return;
+    }
     $('#ipList').innerHTML = `<table><thead><tr><th>${t('name')}</th><th>${t('category')}</th><th>${t('price')}</th><th>${t('cost')}</th><th>${L('ربح','Margin')}</th><th>${t('barcode')}</th><th>${t('stockQty')}</th></tr></thead><tbody>
       ${list.map(p => { const m = +p.price ? (p.price - p.cost) / p.price * 100 : 0;
-        return `<tr class="click" data-p="${p.id}"><td>${esc(pName(p))} ${p.active ? '' : `<span class="tag">${L('موقوف','inactive')}</span>`} ${p.is_cafe ? `<span class="tag">${L('كافيه','café')}</span>` : ''} ${p.unit === 'kg' ? `<span class="tag">${L('بالوزن','by weight')}</span>` : ''}</td>
+        return `<tr class="click" data-p="${p.id}"><td>${esc(pName(p))} ${p.active ? '' : `<span class="tag">${L('موقوف','inactive')}</span>`} ${p.is_cafe ? `<span class="tag">${L('كافيه','café')}</span>` : ''} ${isLoose(p.unit) ? `<span class="tag">${esc(unitLbl(p.unit))}</span>` : ''} ${S.options.some(o => o.product_id === p.id) ? `<span class="tag">${L('أحجام/أنواع','variants')}</span>` : ''}</td>
         <td>${esc(catName(S.categories.find(c => c.id === p.category_id)))}</td><td class="num">${money(p.price)}</td>
         <td class="num">${+p.cost ? money(p.cost) : `<span class="tag red">${t('noCostWarn')}</span>`}</td><td class="num">${+p.cost ? Math.round(m) + '%' : ''}</td>
         <td class="num">${esc(p.barcode || '')}</td><td class="num">${p.track_stock ? r2(p.stock) : '—'}</td></tr>`; }).join('')}</tbody></table>`;
@@ -127,7 +141,8 @@ function viewProducts(el){
   };
   $('#ipQ').oninput = e => { itemsTab.q = e.target.value; draw(); };
   $('#ipC').onchange = e => { itemsTab.cat = e.target.value; draw(); };
-  $('#ipAdd').onclick = () => editProduct(null, draw);
+  $$('#ipKind [data-k]').forEach(b => b.onclick = () => { itemsTab.kind = b.dataset.k; viewProducts(el); });
+  $('#ipAdd').onclick = () => editProduct(itemsTab.kind === 'sup' ? { name_ar:'', unit:'piece', price:0, cost:0, pieces_per_carton:1, min_stock:0, track_stock:true, active:true, is_ingredient:true } : null, draw);
   $('#ipCats').onclick = editCategories;
   $('#ipImp').onclick = importCSV;
   draw();
@@ -135,45 +150,70 @@ function viewProducts(el){
 
 function editProduct(p, after){
   p = p || { name_ar:'', unit:'piece', price:0, cost:0, pieces_per_carton:1, min_stock:0, track_stock:true, active:true };
-  const opts = p.id ? S.options.filter(o => o.product_id === p.id).map(o => ({ ...o })) : [];
-  const rec = p.id ? S.recipes.filter(r => r.product_id === p.id).map(r => ({ ...r })) : [];
+  const opts = p.id ? S.options.filter(o => o.product_id === p.id).map(o => ({ ...o, rec: S.recipes.filter(r => r.option_id === o.id).map(r => ({ ...r })) })) : [];
+  const rec = p.id ? S.recipes.filter(r => r.product_id === p.id && !r.option_id).map(r => ({ ...r })) : [];
   const m = modal(`<h3>${p.id ? t('edit') : t('add')}</h3>
     <div class="grid2"><label>${L('الاسم بالعربي','Arabic name')}<input id="pA" value="${esc(p.name_ar)}"></label><label>${L('الاسم بالإنجليزي','English name')}<input id="pE" value="${esc(p.name_en || '')}"></label>
     <label>${t('barcode')}<input id="pB" value="${esc(p.barcode || '')}"></label><label>SKU<input id="pS" value="${esc(p.sku || '')}"></label>
     <label>${t('category')}<select id="pC"><option value="">—</option>${S.categories.map(c => `<option value="${c.id}">${esc(catName(c))}</option>`).join('')}</select></label>
     <label>${t('supplier')}<select id="pSu"><option value="">—</option>${S.suppliers.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>
-    <label>${t('unit')}<select id="pU"><option value="piece">${t('piece')}</option><option value="kg">${L('كيلو (بالوزن)','Kg (by weight)')}</option></select></label>
+    <label>${t('unit')}<select id="pU">${Object.keys(UNITS).map(u => `<option value="${u}">${esc(unitLbl(u))}${u === 'kg' ? L(' (بالوزن / الميزان)',' (by weight / scale)') : ''}</option>`).join('')}</select></label>
     <label>${t('price')}<input id="pP" type="number" step="any" value="${+p.price}"></label><label>${t('cost')}<input id="pCo" type="number" step="any" value="${+p.cost}"></label>
     <label>${t('ppc')}<input id="pPc" type="number" step="any" value="${+p.pieces_per_carton || 1}"></label><label>${t('minStock')}<input id="pMin" type="number" step="any" value="${+p.min_stock || 0}"></label></div>
     <div class="row"><label class="row"><input type="checkbox" id="pT" ${p.track_stock ? 'checked' : ''} style="width:auto;min-height:0">${L('تتبع المخزون','Track stock')}</label>
       <label class="row"><input type="checkbox" id="pCf" ${p.is_cafe ? 'checked' : ''} style="width:auto;min-height:0">${L('مشروب كافيه','Café drink')}</label>
-      <label class="row"><input type="checkbox" id="pIng" ${p.is_ingredient ? 'checked' : ''} style="width:auto;min-height:0">${L('خامة (مش بتتباع)','Ingredient (not sold)')}</label>
+      <label class="row"><input type="checkbox" id="pIng" ${p.is_ingredient ? 'checked' : ''} style="width:auto;min-height:0">${L('بضاعة (مش بتتباع)','Supply (not sold)')}</label>
       <label class="row"><input type="checkbox" id="pAc" ${p.active ? 'checked' : ''} style="width:auto;min-height:0">${L('شغال','Active')}</label></div>
     <label>${L('صورة','Photo')}<input type="file" id="pImg" accept="image/*"></label>${p.image_url ? `<img src="${esc(p.image_url)}" style="max-width:120px;border-radius:8px">` : ''}
-    <div class="card" style="padding:12px"><b>${t('options')}</b> <span class="muted">${L('(مثلاً الحجم: صغير +0، كبير +5)','(e.g. Size: Small +0, Large +5)')}</span><div id="pOpts"></div><button class="btn alt sm" id="pOptAdd">+ ${t('add')}</button></div>
-    <div class="card" style="padding:12px"><b>${L('الوصفة (للمشروبات)','Recipe (drinks)')}</b> <span class="muted">${L('كل كوباية بتستهلك كام من كل خامة','How much of each ingredient one drink uses')}</span><div id="pRec"></div>
-      <div class="row"><input id="pRecAdd" placeholder="${L('أضف خامة','Add ingredient')}" class="grow"></div>
+    <div class="card" style="padding:12px" id="pVarBox"><b>${L('الأحجام والأنواع','Sizes & types')}</b> <span class="muted">${L('مثلاً: صغير / كبير / شاي عمال. كل اختيار له سعره ولونه ووصفته (الكوباية والخامات).','e.g. Small / Large. Each choice has its own price, colour and recipe (cup and ingredients).')}</span>
+      <div id="pOpts"></div><button class="btn alt sm" id="pOptAdd">+ ${L('اختيار','Choice')}</button></div>
+    <div class="card" style="padding:12px" id="pRecBox"><b>${L('الوصفة المشتركة','Shared recipe')}</b> <span class="muted">${L('اللي بيتحط في كل كوباية مهما كان الحجم (لو فيه أحجام، حط الكوباية والخامات في كل حجم فوق)','Used in every drink whatever the size (put the cup and size-specific amounts in each choice above)')}</span><div id="pRec"></div>
+      <div class="row"><input id="pRecAdd" placeholder="${L('أضف بضاعة','Add supply')}" class="grow"></div>
       <div class="muted" id="pRecCost"></div></div>
     <div class="foot">${p.id ? `<button class="btn alt" id="pHist">${L('تاريخ الأسعار','Price history')}</button>` : ''}<button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`, { wide: true });
   const E = s => m.el.querySelector(s);
   E('#pC').value = p.category_id || ''; E('#pSu').value = p.supplier_id || ''; E('#pU').value = p.unit;
+  const defQty = u => u === 'kg' ? 0.01 : u === 'l' ? 0.1 : u === 'g' ? 10 : u === 'ml' ? 100 : 1;
+  const recCost = list => list.reduce((a, r) => a + +r.qty * +(prodById(r.ingredient_id)?.cost || 0), 0);
+  const recRows = (list, tag) => list.map((r, i) => { const ing = prodById(r.ingredient_id); const loose = ing && (ing.unit === 'kg' || ing.unit === 'l');
+    return `<div class="row" style="margin:4px 0"><span class="grow">${esc(pName(ing))}</span>
+      <input type="number" step="any" data-${tag}="${i}" value="${+r.qty}" style="width:100px"><span class="muted" style="min-width:70px">${esc(unitLbl(ing?.unit))}${loose && +r.qty ? ` = ${qtyFmt(+r.qty, ing.unit)}` : ''}</span><button class="btn alt sm" data-${tag}d="${i}">✕</button></div>`; }).join('');
   const drawOpts = () => {
-    E('#pOpts').innerHTML = opts.map((o, i) => `<div class="row" style="margin:4px 0"><input data-oi="${i}" data-k="group_name" value="${esc(o.group_name)}" placeholder="${L('المجموعة (الحجم، السكر)','Group (Size, Sugar)')}" class="grow">
-      <input data-oi="${i}" data-k="name" value="${esc(o.name)}" placeholder="${L('الاختيار','Choice')}" class="grow"><input data-oi="${i}" data-k="price_delta" type="number" value="${+o.price_delta || 0}" style="width:90px">
-      <button class="btn alt sm" data-od="${i}">✕</button></div>`).join('');
-    $$('[data-oi]', E('#pOpts')).forEach(i => i.oninput = () => opts[+i.dataset.oi][i.dataset.k] = i.dataset.k === 'price_delta' ? +i.value : i.value);
+    const base = +E('#pP').value || 0;
+    E('#pOpts').innerHTML = opts.map((o, i) => `<div class="var-card">
+      <div class="row"><input data-oi="${i}" data-k="group_name" value="${esc(o.group_name)}" placeholder="${L('المجموعة (الحجم، النوع)','Group (Size, Type)')}" style="width:130px">
+      <input data-oi="${i}" data-k="name" value="${esc(o.name)}" placeholder="${L('الاسم (كبير، صغير...)','Name (Large, Small...)')}" class="grow">
+      <label class="row muted" style="gap:4px">${L('زيادة السعر','Price +')}<input data-oi="${i}" data-k="price_delta" type="number" step="any" value="${+o.price_delta || 0}" style="width:80px"></label>
+      <span class="muted">= ${money(base + (+o.price_delta || 0))}</span>
+      <button class="btn alt sm" data-od="${i}">✕</button></div>
+      <div class="row" style="margin-top:6px"><span class="muted">${L('اللون','Colour')}</span><div class="cdots">
+        <button class="none ${!o.color ? 'on' : ''}" data-oc="${i}" data-c="" title="${L('بدون لون','No colour')}"></button>
+        ${Object.entries(OPT_COLORS).map(([k, c]) => `<button class="${o.color === k ? 'on' : ''}" style="background:${c[2]}" data-oc="${i}" data-c="${k}" title="${esc(L(c[0], c[1]))}"></button>`).join('')}</div></div>
+      <div class="rec-sub"><b class="muted">${L('وصفة','Recipe')}: ${esc(o.name || '')}</b>${recRows(o.rec, 'or' + i)}
+        <div class="row"><input data-orAdd="${i}" placeholder="${L('أضف كوباية / خامة','Add cup / supply')}" class="grow"></div>
+        ${o.rec.length ? `<div class="muted">${L('تكلفة الكوباية','Cost per drink')}: ${money(recCost(o.rec) + recCost(rec))}</div>` : ''}</div></div>`).join('');
+    $$('[data-oi]', E('#pOpts')).forEach(inp => inp.oninput = () => { opts[+inp.dataset.oi][inp.dataset.k] = inp.dataset.k === 'price_delta' ? +inp.value : inp.value; });
+    $$('[data-oi][data-k="price_delta"]', E('#pOpts')).forEach(inp => inp.onchange = drawOpts);
     $$('[data-od]', E('#pOpts')).forEach(b => b.onclick = () => { opts.splice(+b.dataset.od, 1); drawOpts(); });
+    $$('[data-oc]', E('#pOpts')).forEach(b => b.onclick = () => { opts[+b.dataset.oc].color = b.dataset.c || null; drawOpts(); });
+    opts.forEach((o, i) => {
+      $$(`[data-or${i}]`, E('#pOpts')).forEach(inp => inp.onchange = () => { o.rec[+inp.getAttribute('data-or' + i)].qty = +inp.value; drawOpts(); });
+      $$(`[data-or${i}d]`, E('#pOpts')).forEach(b => b.onclick = () => { o.rec.splice(+b.getAttribute(`data-or${i}d`), 1); drawOpts(); });
+      itemPicker(E(`[data-orAdd="${i}"]`), { filter: x => x.id !== p.id && (x.is_ingredient || x.track_stock), onPick: ing => { o.rec.push({ ingredient_id: ing.id, qty: defQty(ing.unit) }); drawOpts(); } });
+    });
   };
   const drawRec = () => {
-    E('#pRec').innerHTML = rec.map((r, i) => { const ing = prodById(r.ingredient_id); return `<div class="row" style="margin:4px 0"><span class="grow">${esc(pName(ing))}</span>
-      <input type="number" step="any" data-ri="${i}" value="${+r.qty}" style="width:110px"><span class="muted">${ing?.unit === 'kg' ? L('كيلو','kg') : L('قطعة','pc')}</span><button class="btn alt sm" data-rd="${i}">✕</button></div>`; }).join('');
-    const cost = rec.reduce((a, r) => a + +r.qty * +(prodById(r.ingredient_id)?.cost || 0), 0);
-    E('#pRecCost').textContent = rec.length ? `${L('تكلفة الكوباية من الوصفة','Cost per drink from recipe')}: ${money(cost)}` : '';
-    $$('[data-ri]', E('#pRec')).forEach(i => i.oninput = () => { rec[+i.dataset.ri].qty = +i.value; drawRec(); });
-    $$('[data-rd]', E('#pRec')).forEach(b => b.onclick = () => { rec.splice(+b.dataset.rd, 1); drawRec(); });
+    E('#pRec').innerHTML = recRows(rec, 'ri');
+    E('#pRecCost').textContent = rec.length ? `${L('تكلفة الوصفة المشتركة','Shared recipe cost')}: ${money(recCost(rec))}` : '';
+    $$('[data-ri]', E('#pRec')).forEach(i => i.onchange = () => { rec[+i.dataset.ri].qty = +i.value; drawRec(); });
+    $$('[data-rid]', E('#pRec')).forEach(b => b.onclick = () => { rec.splice(+b.dataset.rid, 1); drawRec(); });
+    if (opts.length) drawOpts();
   };
-  E('#pOptAdd').onclick = () => { opts.push({ group_name: opts.at(-1)?.group_name || L('الحجم','Size'), name:'', price_delta:0 }); drawOpts(); };
-  itemPicker(E('#pRecAdd'), { filter: x => x.id !== p.id, onPick: ing => { rec.push({ ingredient_id: ing.id, qty: ing.unit === 'kg' ? 0.01 : 1 }); drawRec(); } });
+  const showBoxes = () => { const ing = E('#pIng').checked; E('#pVarBox').style.display = ing ? 'none' : ''; E('#pRecBox').style.display = ing ? 'none' : ''; };
+  E('#pIng').onchange = showBoxes; showBoxes();
+  E('#pP').addEventListener('change', () => opts.length && drawOpts());
+  E('#pOptAdd').onclick = () => { opts.push({ group_name: opts.at(-1)?.group_name || L('الحجم','Size'), name:'', price_delta:0, color:null, rec: [] }); drawOpts(); };
+  itemPicker(E('#pRecAdd'), { filter: x => x.id !== p.id && (x.is_ingredient || x.track_stock), onPick: ing => { rec.push({ ingredient_id: ing.id, qty: defQty(ing.unit) }); drawRec(); } });
   drawOpts(); drawRec();
   if (p.id) E('#pHist').onclick = async () => {
     const { data } = await sb.from('price_history').select('*').eq('product_id', p.id).order('changed_at', { ascending:false }).limit(30);
@@ -188,7 +228,13 @@ function editProduct(p, after){
     if (!row.name_ar) return toast(L('اكتب الاسم','Enter a name'), true);
     const file = E('#pImg').files[0];
     let id = p.id;
-    if (rec.length) row.cost = r2(rec.reduce((a, r) => a + +r.qty * +(prodById(r.ingredient_id)?.cost || 0), 0) * 10000) / 10000;
+    const goodO = opts.filter(o => o.group_name && o.name);
+    const anyRec = rec.length || goodO.some(o => o.rec.length);
+    if (anyRec){ // cost = shared recipe + the first choice of each group (the default one)
+      const firsts = [...new Set(goodO.map(o => o.group_name))].map(g => goodO.find(o => o.group_name === g));
+      row.cost = Math.round((recCost(rec) + firsts.reduce((a, o) => a + recCost(o.rec), 0)) * 10000) / 10000;
+      row.is_cafe = true; row.track_stock = false;
+    }
     const res = id ? await sb.from('products').update(row).eq('id', id).select().single() : await sb.from('products').insert(row).select().single();
     if (res.error) return toast(res.error.message, true);
     id = res.data.id;
@@ -198,11 +244,13 @@ function editProduct(p, after){
       if (up.error) toast(up.error.message, true);
       else await sb.from('products').update({ image_url: sb.storage.from('product-images').getPublicUrl(path).data.publicUrl }).eq('id', id);
     }
-    await sb.from('product_options').delete().eq('product_id', id);
-    const goodOpts = opts.filter(o => o.group_name && o.name).map((o, i) => ({ product_id: id, group_name: o.group_name, name: o.name, price_delta: +o.price_delta || 0, sort: i }));
-    if (goodOpts.length) await sb.from('product_options').insert(goodOpts);
     await sb.from('recipes').delete().eq('product_id', id);
-    if (rec.length) await sb.from('recipes').insert(rec.map(r => ({ product_id: id, ingredient_id: r.ingredient_id, qty: +r.qty })));
+    await sb.from('product_options').delete().eq('product_id', id);
+    const optRows = goodO.map((o, i) => ({ id: uuid(), product_id: id, group_name: o.group_name, name: o.name, price_delta: +o.price_delta || 0, color: o.color || null, sort: i }));
+    if (optRows.length){ const r = await sb.from('product_options').insert(optRows); if (r.error) toast(r.error.message, true); }
+    const recRowsOut = rec.map(r => ({ product_id: id, ingredient_id: r.ingredient_id, qty: +r.qty, option_id: null }))
+      .concat(goodO.flatMap((o, i) => o.rec.map(r => ({ product_id: id, ingredient_id: r.ingredient_id, qty: +r.qty, option_id: optRows[i].id }))));
+    if (recRowsOut.length){ const r = await sb.from('recipes').insert(recRowsOut); if (r.error) toast(r.error.message, true); }
     logAct(p.id ? 'item_edit' : 'item_add', { name: row.name_ar, price: row.price, cost: row.cost });
     await refreshData(); m.close(); toast(t('saved')); after && after();
   };
@@ -422,7 +470,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '20';
+const APP_VERSION = '21';
 
 function viewSettings(el){
   el.className = 'view';
