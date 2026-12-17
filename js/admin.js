@@ -163,7 +163,8 @@ function editProduct(p, after){
     <label>${t('supplier')}<select id="pSu"><option value="">—</option>${S.suppliers.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>
     <label>${t('unit')}<select id="pU">${Object.keys(UNITS).map(u => `<option value="${u}">${esc(unitLbl(u))}${u === 'kg' ? L(' (بالوزن / الميزان)',' (by weight / scale)') : ''}</option>`).join('')}</select></label>
     <label>${t('price')}<input id="pP" type="number" step="any" value="${+p.price}"></label><label>${t('cost')}<input id="pCo" type="number" step="any" value="${+p.cost}"></label>
-    <label>${t('ppc')}<input id="pPc" type="number" step="any" value="${+p.pieces_per_carton || 1}"></label><label>${t('minStock')}<input id="pMin" type="number" step="any" value="${+p.min_stock || 0}"></label></div>
+    <label>${t('ppc')}<input id="pPc" type="number" step="any" value="${+p.pieces_per_carton || 1}"></label><label>${t('minStock')}<input id="pMin" type="number" step="any" value="${+p.min_stock || 0}"></label>
+    <label>${L('الكمية الحالية في المخزون','Stock now')} <span class="muted" id="pStkU"></span><input id="pStk" type="number" step="any" value="${Math.round((+p.stock || 0) * 1000) / 1000}"></label></div>
     <div class="row"><label class="row" title="${L('شيلها لو الصنف ملوش كمية لوحده وبيتعمل من البضاعة (زي الإسبريسو)','Untick if the item has no quantity of its own and is made from supplies (like espresso)')}"><input type="checkbox" id="pT" ${p.track_stock ? 'checked' : ''} style="width:auto;min-height:0">${L('ليه كمية في المخزون','Has its own quantity')}</label>
       <label class="row"><input type="checkbox" id="pCf" ${p.is_cafe ? 'checked' : ''} style="width:auto;min-height:0">${L('مشروب كافيه','Café drink')}</label>
       <label class="row"><input type="checkbox" id="pIng" ${p.is_ingredient ? 'checked' : ''} style="width:auto;min-height:0">${L('بضاعة (مش بتتباع)','Supply (not sold)')}</label>
@@ -216,7 +217,12 @@ function editProduct(p, after){
     drawOpts();
   };
   let tTouched = !!p.id; E('#pT').addEventListener('change', () => tTouched = true);
-  const firstRec = () => { if (!tTouched && !rec.length && !opts.some(o => o.rec.length)) E('#pT').checked = false; };
+  // no own quantity (e.g. espresso): stock, cartons and minimum don't apply
+  const qtyFields = () => { const on = E('#pT').checked;
+    ['#pPc', '#pMin', '#pStk'].forEach(sel => { const i = E(sel); i.disabled = !on; i.closest('label').style.opacity = on ? '' : '.45'; });
+    E('#pStkU').textContent = `(${unitLbl(E('#pU').value)})`; };
+  E('#pT').addEventListener('change', qtyFields); E('#pU').addEventListener('change', qtyFields); qtyFields();
+  const firstRec = () => { if (!tTouched && !rec.length && !opts.some(o => o.rec.length)){ E('#pT').checked = false; qtyFields(); } };
   const showBoxes = () => { const ing = E('#pIng').checked; E('#pVarBox').style.display = ing ? 'none' : ''; E('#pRecBox').style.display = ing || opts.length ? 'none' : ''; };
   E('#pIng').onchange = showBoxes; showBoxes();
   E('#pP').addEventListener('change', () => { if (opts.length){ // keep each size's own price when the main price changes
@@ -270,6 +276,12 @@ function editProduct(p, after){
     const res = id ? await sb.from('products').update(row).eq('id', id).select().single() : await sb.from('products').insert(row).select().single();
     if (res.error) return toast(res.error.message, true);
     id = res.data.id;
+    // a typed stock figure is saved as a stock count, so the stock history shows who changed it and by how much
+    const stk = E('#pStk').value === '' ? null : +E('#pStk').value, was = +(res.data.stock || 0);
+    if (row.track_stock && stk != null && Math.abs(stk - was) > 1e-9){
+      const mv = await sb.from('stock_moves').insert({ product_id: id, qty_change: Math.round((stk - was) * 1000) / 1000, reason: 'count', note: L('تعديل من شاشة الصنف','Set on the item screen'), unit_cost: row.cost });
+      if (mv.error) toast(mv.error.message, true);
+    }
     if (file){
       const path = `${id}-${Date.now()}.${(file.name.split('.').pop() || 'jpg').toLowerCase()}`;
       const up = await sb.storage.from('product-images').upload(path, file, { upsert: true });
@@ -510,7 +522,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '25';
+const APP_VERSION = '26';
 
 function viewSettings(el){
   el.className = 'view';
