@@ -1,5 +1,5 @@
 // Keeps the till app usable with no internet: app files come from the cache, data calls go to the network.
-const CACHE = 'pos-v26';
+const CACHE = 'pos-v27';
 const FILES = ['./', 'index.html', 'till.html', 'till.webmanifest', 'styles.css', 'manifest.json', 'icon.svg', 'icon-till.svg', 'icon-192.png', 'icon-till-192.png', 'vendor/supabase.js',
   'js/core.js', 'js/offers.js', 'js/sell.js', 'js/stock.js', 'js/admin.js', 'js/reports.js', 'js/main.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
