@@ -194,7 +194,7 @@ function itemPicker(input, { filter = () => true, onPick, keep = false }){
   const list = document.createElement('div'); list.className = 'pick-list'; list.hidden = true; wrap.appendChild(list);
   let items = [], idx = 0;
   const render = () => {
-    list.innerHTML = items.length ? items.map((p, i) => `<div class="pick-item ${i === idx ? 'on' : ''}" data-i="${i}"><span>${esc(pName(p))}</span><span class="muted num">${money(p.price)}${p.track_stock ? ' · ' + L('مخزون ','stock ') + r2(p.stock) : ''}</span></div>`).join('')
+    list.innerHTML = items.length ? items.map((p, i) => `<div class="pick-item ${i === idx ? 'on' : ''}" data-i="${i}"><span>${esc(pName(p))}</span><span class="muted num">${p.is_ingredient ? (+p.cost ? money(p.cost) + ' / ' + unitLbl(p.unit) : L('بدون تكلفة','no cost')) : money(p.price)}${p.track_stock ? ' · ' + L('مخزون ','stock ') + qtyFmt(+p.stock, p.unit) : ''}</span></div>`).join('')
       : `<div class="pick-item muted">${L('مفيش صنف بالاسم ده','No item matches')}</div>`;
     list.hidden = false;
     list.querySelectorAll('[data-i]').forEach(el => el.onmousedown = e => { e.preventDefault(); pick(items[+el.dataset.i]); });

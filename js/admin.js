@@ -111,15 +111,15 @@ function viewProducts(el){
   const nSup = S.products.filter(p => p.is_ingredient).length;
   el.innerHTML = `<div class="seg" id="ipKind" style="margin-bottom:10px"><button data-k="sell" class="${itemsTab.kind === 'sell' ? 'on' : ''}">${L('أصناف البيع','Items for sale')}</button><button data-k="sup" class="${itemsTab.kind === 'sup' ? 'on' : ''}">${L('بضاعة','Supplies')} (${nSup})</button></div>
     <div class="row" style="margin-bottom:10px"><input id="ipQ" class="grow" placeholder="${t('search')}" value="${esc(itemsTab.q)}">
-    <select id="ipC" style="width:auto"><option value="all">${t('all')}</option><option value="nocost">${L('بدون تكلفة','No cost')}</option>${S.categories.map(c => `<option value="${c.id}">${esc(catName(c))}</option>`).join('')}</select>
-    <button class="btn" id="ipAdd">+ ${L('صنف جديد','New item')}</button><button class="btn alt" id="ipCats">${L('الأقسام','Categories')}</button><button class="btn alt" id="ipImp">${L('استيراد CSV','Import CSV')}</button></div>
+    <select id="ipC" style="width:auto;${itemsTab.kind === 'sup' ? 'display:none' : ''}"><option value="all">${t('all')}</option><option value="nocost">${L('بدون تكلفة','No cost')}</option>${S.categories.map(c => `<option value="${c.id}">${esc(catName(c))}</option>`).join('')}</select>
+    <button class="btn" id="ipAdd">+ ${itemsTab.kind === 'sup' ? L('بضاعة جديدة','New supply') : L('صنف جديد','New item')}</button>${itemsTab.kind === 'sup' ? '' : `<button class="btn alt" id="ipCats">${L('الأقسام','Categories')}</button><button class="btn alt" id="ipImp">${L('استيراد CSV','Import CSV')}</button>`}</div>
     <div class="scroll" id="ipList"></div>`;
   $('#ipC').value = itemsTab.cat;
   const draw = () => {
     const nq = norm(itemsTab.q);
     const list = S.products.filter(p => (!nq || norm(p.name_ar).includes(nq) || norm(p.name_en).includes(nq) || (p.barcode || '').includes(nq))
       && (itemsTab.kind === 'sup' ? p.is_ingredient : !p.is_ingredient)
-      && (itemsTab.cat === 'all' || (itemsTab.cat === 'nocost' ? !(+p.cost) && !p.is_cafe : p.category_id === itemsTab.cat)));
+      && (itemsTab.kind === 'sup' || itemsTab.cat === 'all' || (itemsTab.cat === 'nocost' ? !(+p.cost) && !p.is_cafe : p.category_id === itemsTab.cat)));
     if (itemsTab.kind === 'sup'){
       const usedIn = id => [...new Set(S.recipes.filter(r => r.ingredient_id === id).map(r => r.product_id))].map(x => pName(prodById(x))).filter(Boolean);
       $('#ipList').innerHTML = `<p class="muted">${L('البضاعة دي مش بتظهر في برنامج البيع. بتنقص لوحدها لما المشروب اللي بيستخدمها يتباع.','Supplies never show on the till. They go down by themselves when a drink that uses them is sold.')}</p>
@@ -143,8 +143,8 @@ function viewProducts(el){
   $('#ipC').onchange = e => { itemsTab.cat = e.target.value; draw(); };
   $$('#ipKind [data-k]').forEach(b => b.onclick = () => { itemsTab.kind = b.dataset.k; viewProducts(el); });
   $('#ipAdd').onclick = () => editProduct(itemsTab.kind === 'sup' ? { name_ar:'', unit:'piece', price:0, cost:0, pieces_per_carton:1, min_stock:0, track_stock:true, active:true, is_ingredient:true } : null, draw);
-  $('#ipCats').onclick = editCategories;
-  $('#ipImp').onclick = importCSV;
+  if ($('#ipCats')) $('#ipCats').onclick = editCategories;
+  if ($('#ipImp')) $('#ipImp').onclick = importCSV;
   draw();
 }
 
@@ -184,7 +184,8 @@ function editProduct(p, after){
   const recCost = list => list.reduce((a, r) => a + +r.qty * +(prodById(r.ingredient_id)?.cost || 0), 0);
   const recRows = (list, tag) => list.map((r, i) => { const ing = prodById(r.ingredient_id); const loose = ing && (ing.unit === 'kg' || ing.unit === 'l');
     return `<div class="row" style="margin:4px 0"><span class="grow">${esc(pName(ing))}</span>
-      <input type="number" step="any" data-${tag}="${i}" value="${+r.qty}" style="width:100px"><span class="muted" style="min-width:70px">${esc(unitLbl(ing?.unit))}${loose && +r.qty ? ` = ${qtyFmt(+r.qty, ing.unit)}` : ''}</span><button class="btn alt sm" data-${tag}d="${i}">✕</button></div>`; }).join('');
+      <input type="number" step="any" data-${tag}="${i}" value="${+r.qty}" style="width:100px"><span class="muted" style="min-width:70px">${esc(unitLbl(ing?.unit))}${loose && +r.qty ? ` = ${qtyFmt(+r.qty, ing.unit)}` : ''}</span>
+      <span class="num" style="min-width:90px;text-align:end">${+ing?.cost ? money(Math.round(+r.qty * +ing.cost * 100) / 100) : `<span class="tag red">${t('noCostWarn')}</span>`}</span><button class="btn alt sm" data-${tag}d="${i}">✕</button></div>`; }).join('');
   const drawOpts = () => {
     const base = +E('#pP').value || 0;
     E('#pOpts').innerHTML = opts.map((o, i) => `<div class="var-card">
@@ -206,7 +207,7 @@ function editProduct(p, after){
     opts.forEach((o, i) => {
       $$(`[data-or${i}]`, E('#pOpts')).forEach(inp => inp.onchange = () => { o.rec[+inp.getAttribute('data-or' + i)].qty = +inp.value; drawOpts(); });
       $$(`[data-or${i}d]`, E('#pOpts')).forEach(b => b.onclick = () => { o.rec.splice(+b.getAttribute(`data-or${i}d`), 1); drawOpts(); });
-      itemPicker(E(`[data-orAdd="${i}"]`), { filter: x => x.id !== p.id && (x.is_ingredient || x.track_stock), onPick: ing => { firstRec(); o.rec.push({ ingredient_id: ing.id, qty: defQty(ing.unit) }); drawOpts(); } });
+      itemPicker(E(`[data-orAdd="${i}"]`), { filter: x => x.id !== p.id && x.is_ingredient, onPick: ing => { firstRec(); o.rec.push({ ingredient_id: ing.id, qty: defQty(ing.unit) }); drawOpts(); } });
     });
   };
   const drawRec = () => {
@@ -237,7 +238,7 @@ function editProduct(p, after){
     drawOpts(); showBoxes();
     const inp = [...m.el.querySelectorAll('[data-k="name"]')].at(-1); inp && inp.focus();
   };
-  itemPicker(E('#pRecAdd'), { filter: x => x.id !== p.id && (x.is_ingredient || x.track_stock), onPick: ing => { firstRec(); rec.push({ ingredient_id: ing.id, qty: defQty(ing.unit) }); drawRec(); } });
+  itemPicker(E('#pRecAdd'), { filter: x => x.id !== p.id && x.is_ingredient, onPick: ing => { firstRec(); rec.push({ ingredient_id: ing.id, qty: defQty(ing.unit) }); drawRec(); } });
   drawOpts(); drawRec();
   if (p.id) E('#pDel').onclick = async () => {
     const usedIn = [...new Set(S.recipes.filter(r => r.ingredient_id === p.id).map(r => r.product_id))].map(x => pName(prodById(x))).filter(Boolean);
@@ -522,7 +523,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '26';
+const APP_VERSION = '27';
 
 function viewSettings(el){
   el.className = 'view';
