@@ -89,7 +89,7 @@ function parseScale(s){
 }
 function scanOrSearch(text){
   const s = text.trim(); if (!s) return;
-  const p = S.products.find(x => x.barcode && x.barcode === s) || S.products.find(x => x.sku && x.sku === s);
+  const p = S.products.find(x => x.active && x.barcode && x.barcode === s) || S.products.find(x => x.active && x.sku && x.sku === s);
   if (p){ beep(true); pickProduct(p); $('#q').value=''; Till.q=''; drawTiles(); return; }
   const sc = parseScale(s);
   if (sc){ beep(true); addLine(sc.p, sc.qty, +sc.p.price, null); toast(`${pName(sc.p)} · ${sc.qty} ${L('كجم','kg')}`); $('#q').value=''; Till.q=''; drawTiles(); return; }
@@ -171,10 +171,12 @@ function askOptions(p, opts){
     const groups = [...new Set(opts.map(o => o.group_name))];
     const chosen = {}; groups.forEach(g => { chosen[g] = opts.find(o => o.group_name === g); });
     const btn = o => { const c = optColor(o.color);
-      return `<button data-o="${o.id}" class="opt-btn${c ? ' has-c' : ''}" style="${c ? `--oc:${c}` : ''}">${c ? '<i class="odot"></i>' : ''}${esc(o.name)}${+o.price_delta ? ` <small>(${+o.price_delta > 0 ? '+' : ''}${+o.price_delta})</small>` : ''}</button>`; };
+      const pr = groups.length === 1 ? ` <b class="opt-pr">${money(+p.price + (+o.price_delta || 0))}</b>`
+        : (+o.price_delta ? ` <small>(${+o.price_delta > 0 ? '+' : ''}${+o.price_delta})</small>` : '');
+      return `<button data-o="${o.id}" class="opt-btn${c ? ' has-c' : ''}" style="${c ? `--oc:${c}` : ''}">${c ? '<i class="odot"></i>' : ''}${esc(o.name)}${pr}</button>`; };
     const m = modal(`<h3>${esc(pName(p))}</h3>${groups.map(g => `<div><div class="muted">${esc(g)}</div><div class="opt-group opt-big" data-g="${esc(g)}">
       ${opts.filter(o => o.group_name === g).map(btn).join('')}</div></div>`).join('')}
-      <div class="tot big" id="opTot"></div>
+      <div class="tot big" id="opTot" ${groups.length === 1 ? 'style="display:none"' : ''}></div>
       <div class="foot"><button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok autofocus>${t('add')}</button></div>`, { onClose: () => res(null) });
     const price = () => +p.price + Object.values(chosen).reduce((a, o) => a + (+o.price_delta || 0), 0);
     const paint = () => { m.el.querySelectorAll('[data-o]').forEach(b => b.classList.toggle('on', Object.values(chosen).some(o => o.id === b.dataset.o))); m.el.querySelector('#opTot').textContent = money(price()); };

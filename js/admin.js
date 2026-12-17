@@ -176,7 +176,7 @@ function editProduct(p, after){
     <div class="card" style="padding:12px" id="pVarBox"><b>${L('الأحجام والأنواع (اختياري)','Sizes & types (optional)')}</b>
       <p class="muted" style="margin:4px 0">${L('لو الصنف ليه أكتر من حجم أو نوع (عادي / دبل، صغير / كبير / شاي عمال): كل واحد ليه اسم وسعر ولون ووصفة كاملة لوحده. الكاشير بيختار واحد بس، واللي بينقص من البضاعة هو وصفة اللي اختاره بس.','If the item comes in more than one size or type (normal / double, small / large): each one has its own name, price, colour and full recipe. The cashier picks one, and only that one\'s recipe comes out of supplies.')}</p>
       <div id="pOpts"></div><button class="btn alt sm" id="pOptAdd">+ ${L('حجم / نوع','Size / type')}</button></div>
-    <div class="foot">${p.id ? `<button class="btn alt" id="pHist">${L('تاريخ الأسعار','Price history')}</button>` : ''}<button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`, { wide: true });
+    <div class="foot">${p.id ? `<button class="btn danger" id="pDel" style="margin-inline-end:auto">${t('delete')}</button><button class="btn alt" id="pHist">${L('تاريخ الأسعار','Price history')}</button>` : ''}<button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`, { wide: true });
   const E = s => m.el.querySelector(s);
   E('#pC').value = p.category_id || ''; E('#pSu').value = p.supplier_id || ''; E('#pU').value = p.unit;
   const defQty = u => u === 'kg' ? 0.01 : u === 'l' ? 0.1 : u === 'g' ? 10 : u === 'ml' ? 100 : 1;
@@ -233,6 +233,18 @@ function editProduct(p, after){
   };
   itemPicker(E('#pRecAdd'), { filter: x => x.id !== p.id && (x.is_ingredient || x.track_stock), onPick: ing => { firstRec(); rec.push({ ingredient_id: ing.id, qty: defQty(ing.unit) }); drawRec(); } });
   drawOpts(); drawRec();
+  if (p.id) E('#pDel').onclick = async () => {
+    const usedIn = [...new Set(S.recipes.filter(r => r.ingredient_id === p.id).map(r => r.product_id))].map(x => pName(prodById(x))).filter(Boolean);
+    if (usedIn.length) return toast(L('البضاعة دي داخلة في وصفة: ','This supply is in the recipe of: ') + usedIn.join('، ') + L(' — شيلها من الوصفة الأول.',' — remove it from those recipes first.'), true);
+    if (!await confirmBox(L(`مسح "${pName(p)}"؟ مش هيرجع تاني.`, `Delete "${pName(p)}"? This can't be undone.`), t('delete'))) return;
+    const { error } = await sb.from('products').delete().eq('id', p.id);
+    if (error){ // already sold or bought: keep it for the old receipts and reports, just hide it everywhere
+      if (!await confirmBox(L('الصنف ده اتباع أو اتشترى قبل كده، فلازم يفضل عشان الفواتير والتقارير القديمة. أخفيه (يبقى مش شغال ومايظهرش في الكاشير)؟','This item was sold or bought before, so it has to stay for old receipts and reports. Hide it instead (inactive, gone from the till)?'), L('إخفاء','Hide'))) return;
+      const r = await sb.from('products').update({ active: false, updated_at: new Date().toISOString() }).eq('id', p.id);
+      if (r.error) return toast(r.error.message, true);
+    }
+    logAct('item_delete', { id: p.id, name: p.name_ar }); await refreshData(); m.close(); toast(t('saved')); after && after();
+  };
   if (p.id) E('#pHist').onclick = async () => {
     const { data } = await sb.from('price_history').select('*').eq('product_id', p.id).order('changed_at', { ascending:false }).limit(30);
     modal(`<h3>${L('تاريخ الأسعار','Price history')}</h3><table><thead><tr><th>${L('التاريخ','Date')}</th><th>${t('price')}</th><th>${t('cost')}</th></tr></thead><tbody>
@@ -490,7 +502,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '23';
+const APP_VERSION = '24';
 
 function viewSettings(el){
   el.className = 'view';

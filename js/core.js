@@ -77,10 +77,11 @@ function toast(msg, err){ const el = $('#toast'); el.textContent = msg; el.class
 function modal(html, { wide = false, onClose } = {}){
   const root = $('#modalRoot');
   const bg = document.createElement('div'); bg.className = 'modal-bg';
-  bg.innerHTML = `<div class="modal ${wide ? 'wide' : ''}" role="dialog">${html}</div>`;
+  bg.innerHTML = `<div class="modal ${wide ? 'wide' : ''}" role="dialog"><button class="modal-x" type="button" title="${L('قفل','Close')}">✕</button>${html}</div>`;
   root.appendChild(bg);
   const close = () => { bg.remove(); onClose && onClose(); };
-  bg.addEventListener('mousedown', e => { if (e.target === bg) close(); });
+  // clicking outside does nothing: windows close only with ✕, Cancel/Close or Esc
+  bg.querySelector('.modal-x').onclick = close;
   bg.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
   const first = bg.querySelector('[autofocus]') || bg.querySelector('input,select,button');
   setTimeout(() => first && first.focus(), 30);
