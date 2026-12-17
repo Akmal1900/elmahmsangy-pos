@@ -45,7 +45,7 @@ function priceCart(lines){
       let d = 0;
       if (o.kind === 'percent') d = gross * o.value / 100;
       else if (o.kind === 'amount') d = Math.min(ln.unit_price, +o.value) * ln.qty;
-      else if (o.kind === 'buy_get' && o.buy_qty > 0 && o.get_qty > 0 && ln.unit !== 'kg'){
+      else if (o.kind === 'buy_get' && o.buy_qty > 0 && o.get_qty > 0 && !isLoose(ln.unit)){
         const free = Math.floor(ln.qty / (o.buy_qty + o.get_qty)) * o.get_qty; d = free * ln.unit_price;
       }
       if (d > ln.discount){ ln.discount = r2(d); ln.offer = o.name; }

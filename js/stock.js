@@ -10,7 +10,7 @@ function viewStock(el){
 }
 
 function stockList(box){
-  const items = S.products.filter(p => p.active && p.track_stock && !(p.is_cafe && S.recipes.some(r => r.product_id === p.id)));
+  const items = S.products.filter(p => p.active && p.track_stock && !S.recipes.some(r => r.product_id === p.id));
   const draw = () => {
     const nq = norm(stockTab.q);
     let list = items.filter(p => !nq || norm(p.name_ar).includes(nq) || norm(p.name_en).includes(nq) || (p.barcode || '').includes(nq));
@@ -94,12 +94,23 @@ function stockWaste(box){
   loadWasteHist();
 }
 
+// how much of each item (and each supply, through recipes) went out in the last N days:
+// new-till sales + the Nexchar sales history that was copied over
 async function salesQtyByProduct(days){
-  const since = addDays(startOfDay(new Date()), -days).toISOString();
-  const rows = await fetchAll('sale_items', 'product_id,qty,sales!inner(created_at)', q => q.gte('sales.created_at', since).not('product_id','is',null));
-  const byP = {}; for (const r of rows) byP[r.product_id] = (byP[r.product_id] || 0) + +r.qty;
-  // café drinks use up their recipe ingredients
-  for (const r of S.recipes) if (byP[r.product_id]) byP[r.ingredient_id] = (byP[r.ingredient_id] || 0) + byP[r.product_id] * +r.qty;
+  const since = addDays(startOfDay(new Date()), -days);
+  const rows = await fetchAll('sale_items', 'product_id,qty,options,sales!inner(created_at)', q => q.gte('sales.created_at', since.toISOString()).not('product_id','is',null));
+  const nx = await fetchAll('nexchar_item_sales', 'product_id,qty', q => q.gte('day', localDate(since)).not('product_id','is',null)).catch(() => []);
+  const byP = {};
+  const use = (pid, qty, optIds) => {
+    byP[pid] = (byP[pid] || 0) + qty;
+    for (const r of S.recipes) if (r.product_id === pid && (!r.option_id || optIds.includes(r.option_id)))
+      byP[r.ingredient_id] = (byP[r.ingredient_id] || 0) + qty * +r.qty;
+  };
+  for (const r of rows){
+    const optIds = r.options ? Object.entries(r.options).map(([g, n]) => S.options.find(o => o.product_id === r.product_id && o.group_name === g && o.name === n)?.id).filter(Boolean) : [];
+    use(r.product_id, +r.qty, optIds);
+  }
+  for (const r of nx) use(r.product_id, +r.qty, []);
   return byP;
 }
 
@@ -117,7 +128,7 @@ async function restockList(box){
     let byP; try { byP = await salesQtyByProduct(look); } catch (e) { box.querySelector('#rsOut').textContent = t('offline'); return; }
     const rows = [];
     for (const p of S.products){
-      if (!p.active || !p.track_stock || (p.is_cafe && S.recipes.some(r => r.product_id === p.id))) continue;
+      if (!p.active || !p.track_stock || S.recipes.some(r => r.product_id === p.id)) continue;
       const sold = byP[p.id] || 0; if (sold <= 0) continue;
       const need = sold / look * cover - Math.max(0, +p.stock);
       if (need <= 0) continue;
@@ -131,7 +142,7 @@ async function restockList(box){
       const sup = S.suppliers.find(s => s.id === sid);
       return `<div class="section"><h3>${esc(sup ? sup.name : L('بدون مورد','No supplier'))} · ${money(list.reduce((a, r) => a + r.cost, 0))}</h3>
       <table><thead><tr><th>${t('name')}</th><th>${L('اشتري','Buy')}</th><th>${L('اتباع','Sold')}</th><th>${t('stockQty')}</th><th>${L('تكلفة تقريبية','Approx. cost')}</th></tr></thead><tbody>
-      ${list.sort((a, b) => b.cartons - a.cartons).map(r => `<tr><td>${esc(pName(r.p))}</td><td><b>${r.ppc > 1 ? `${r.cartons} ${t('cartons')}` : `${Math.ceil(r.need)} ${r.p.unit === 'kg' ? t('kg') : t('pieces')}`}</b></td>
+      ${list.sort((a, b) => b.cartons - a.cartons).map(r => `<tr><td>${esc(pName(r.p))}</td><td><b>${r.ppc > 1 ? `${r.cartons} ${t('cartons')}` : `${isLoose(r.p.unit) ? r2(r.need) : Math.ceil(r.need)} ${isLoose(r.p.unit) ? unitLbl(r.p.unit) : t('pieces')}`}</b></td>
         <td class="num">${r2(r.sold)}</td><td class="num">${r2(r.p.stock)}</td><td class="num">${+r.p.cost ? money(r.cost) : '—'}</td></tr>`).join('')}</tbody></table></div>`;
     }).join('') : `<p>${L('مفيش حاجة محتاجة تتشتري دلوقتي.','Nothing needs buying right now.')}</p>`;
   };
@@ -182,8 +193,8 @@ function purNew(box){
   const save = () => store.set('purDraft', d);
   const ppcOf = p => +p?.pieces_per_carton > 1 ? +p.pieces_per_carton : 1;
   const modesOf = p => {
-    const m = p?.unit === 'kg' ? [['kg', L('كيلو','Kg')]] : [['piece', L('قطعة','Piece')]];
-    if (ppcOf(p) > 1 || p?.unit !== 'kg') m.unshift(['carton', L('كرتونة','Carton')]);
+    const m = isLoose(p?.unit) ? [['kg', unitLbl(p.unit)]] : [['piece', p?.unit === 'pack' ? unitLbl('pack') : L('قطعة','Piece')]];
+    if (ppcOf(p) > 1 || !isLoose(p?.unit)) m.unshift(['carton', L('كرتونة','Carton')]);
     return m;
   };
   const unitCost = (p, mode) => r2(+p.cost * (mode === 'carton' ? ppcOf(p) : 1)) || null;

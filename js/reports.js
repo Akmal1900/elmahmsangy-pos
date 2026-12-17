@@ -67,9 +67,11 @@ const REPORTS = [
   { id:'diff', g:'money', i:'diff', t:['فرق الكاشير عن الحقيقي','Till vs actual'], d:['الأيام اللي الكاش أو الإنستاباي الحقيقي اختلف عن السيستم','Days the real cash or InstaPay was different from the system'], run: repDiff },
   { id:'exp', g:'money', i:'exp', t:['المصروفات والإيرادات','Expenses & income'], d:['كل مصروف وإيراد، وتضيف لأي يوم','Every expense and income — add for any day'], run: repExp },
   { id:'buy', g:'money', i:'buy', t:['المشتريات','Purchases'], d:['الاستلامات لكل مورد وحسابه','Deliveries per supplier and balance'], run: repBuy },
+  { id:'nxdays', g:'nexchar', i:'summary', t:['مبيعات نكستشار يوم بيوم','Nexchar sales by day'], d:['مبيعات البرنامج القديم (للرجوع ليها بس)','Old system sales, for reference only'], run: repNxDays },
+  { id:'nxitems', g:'nexchar', i:'items', t:['مبيعات نكستشار بالصنف','Nexchar sales by item'], d:['كل صنف اتباع كام في البرنامج القديم','How much of each item sold in the old system'], run: repNxItems },
   { id:'waste', g:'money', i:'waste', t:['الهالك','Wastage'], d:['المكسور والمنتهي وقيمته','Broken and expired, with its cost'], run: repWaste },
 ];
-const GROUPS = () => [['sales', L('المبيعات','Sales')], ['stock', L('المخزون','Stock')], ['money', L('الفلوس','Money')]];
+const GROUPS = () => [['sales', L('المبيعات','Sales')], ['stock', L('المخزون','Stock')], ['money', L('الفلوس','Money')], ['nexchar', L('نكستشار (القديم)','Nexchar (old system)')]];
 const ri = k => `<svg viewBox="0 0 24 24">${RI[k]}</svg>`;
 const repState = { open: null, preset: 'today', from: localDate(), to: localDate() };
 
@@ -497,4 +499,29 @@ async function salesShifts(box){
       return `<tr><td>${timeFmt(s.opened_at)}</td><td>${s.closed_at ? timeFmt(s.closed_at) : `<span class="tag green">${L('مفتوحة','Open')}</span>`}</td><td>${esc(staffName(s.staff_id))}</td><td>${esc(s.device || '')}</td>
         <td class="num">${exp != null ? money(exp) : ''}</td><td class="num">${cnt != null ? money(cnt) : ''}</td>
         <td class="num ${d < 0 ? 'down' : d > 0 ? 'up' : ''}">${d != null ? (d > 0 ? '+' : '') + money(d) : ''}</td><td>${esc(s.note || '')}</td></tr>`; }).join('')}</tbody></table>`;
+}
+
+/* ---------- Nexchar history (kept apart, only for looking back and for restock quantities) ---------- */
+async function repNxDays(from, to, box){
+  const rows = await fetchAll('nexchar_daily', '*', q => q.gte('day', localDate(from)).lt('day', localDate(to)).order('day'));
+  const tot = sum(rows, r => +r.total), rc = sum(rows, r => +r.receipts);
+  box.innerHTML = kpiRow([[L('المبيعات','Sales'), M(tot), 'main'], [L('فواتير','Receipts'), rc], [L('متوسط الفاتورة','Average receipt'), M(rc ? tot / rc : 0)], [L('متوسط اليوم','Average per day'), M(tot / Math.max(1, rows.length))]])
+    + `<p class="muted">${L('دي مبيعات نكستشار زي ما هي. مش داخلة في الخزنة ولا الأرباح في البرنامج الجديد.','These are Nexchar sales as they were. They are not part of cash or profit in the new system.')}</p>`;
+  if (rows.length > 1 && rows.length <= 62) box.insertAdjacentHTML('beforeend', `<div class="section">${bars(rows.map(r => ({ k: r.day.slice(5), v: r2(+r.total) })))}</div>`);
+  repTable(box, [{ k:'day', label:L('اليوم','Day') }, { k:'receipts', label:L('فواتير','Receipts'), num:1 }, { k:'total', label:L('المبيعات','Sales'), num:1, fmt:M }],
+    rows.map(r => ({ ...r, total: +r.total })), { search:false });
+}
+async function repNxItems(from, to, box){
+  const raw = await fetchAll('nexchar_item_sales', '*', q => q.gte('day', localDate(from)).lt('day', localDate(to)));
+  const by = {};
+  for (const r of raw){ const p = r.product_id ? prodById(r.product_id) : null; const k = r.product_id || r.name;
+    const o = by[k] ||= { name: p ? pName(p) : r.name, cat: p ? catName(S.categories.find(c => c.id === p.category_id)) : '', unit: p?.unit, qty: 0, sales: 0, cost: 0, days: new Set() };
+    o.qty += +r.qty; o.sales += +r.total; o.cost += +r.cost; if (+r.qty > 0) o.days.add(r.day); }
+  const nDays = Math.max(1, Math.round((to - from) / 864e5));
+  const rows = Object.values(by).map(o => ({ name: o.name, cat: o.cat, qty: r2(o.qty), perDay: r2(o.qty / nDays), perMonth: r2(o.qty / nDays * 30), sales: r2(o.sales), profit: r2(o.sales - o.cost), days: o.days.size }));
+  box.innerHTML = kpiRow([[L('المبيعات','Sales'), M(sum(rows, r => r.sales)), 'main'], [L('الربح','Profit'), M(sum(rows, r => r.profit))], [L('أصناف','Items'), rows.length]])
+    + `<p class="muted">${L('"في الشهر" = متوسط البيع في الفترة دي × 30 يوم. ده اللي بيتحسب منه المشتريات.','"Per month" = average in this period × 30 days. Purchases are worked out from this.')}</p>`;
+  repTable(box, [{ k:'name', label:t('name') }, { k:'cat', label:t('category') }, { k:'qty', label:L('اتباع','Sold'), num:1 }, { k:'perDay', label:L('في اليوم','Per day'), num:1 },
+    { k:'perMonth', label:L('في الشهر','Per month'), num:1 }, { k:'days', label:L('أيام اتباع فيها','Days sold'), num:1 }, { k:'sales', label:L('المبيعات','Sales'), num:1, fmt:M }, { k:'profit', label:L('الربح','Profit'), num:1, fmt:M }],
+    rows, { sortBy:'sales' });
 }
