@@ -292,7 +292,15 @@ function editCategories(){
   const m = modal(`<h3>${L('الأقسام','Categories')}</h3><div id="ctList"></div><div class="row"><input id="ctNew" placeholder="${L('قسم جديد','New category')}" class="grow"><button class="btn" id="ctAdd">${t('add')}</button></div>`);
   const draw = () => {
     m.el.querySelector('#ctList').innerHTML = S.categories.map(c => `<div class="row" style="margin:4px 0"><input data-c="${c.id}" data-k="name_ar" value="${esc(c.name_ar)}" class="grow">
-      <input data-c="${c.id}" data-k="name_en" value="${esc(c.name_en || '')}" placeholder="English" class="grow"><input data-c="${c.id}" data-k="sort" type="number" value="${c.sort}" style="width:70px"></div>`).join('');
+      <input data-c="${c.id}" data-k="name_en" value="${esc(c.name_en || '')}" placeholder="English" class="grow"><input data-c="${c.id}" data-k="sort" type="number" value="${c.sort}" style="width:70px">
+      <span class="muted" style="min-width:60px">${S.products.filter(p => p.category_id === c.id).length} ${L('صنف','items')}</span>
+      <button class="btn alt sm" data-cdel="${c.id}" title="${t('delete')}">✕</button></div>`).join('');
+    $$('[data-cdel]', m.el).forEach(b => b.onclick = async () => {
+      const c = S.categories.find(x => x.id === b.dataset.cdel), n = S.products.filter(p => p.category_id === c.id).length;
+      if (!await confirmBox(L(`مسح قسم "${c.name_ar}"؟`, `Delete the category "${c.name_ar}"?`) + (n ? L(` الـ ${n} صنف اللي فيه هيفضلوا بس من غير قسم.`, ` Its ${n} items stay, just with no category.`) : ''), t('delete'))) return;
+      const { error } = await sb.from('categories').delete().eq('id', c.id); if (error) return toast(error.message, true);
+      logAct('category_delete', { name: c.name_ar }); await refreshData(); draw();
+    });
     $$('[data-c]', m.el).forEach(i => i.onchange = async () => { await sb.from('categories').update({ [i.dataset.k]: i.dataset.k === 'sort' ? +i.value : i.value }).eq('id', i.dataset.c); await refreshData(); });
   };
   m.el.querySelector('#ctAdd').onclick = async () => { const n = m.el.querySelector('#ctNew').value.trim(); if (!n) return; await sb.from('categories').insert({ name_ar: n, sort: S.categories.length }); await refreshData(); m.el.querySelector('#ctNew').value = ''; draw(); };
@@ -502,7 +510,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '24';
+const APP_VERSION = '25';
 
 function viewSettings(el){
   el.className = 'view';

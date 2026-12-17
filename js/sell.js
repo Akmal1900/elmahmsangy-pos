@@ -10,7 +10,7 @@ const Till = {
 function viewSell(el, mode){
   if (mode && mode !== Till.mode){ Till.mode = mode; Till.lines = []; Till.outLines = []; Till.paid = null; Till.exchSide = 'in'; }
   el.className = 'view sell'; el.style.padding = '10px';
-  const cats = S.categories;
+  const cats = S.categories.filter(c => S.products.some(p => p.category_id === c.id && p.active && !p.is_ingredient)); // only tabs that have something to sell
   el.innerHTML = `
   <div class="left">
     <div class="search"><span class="lbl">${L('اكتب اسم الصنف / امسح الباركود','Type product name / scan barcode')}</span>
