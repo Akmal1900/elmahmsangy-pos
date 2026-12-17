@@ -10,7 +10,7 @@ function viewStock(el){
 }
 
 function stockList(box){
-  const items = S.products.filter(p => p.active && p.track_stock && !S.recipes.some(r => r.product_id === p.id));
+  const items = S.products.filter(p => p.active && p.track_stock);
   const draw = () => {
     const nq = norm(stockTab.q);
     let list = items.filter(p => !nq || norm(p.name_ar).includes(nq) || norm(p.name_en).includes(nq) || (p.barcode || '').includes(nq));
@@ -128,7 +128,7 @@ async function restockList(box){
     let byP; try { byP = await salesQtyByProduct(look); } catch (e) { box.querySelector('#rsOut').textContent = t('offline'); return; }
     const rows = [];
     for (const p of S.products){
-      if (!p.active || !p.track_stock || S.recipes.some(r => r.product_id === p.id)) continue;
+      if (!p.active || !p.track_stock) continue;
       const sold = byP[p.id] || 0; if (sold <= 0) continue;
       const need = sold / look * cover - Math.max(0, +p.stock);
       if (need <= 0) continue;

@@ -351,7 +351,7 @@ async function checkout(){
   queue({ type:'rpc', name:'record_sale', args:{ p: sale } });
   sound('sale');
   // local stock + history so the till stays right while offline
-  for (const it of items){ const p = prodById(it.product_id); if (p && p.track_stock && !S.recipes.some(r => r.product_id === p.id)) p.stock = r2(+p.stock - it.qty); }
+  for (const it of items){ const p = prodById(it.product_id); if (p && p.track_stock) p.stock = r2(+p.stock - it.qty); }
   store.set('products', S.products);
   const hist = store.get('todaySales', []).filter(s => s.created_at.slice(0,10) >= localDate(addDays(new Date(), -1)));
   hist.push({ ...sale, staff_name: S.user.name }); store.set('todaySales', hist);
