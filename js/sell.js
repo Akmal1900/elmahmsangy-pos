@@ -171,7 +171,7 @@ function askOptions(p, opts){
     const groups = [...new Set(opts.map(o => o.group_name))];
     const chosen = {}; groups.forEach(g => { chosen[g] = opts.find(o => o.group_name === g); });
     const btn = o => { const c = optColor(o.color);
-      const pr = groups.length === 1 ? ` <b class="opt-pr">${money(+p.price + (+o.price_delta || 0))}</b>`
+      const pr = groups.length === 1 ? ` <b class="opt-pr">${r2(+p.price + (+o.price_delta || 0))}</b>`
         : (+o.price_delta ? ` <small>(${+o.price_delta > 0 ? '+' : ''}${+o.price_delta})</small>` : '');
       return `<button data-o="${o.id}" class="opt-btn${c ? ' has-c' : ''}" style="${c ? `--oc:${c}` : ''}">${c ? '<i class="odot"></i>' : ''}${esc(o.name)}${pr}</button>`; };
     const m = modal(`<h3>${esc(pName(p))}</h3>${groups.map(g => `<div><div class="muted">${esc(g)}</div><div class="opt-group opt-big" data-g="${esc(g)}">
