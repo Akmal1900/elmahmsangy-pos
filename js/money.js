@@ -321,8 +321,8 @@ function viewMoney(el){
   moneySheet($('#mnBody', el));
 }
 
-async function moneySheet(box){
-  box.innerHTML = '…';
+async function moneySheet(box, quiet){
+  if (!quiet) box.innerHTML = '…';   // quiet = redraw in place after an edit (no flash, keep scroll and cursor)
   const cfg = moneyCfg(), days = ymDays(MON.ym), today = localDate();
   const openDay = cfg.openingDate || days[0];
   const from = openDay < days[0] ? openDay : days[0], to = days.at(-1);
@@ -353,6 +353,9 @@ async function moneySheet(box){
   const shown = rows.filter(r => r.d <= today);
   const notCollected = shown.filter(r => !r.m.collected && r.cashIn);
   const nav = monthNav(() => moneySheet(box));
+  const act = document.activeElement, keep = act && box.contains(act) && act.closest('tr[data-d]') ? [act.closest('tr').dataset.d, act.dataset.f] : null;
+  const scrollers = []; for (let n = box; n; n = n.parentElement) if (n.scrollTop) scrollers.push([n, n.scrollTop]);
+  const tw = box.querySelector('.table-wrap'), twPos = tw ? [tw.scrollTop, tw.scrollLeft] : null;
   box.innerHTML = `<div class="row wrap" style="justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px">
       <h2 style="margin:0">${L('الإنستاباي والكاش','InstaPay & cash')}</h2>${nav.html}</div>
     ${kpiRowM([[L('رصيد الإنستاباي دلوقتي','InstaPay balance now'), M2(shown.at(-1)?.bal ?? bal), 'main'], [L('دخل إنستاباي الشهر ده','InstaPay in this month'), M2(sum(shown, r => r.instaIn + r.manIn))],
@@ -374,6 +377,9 @@ async function moneySheet(box){
       <tfoot><tr><td>${t('total')}</td><td class="num">${M2(sum(shown, r => r.instaIn + r.manIn))}</td><td class="num">${M2(sum(shown, r => r.out))}</td><td class="num"><b>${M2(shown.at(-1)?.bal ?? 0)}</b></td>
         <td class="num">${M2(sum(shown, r => r.cashIn))}</td><td class="ctr">${shown.filter(r => r.m.collected).length}/${shown.length}</td><td></td></tr></tfoot></table></div>`;
   nav.wire(box);
+  scrollers.forEach(([n, y]) => n.scrollTop = y);
+  if (twPos){ const t2 = box.querySelector('.table-wrap'); if (t2){ t2.scrollTop = twPos[0]; t2.scrollLeft = twPos[1]; } }
+  if (keep){ const el2 = box.querySelector(`tr[data-d="${keep[0]}"] [data-f="${keep[1]}"]`); if (el2) el2.focus({ preventScroll: true }); }
   const saveDay = async (d, patch) => {
     const { error } = await sb.from('money_days').upsert({ day: d, ...patch, updated_at: new Date().toISOString() }, { onConflict: 'day' });
     if (error) return toast(error.message, true); return true;
@@ -381,10 +387,10 @@ async function moneySheet(box){
   $$('tr[data-d] [data-f]', box).forEach(inp => inp.onchange = async () => {
     const d = inp.closest('tr').dataset.d, f = inp.dataset.f;
     const v = f === 'collected' ? inp.checked : f === 'note' ? (inp.value.trim() || null) : num(inp.value);
-    if (await saveDay(d, { [f]: v })){ logAct('money_day', { day: d, [f]: v }); if (f === 'note') toast(t('saved')); else moneySheet(box); }
+    if (await saveDay(d, { [f]: v })){ logAct('money_day', { day: d, [f]: v }); if (f === 'note') toast(t('saved')); else moneySheet(box, true); }
   });
-  $$('[data-reset]', box).forEach(b => b.onclick = async () => { if (await saveDay(b.closest('tr').dataset.d, { [b.dataset.reset]: null })) moneySheet(box); });
-  $$('[data-pay]', box).forEach(b => b.onclick = () => dayPayments(b.dataset.pay, agg[b.dataset.pay] || { auto: [], manual: [] }, () => moneySheet(box)));
+  $$('[data-reset]', box).forEach(b => b.onclick = async () => { if (await saveDay(b.closest('tr').dataset.d, { [b.dataset.reset]: null })) moneySheet(box, true); });
+  $$('[data-pay]', box).forEach(b => b.onclick = () => dayPayments(b.dataset.pay, agg[b.dataset.pay] || { auto: [], manual: [] }, () => moneySheet(box, true)));
   $('#mnOpen', box).onclick = async () => {
     const m = modal(`<h3>${L('رصيد الإنستاباي في البداية','InstaPay starting balance')}</h3>
       <p class="muted">${L('اكتب الرصيد اللي كان في الإنستاباي في أول يوم، والبرنامج يكمل يحسب من بعده.','Enter what was in InstaPay on the first day; the sheet keeps counting from there.')}</p>
@@ -394,7 +400,7 @@ async function moneySheet(box){
     m.el.querySelector('[data-x]').onclick = () => m.close();
     m.el.querySelector('[data-ok]').onclick = async () => {
       const { error } = await sb.from('settings').upsert({ key: 'money', value: { opening: +$('#opA').value || 0, openingDate: $('#opD').value || '' } });
-      if (error) return toast(error.message, true); await refreshData(); m.close(); moneySheet(box);
+      if (error) return toast(error.message, true); await refreshData(); m.close(); moneySheet(box, true);
     };
   };
 }
