@@ -224,7 +224,10 @@ function editProduct(p, after){
     E('#pStkU').textContent = `(${unitLbl(E('#pU').value)})`; };
   E('#pT').addEventListener('change', qtyFields); E('#pU').addEventListener('change', qtyFields); qtyFields();
   const firstRec = () => { if (!tTouched && !rec.length && !opts.some(o => o.rec.length)){ E('#pT').checked = false; qtyFields(); } };
-  const showBoxes = () => { const ing = E('#pIng').checked; E('#pVarBox').style.display = ing ? 'none' : ''; E('#pRecBox').style.display = ing || opts.length ? 'none' : ''; };
+  const showBoxes = () => { const ing = E('#pIng').checked; E('#pVarBox').style.display = ing ? 'none' : ''; E('#pRecBox').style.display = ing || opts.length ? 'none' : '';
+    // with sizes, each size has its own price: the main price box is not used
+    const pp = E('#pP'); pp.disabled = !!opts.length; pp.closest('label').style.opacity = opts.length ? '.45' : '';
+    pp.title = opts.length ? L('كل حجم ليه سعره تحت','Each size has its own price below') : ''; };
   E('#pIng').onchange = showBoxes; showBoxes();
   E('#pP').addEventListener('change', () => { if (opts.length){ // keep each size's own price when the main price changes
     const old = +E('#pP').dataset.last || 0, now = +E('#pP').value || 0; opts.forEach(o => o.price_delta = r2((+o.price_delta || 0) - (now - old))); drawOpts(); }
@@ -523,7 +526,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '28';
+const APP_VERSION = '29';
 
 function viewSettings(el){
   el.className = 'view';

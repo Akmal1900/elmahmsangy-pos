@@ -47,7 +47,7 @@ function tileHtml(p){
   const off = tileOffer(p); const low = P.lowBadge && p.track_stock && !p.is_cafe && +p.min_stock > 0 && +p.stock <= +p.min_stock;
   const ph = P.photos ? `<div class="ph">${p.image_url ? `<img loading="lazy" decoding="async" draggable="false" alt="" src="${esc(p.image_url)}" onload="this.classList.add('ok')" onerror="this.remove()">` : esc(pName(p).slice(0,1))}</div>` : '';
   return `<button class="tile" data-p="${p.id}">${off ? `<span class="badge">${esc(off)}</span>` : ''}${low ? `<span class="low">${L('قليل','low')}</span>` : ''}
-    ${ph}<div class="pr num">${money(p.price)}${isLoose(p.unit) ? ' / ' + unitLbl(p.unit) : ''}</div><div class="nm">${esc(pName(p))}</div></button>`;
+    ${ph}<div class="pr num">${S.options.some(o => o.product_id === p.id) ? '&nbsp;' : money(p.price) + (isLoose(p.unit) ? ' / ' + unitLbl(p.unit) : '')}</div><div class="nm">${esc(pName(p))}</div></button>`;
 }
 function drawTiles(){
   const box = $('#tiles'); if (!box) return;
