@@ -133,7 +133,7 @@ function viewProducts(el){
     }
     $('#ipList').innerHTML = `<table><thead><tr><th>${t('name')}</th><th>${t('category')}</th><th>${t('price')}</th><th>${t('cost')}</th><th>${L('ربح','Margin')}</th><th>${t('barcode')}</th><th>${t('stockQty')}</th></tr></thead><tbody>
       ${list.map(p => { const m = +p.price ? (p.price - p.cost) / p.price * 100 : 0;
-        return `<tr class="click" data-p="${p.id}"><td>${esc(pName(p))} ${p.active ? '' : `<span class="tag">${L('موقوف','inactive')}</span>`} ${p.is_cafe ? `<span class="tag">${L('كافيه','café')}</span>` : ''} ${isLoose(p.unit) ? `<span class="tag">${esc(unitLbl(p.unit))}</span>` : ''} ${S.options.some(o => o.product_id === p.id) ? `<span class="tag">${L('أحجام/أنواع','variants')}</span>` : ''}</td>
+        return `<tr class="click" data-p="${p.id}"><td>${esc(pName(p))} ${p.note ? `<span class="note-ic" title="${esc(p.note)}">📝</span>` : ''} ${p.active ? '' : `<span class="tag">${L('موقوف','inactive')}</span>`} ${p.is_cafe ? `<span class="tag">${L('كافيه','café')}</span>` : ''} ${isLoose(p.unit) ? `<span class="tag">${esc(unitLbl(p.unit))}</span>` : ''} ${S.options.some(o => o.product_id === p.id) ? `<span class="tag">${L('أحجام/أنواع','variants')}</span>` : ''}</td>
         <td>${esc(catName(S.categories.find(c => c.id === p.category_id)))}</td><td class="num">${money(p.price)}</td>
         <td class="num">${+p.cost ? money(p.cost) : `<span class="tag red">${t('noCostWarn')}</span>`}</td><td class="num">${+p.cost ? Math.round(m) + '%' : ''}</td>
         <td class="num">${esc(p.barcode || '')}</td><td class="num">${p.track_stock ? r2(p.stock) : '—'}</td></tr>`; }).join('')}</tbody></table>`;
@@ -170,6 +170,7 @@ function editProduct(p, after){
       <label class="row"><input type="checkbox" id="pCf" ${p.is_cafe ? 'checked' : ''} style="width:auto;min-height:0">${L('مشروب كافيه','Café drink')}</label>
       <label class="row"><input type="checkbox" id="pIng" ${p.is_ingredient ? 'checked' : ''} style="width:auto;min-height:0">${L('بضاعة (مش بتتباع)','Supply (not sold)')}</label>
       <label class="row"><input type="checkbox" id="pAc" ${p.active ? 'checked' : ''} style="width:auto;min-height:0">${L('شغال','Active')}</label></div>
+    <label>${L('ملاحظة','Note')}<textarea id="pNote" rows="2" placeholder="${L('أي حاجة تحب تفتكرها عن الصنف','Anything you want to remember about this item')}">${esc(p.note || '')}</textarea></label>
     <label>${L('صورة','Photo')}<input type="file" id="pImg" accept="image/*"></label><img id="pImgPrev" src="${esc(p.image_url || '')}" style="max-width:120px;border-radius:8px;${p.image_url ? '' : 'display:none'}">
     <div class="card" style="padding:12px" id="pRecBox"><b>${L('الوصفة','Recipe')}</b> <span class="muted">${L('الكوباية والخامات اللي بتنقص من البضاعة مع كل واحد بيتباع','The cup and supplies used up with each one sold')}</span><div id="pRec"></div>
       <div class="row"><input id="pRecAdd" placeholder="${L('أضف بضاعة','Add supply')}" class="grow"></div>
@@ -178,7 +179,7 @@ function editProduct(p, after){
     <div class="card" style="padding:12px" id="pVarBox"><b>${L('الأحجام والأنواع (اختياري)','Sizes & types (optional)')}</b>
       <p class="muted" style="margin:4px 0">${L('لو الصنف ليه أكتر من حجم أو نوع (عادي / دبل، صغير / كبير / شاي عمال): كل واحد ليه اسم وسعر ولون ووصفة كاملة لوحده. الكاشير بيختار واحد بس، واللي بينقص من البضاعة هو وصفة اللي اختاره بس.','If the item comes in more than one size or type (normal / double, small / large): each one has its own name, price, colour and full recipe. The cashier picks one, and only that one\'s recipe comes out of supplies.')}</p>
       <div id="pOpts"></div><button class="btn alt sm" id="pOptAdd">+ ${L('حجم / نوع','Size / type')}</button></div>
-    <div class="foot">${p.id ? `<button class="btn danger" id="pDel" style="margin-inline-end:auto">${t('delete')}</button><button class="btn alt" id="pHist">${L('تاريخ الأسعار','Price history')}</button>` : ''}<button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`, { wide: true });
+    <div class="foot">${p.id ? `<button class="btn danger" id="pDel" style="margin-inline-end:auto">${t('delete')}</button><button class="btn alt" id="pHist">${L('تاريخ السعر والتكلفة','Price & cost history')}</button>` : ''}<button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`, { wide: true });
   const E = s => m.el.querySelector(s);
   E('#pC').value = p.category_id || ''; E('#pSu').value = p.supplier_id || ''; E('#pU').value = p.unit;
   const swap = (arr, i, d) => { const j = i + d; if (j < 0 || j >= arr.length) return; [arr[i], arr[j]] = [arr[j], arr[i]]; };
@@ -268,13 +269,30 @@ function editProduct(p, after){
     logAct('item_delete', { id: p.id, name: p.name_ar }); await refreshData(); m.close(); toast(t('saved')); after && after();
   };
   if (p.id) E('#pHist').onclick = async () => {
-    const { data } = await sb.from('price_history').select('*').eq('product_id', p.id).order('changed_at', { ascending:false }).limit(30);
-    modal(`<h3>${L('تاريخ الأسعار','Price history')}</h3><table><thead><tr><th>${L('التاريخ','Date')}</th><th>${t('price')}</th><th>${t('cost')}</th></tr></thead><tbody>
-      ${(data || []).map(h => `<tr><td>${timeFmt(h.changed_at)}</td><td class="num">${+h.old_price} → ${+h.new_price}</td><td class="num">${+h.old_cost} → ${+h.new_cost}</td></tr>`).join('')}</tbody></table>`);
+    const [{ data }, { data: buys }, { data: lay }] = await Promise.all([
+      sb.from('price_history').select('*').eq('product_id', p.id).order('changed_at', { ascending:false }).limit(30),
+      sb.from('purchase_items').select('total_pieces,line_total,purchases!inner(created_at,supplier_id)').eq('product_id', p.id).order('id', { ascending: false }).limit(20),
+      sb.from('cost_layers').select('qty_left,unit_cost,created_at').eq('product_id', p.id).gt('qty_left', 0).order('id')]);
+    const supN = id => (S.suppliers.find(s => s.id === id) || {}).name || '—';
+    const buyRows = (buys || []).filter(b => +b.total_pieces > 0).sort((a, b) => b.purchases.created_at.localeCompare(a.purchases.created_at));
+    modal(`<h3>${L('تاريخ السعر والتكلفة','Price & cost history')}</h3>
+      ${(lay || []).length ? `<h4>${L('القطع اللي في المخزون دلوقتي وتكلفتها','Pieces in stock now and what they cost')}</h4>
+        <p class="muted">${L('البيع بيسحب من الأقدم الأول، فالربح بيتحسب بتكلفة القطع دي بالترتيب.','Sales take the oldest first, so profit uses these costs in this order.')}</p>
+        <table><thead><tr><th>${L('دخلت','Came in')}</th><th>${L('فاضل','Left')}</th><th>${t('cost')}</th></tr></thead><tbody>
+        ${lay.map(l => `<tr><td>${timeFmt(l.created_at)}</td><td class="num">${qtyFmt(+l.qty_left, p.unit)}</td><td class="num">${money(+l.unit_cost)}</td></tr>`).join('')}</tbody></table>` : ''}
+      <h4>${L('المشتريات','Purchases')}</h4>
+      ${buyRows.length ? `<table><thead><tr><th>${L('التاريخ','Date')}</th><th>${L('المورد','Supplier')}</th><th>${L('الكمية','Qty')}</th><th>${L('تكلفة الواحدة','Cost each')}</th></tr></thead><tbody>
+        ${buyRows.map(b => `<tr><td>${timeFmt(b.purchases.created_at)}</td><td>${esc(supN(b.purchases.supplier_id))}</td><td class="num">${qtyFmt(+b.total_pieces, p.unit)}</td><td class="num">${money(r2(+b.line_total / +b.total_pieces))}</td></tr>`).join('')}</tbody></table>`
+        : `<p class="muted">${L('لسه مفيش مشتريات متسجلة للصنف ده.','No purchases recorded for this item yet.')}</p>`}
+      <h4>${L('تغييرات السعر والتكلفة','Price and cost changes')}</h4>
+      ${(data || []).length ? `<table><thead><tr><th>${L('التاريخ','Date')}</th><th>${t('price')}</th><th>${t('cost')}</th></tr></thead><tbody>
+        ${data.map(h => `<tr><td>${timeFmt(h.changed_at)}</td><td class="num">${+h.old_price === +h.new_price ? +h.new_price : `${+h.old_price} → ${+h.new_price}`}</td><td class="num">${+h.old_cost === +h.new_cost ? +h.new_cost : `${+h.old_cost} → ${+h.new_cost}`}</td></tr>`).join('')}</tbody></table>`
+        : `<p class="muted">${L('مفيش تغييرات لسه.','No changes yet.')}</p>`}
+      <div class="foot"><button class="btn" data-x>${L('قفل','Close')}</button></div>`, { wide: true }).el.querySelector('[data-x]').onclick = e => e.target.closest('.modal-bg')._close();
   };
   E('[data-x]').onclick = () => m.close();
   E('[data-ok]').onclick = async () => {
-    const row = { name_ar: E('#pA').value.trim(), name_en: E('#pE').value.trim() || null, alt_name: E('#pAlt').value.trim() || null, barcode: E('#pB').value.trim() || null, sku: E('#pS').value.trim() || null,
+    const row = { name_ar: E('#pA').value.trim(), name_en: E('#pE').value.trim() || null, alt_name: E('#pAlt').value.trim() || null, note: E('#pNote').value.trim() || null, barcode: E('#pB').value.trim() || null, sku: E('#pS').value.trim() || null,
       category_id: E('#pC').value || null, supplier_id: E('#pSu').value || null, unit: E('#pU').value, price: +E('#pP').value || 0, cost: +E('#pCo').value || 0,
       pieces_per_carton: +E('#pPc').value || 1, min_stock: +E('#pMin').value || 0, track_stock: E('#pT').checked, is_cafe: E('#pCf').checked, is_ingredient: E('#pIng').checked, active: E('#pAc').checked, updated_at: new Date().toISOString() };
     if (!row.name_ar) return toast(L('اكتب الاسم','Enter a name'), true);
@@ -541,7 +559,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '31';
+const APP_VERSION = '32';
 
 function viewSettings(el){
   el.className = 'view';

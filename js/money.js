@@ -53,10 +53,18 @@ function dayPay(w, d, a, rules = payRules()){
   return { rate, status, base, auto, ded, bonus, advance, total: base - ded + bonus, late: status === 'worked' ? lateMinutes(w, a) : 0, hours };
 }
 // Totals per worker for any range of days (used by the summary and by Profit & loss).
+// advances taken from the drawer (expenses marked سلفة) for a worker, by day
+async function drawerAdvances(fromDay, toDay, workerId){
+  let q = sb.from('cash_entries').select('worker_id,amount,created_at').not('worker_id', 'is', null)
+    .gte('created_at', new Date(fromDay + 'T00:00:00').toISOString()).lt('created_at', new Date(new Date(toDay + 'T00:00:00').getTime() + 864e5).toISOString());
+  if (workerId) q = q.eq('worker_id', workerId);
+  const { data } = await q; return (data || []).map(c => ({ worker_id: c.worker_id, day: localDate(new Date(c.created_at)), amount: +c.amount }));
+}
 async function payrollRange(fromDay, toDay){
-  const [{ data: workers }, { data: att }] = await Promise.all([
+  const [{ data: workers }, { data: att }, dAdv] = await Promise.all([
     sb.from('workers').select('*').order('name'),
     sb.from('attendance').select('*').gte('day', fromDay).lte('day', toDay),
+    drawerAdvances(fromDay, toDay).catch(() => []),
   ]);
   const rules = payRules(), out = [];
   for (const w of workers || []){
@@ -70,6 +78,7 @@ async function payrollRange(fromDay, toDay){
       if (p.late && p.ded) t.lateDays++;
       t.earned += p.total; t.ded += p.ded; t.bonus += p.bonus; t.advance += p.advance;
     }
+    t.advance += sum(dAdv.filter(a => a.worker_id === w.id), a => a.amount);
     t.net = t.earned - t.advance; out.push(t);
   }
   return out;
@@ -89,11 +98,12 @@ async function monthlyCostsRange(fromDay, toDay){
 function viewWorkers(el){
   el.className = 'view';
   if (!isOwner()) { el.innerHTML = `<p>${t('notAllowed')}</p>`; return; }
-  const tabs = [['att', L('الحضور واليومية','Attendance')], ['sum', L('مرتبات الشهر','Month salaries')], ['list', L('العمال','Workers')], ['rules', L('قواعد الخصم','Deduction rules')], ['costs', L('مصاريف شهرية','Monthly costs')]];
+  const tabs = [['att', L('الحضور واليومية','Attendance')], ['sum', L('مرتبات الشهر','Month salaries')], ['list', L('العمال','Workers')], ['rules', L('قواعد الخصم','Deduction rules')]];
   el.innerHTML = `<div class="tabs">${tabs.map(([k, n]) => `<button data-t="${k}" class="${MON.wTab === k ? 'on' : ''}">${n}</button>`).join('')}</div><div id="wkBody"></div>`;
   $$('.tabs button', el).forEach(b => b.onclick = () => { MON.wTab = b.dataset.t; viewWorkers(el); });
   const body = $('#wkBody', el);
-  ({ att: wkAttendance, sum: wkSummary, list: wkList, rules: wkRules, costs: wkCosts })[MON.wTab](body);
+  if (MON.wTab === 'costs') MON.wTab = 'att';
+  ({ att: wkAttendance, sum: wkSummary, list: wkList, rules: wkRules })[MON.wTab](body);
 }
 
 async function wkAttendance(box){
@@ -103,7 +113,9 @@ async function wkAttendance(box){
   if (!workers.length) return box.innerHTML = `<div class="empty muted">${L('ضيف العمال الأول من تبويب "العمال".','Add your workers first in the "Workers" tab.')}</div>`;
   if (!workers.find(w => w.id === MON.worker)) MON.worker = workers[0].id;
   const w = workers.find(x => x.id === MON.worker), days = ymDays(MON.ym), rules = payRules();
-  const { data: att } = await sb.from('attendance').select('*').eq('worker_id', w.id).gte('day', days[0]).lte('day', days.at(-1));
+  const [{ data: att }, dAdv] = await Promise.all([sb.from('attendance').select('*').eq('worker_id', w.id).gte('day', days[0]).lte('day', days.at(-1)),
+    drawerAdvances(days[0], days.at(-1), w.id).catch(() => [])]);
+  const drawAdv = {}; dAdv.forEach(a => drawAdv[a.day] = (drawAdv[a.day] || 0) + a.amount);
   const byDay = Object.fromEntries((att || []).map(a => [a.day, a]));
   const nav = monthNav(() => wkAttendance(box)), today = localDate();
   const statusOpts = s => [['', '—'], ['worked', L('حضر','Worked')], ['off', L('أجازة','Day off')], ['absent', L('غياب','Absent')]]
@@ -114,19 +126,19 @@ async function wkAttendance(box){
     return `<tr data-d="${d}" class="${fut ? 'fut' : ''} ${st === 'off' ? 'off' : ''} ${st === 'absent' ? 'abs' : ''}">
       <td class="dn"><b>${dayNum(d)}</b> <span class="muted">${dayName(d)}</span></td>
       <td><select data-f="status">${statusOpts(a ? a.status : '')}</select>${!a && p.status === 'off' ? `<small class="muted"> ${L('أجازته','his day off')}</small>` : ''}</td>
-      <td><input type="time" data-f="time_in" value="${hhmm(a?.time_in)}"></td>
-      <td><input type="time" data-f="time_out" value="${hhmm(a?.time_out)}"></td>
+      <td>${timeInput(`data-f="time_in"`, hhmm(a?.time_in))}</td>
+      <td>${timeInput(`data-f="time_out"`, hhmm(a?.time_out))}</td>
       <td class="num">${p.hours != null ? r2(p.hours) : ''}</td>
       <td class="num ${p.late ? 'down' : ''}">${p.late ? p.late + L(' د',' m') : ''}</td>
       <td><input type="number" step="any" data-f="deduction" value="${a?.deduction ?? ''}" placeholder="${p.auto ? r2(p.auto) : '0'}" title="${L('فاضي = حسب القواعد','Empty = from the rules')}"></td>
       <td><input type="number" step="any" data-f="bonus" value="${+a?.bonus || ''}" placeholder="0"></td>
-      <td><input type="number" step="any" data-f="advance" value="${+a?.advance || ''}" placeholder="0"></td>
+      <td><input type="number" step="any" data-f="advance" value="${+a?.advance || ''}" placeholder="0">${drawAdv[d] ? `<small class="down" title="${L('سلفة متسجلة من الدرج (المصروفات)','Advance taken from the drawer (Expenses)')}"> +${r2(drawAdv[d])} ${L('درج','drawer')}</small>` : ''}</td>
       <td class="num"><b>${p.status ? M2(p.total) : ''}</b></td>
       <td><input data-f="note" value="${esc(a?.note || '')}"></td></tr>`;
   };
   const draw = () => {
     let tot = { base: 0, ded: 0, bonus: 0, adv: 0, worked: 0, total: 0 };
-    days.forEach(d => { const p = dayPay(w, d, byDay[d], rules); tot.ded += p.ded; tot.bonus += p.bonus; tot.adv += p.advance; tot.total += p.total; if (p.status === 'worked') tot.worked++; });
+    days.forEach(d => { const p = dayPay(w, d, byDay[d], rules); tot.ded += p.ded; tot.bonus += p.bonus; tot.adv += p.advance + (drawAdv[d] || 0); tot.total += p.total; if (p.status === 'worked') tot.worked++; });
     box.innerHTML = `<div class="row wrap" style="align-items:center;gap:10px;margin-bottom:10px">
         <div class="chips">${workers.map(x => `<button class="chip ${x.id === w.id ? 'on' : ''}" data-w="${x.id}">${esc(x.name)}</button>`).join('')}</div>
         <div class="grow"></div>${nav.html}</div>
@@ -147,7 +159,7 @@ async function wkAttendance(box){
   const saveCell = async inp => {
     const d = inp.closest('tr').dataset.d, f = inp.dataset.f, cur = byDay[d];
     const row = cur ? { ...cur } : { worker_id: w.id, day: d, status: 'worked', time_in: null, time_out: null, deduction: null, bonus: 0, advance: 0, note: null };
-    let v = inp.value;
+    let v = inp.classList.contains('tpick') ? inp.dataset.v : inp.value;
     if (f === 'status'){
       if (!v){ if (cur){ const { error } = await sb.from('attendance').delete().eq('id', cur.id); if (error) return toast(error.message, true); delete byDay[d]; } return draw(); }
       row.status = v;
@@ -179,10 +191,10 @@ async function wkAttendance(box){
 async function wkSummary(box){
   box.innerHTML = '…';
   const days = ymDays(MON.ym), nav = monthNav(() => wkSummary(box));
-  const [rows, costs] = await Promise.all([payrollRange(days[0], days.at(-1)), sb.from('monthly_costs').select('amount').eq('month', MON.ym + '-01')]);
-  const costT = sum(costs.data || [], c => c.amount), payT = sum(rows, r => r.earned);
+  const rows = await payrollRange(days[0], days.at(-1));
+  const payT = sum(rows, r => r.earned);
   box.innerHTML = `<div class="row" style="justify-content:flex-end;margin-bottom:10px">${nav.html}</div>
-    ${kpiRowM([[L('مرتبات الشهر','Salaries this month'), M2(payT), 'main'], [L('السلف','Advances'), M2(sum(rows, r => r.advance))], [L('يتقبض','Still to pay'), M2(sum(rows, r => r.net))], [L('مصاريف شهرية (إيجار…)','Monthly costs (rent…)'), M2(costT)], [L('الإجمالي الثابت','Fixed costs total'), M2(payT + costT)]])}
+    ${kpiRowM([[L('مرتبات الشهر','Salaries this month'), M2(payT), 'main'], [L('السلف','Advances'), M2(sum(rows, r => r.advance))], [L('يتقبض','Still to pay'), M2(sum(rows, r => r.net))]])}
     <div class="table-wrap"><table><thead><tr><th>${L('العامل','Worker')}</th><th>${L('المرتب','Salary')}</th><th>${L('حضور','Worked')}</th><th>${L('أجازة','Off')}</th><th>${L('غياب','Absent')}</th>
       <th>${L('مش متسجل','Not filled')}</th><th>${L('أيام تأخير','Late days')}</th><th>${L('خصومات','Deductions')}</th><th>${L('مكافآت','Bonuses')}</th><th>${L('اتحسب له','Earned')}</th><th>${L('سلف','Advances')}</th><th>${L('يقبض','To pay')}</th></tr></thead><tbody>
       ${rows.map(r => `<tr class="clickable" data-w="${r.w.id}"><td><b>${esc(r.w.name)}</b>${r.w.active ? '' : ` <span class="tag">${L('متوقف','Inactive')}</span>`}</td><td class="num">${M2(r.w.salary)}</td><td class="num">${r.worked}</td><td class="num">${r.off}</td>
@@ -216,14 +228,14 @@ function editWorker(w, done){
   const m = modal(`<h3>${w.id ? t('edit') : L('عامل جديد','New worker')}</h3>
     <label>${t('name')}<input id="wN" value="${esc(w.name)}"></label>
     <label>${L('المرتب الشهري','Monthly salary')}<input id="wS" type="number" step="any" value="${w.salary ?? ''}"></label>
-    <div class="row"><label class="grow">${L('بيحضر الساعة','Starts at')}<input id="wIn" type="time" value="${hhmm(w.start_time)}"></label><label class="grow">${L('بيمشي الساعة','Leaves at')}<input id="wOut" type="time" value="${hhmm(w.end_time)}"></label></div>
+    <div class="row"><label class="grow">${L('بيحضر الساعة','Starts at')}${timeInput('id="wIn"', hhmm(w.start_time))}</label><label class="grow">${L('بيمشي الساعة','Leaves at')}${timeInput('id="wOut"', hhmm(w.end_time))}</label></div>
     <label>${L('يوم الأجازة الأسبوعي','Weekly day off')}<select id="wOff"><option value="">—</option>${WEEKDAYS().map(([i, n]) => `<option value="${i}" ${w.day_off != null && +w.day_off === i ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
     <label>${L('ملاحظات','Notes')}<input id="wNote" value="${esc(w.note || '')}"></label>
     ${w.id ? `<label class="chk"><input type="checkbox" id="wAct" ${w.active ? 'checked' : ''}>${L('شغال','Active')}</label>` : ''}
     <div class="foot">${w.id ? `<button class="btn danger" data-del>${t('delete')}</button>` : ''}<button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`);
   m.el.querySelector('[data-x]').onclick = () => m.close();
   m.el.querySelector('[data-ok]').onclick = async () => {
-    const row = { name: $('#wN').value.trim(), salary: +$('#wS').value || 0, start_time: $('#wIn').value || null, end_time: $('#wOut').value || null,
+    const row = { name: $('#wN').value.trim(), salary: +$('#wS').value || 0, start_time: $('#wIn').dataset.v || null, end_time: $('#wOut').dataset.v || null,
       day_off: $('#wOff').value === '' ? null : +$('#wOff').value, note: $('#wNote').value.trim() || null, active: $('#wAct') ? $('#wAct').checked : true };
     if (!row.name) return toast(L('اكتب الاسم','Enter the name'), true);
     const r = w.id ? await sb.from('workers').update(row).eq('id', w.id) : await sb.from('workers').insert(row);
@@ -272,14 +284,15 @@ function wkRules(box){
   draw();
 }
 
-async function wkCosts(box){
+async function wkCosts(box, redraw){
   box.innerHTML = '…';
-  const nav = monthNav(() => wkCosts(box)), month = MON.ym + '-01';
+  const again = redraw || (() => wkCosts(box));
+  const nav = redraw ? { html: '', wire(){} } : monthNav(() => wkCosts(box)), month = MON.ym + '-01';
   const { data, error } = await sb.from('monthly_costs').select('*').eq('month', month).order('created_at');
   if (error) return box.innerHTML = `<p class="muted">${t('offline')}</p>`;
   box.innerHTML = `<div class="row" style="justify-content:space-between;align-items:center;margin-bottom:10px">
-      <div class="muted">${L('إيجار، كهربا، مياه، إنترنت… بتتحسب في الأرباح والخسائر متوزعة على أيام الشهر.','Rent, electricity, water, internet… counted in Profit & loss, spread over the days of the month.')}</div>${nav.html}</div>
-    <div class="card" style="max-width:820px"><table><thead><tr><th>${L('البند','Item')}</th><th>${t('amount')}</th><th>${L('ملاحظات','Notes')}</th><th></th></tr></thead><tbody>
+      <div><h3 style="margin:0">${L('مصاريف شهرية','Monthly costs')}</h3><div class="muted">${L('إيجار، كهربا، مياه، إنترنت… بتتحسب في الأرباح والخسائر متوزعة على أيام الشهر.','Rent, electricity, water, internet… counted in Profit & loss, spread over the days of the month.')}</div></div>${nav.html}</div>
+    <div class="card"><table><thead><tr><th>${L('البند','Item')}</th><th>${t('amount')}</th><th>${L('ملاحظات','Notes')}</th><th></th></tr></thead><tbody>
       ${data.map(c => `<tr data-c="${c.id}"><td><input data-f="name" value="${esc(c.name)}"></td><td><input type="number" step="any" data-f="amount" value="${c.amount}" style="width:130px"></td>
         <td><input data-f="note" value="${esc(c.note || '')}"></td><td><button class="btn alt sm" data-rm="${c.id}">✕</button></td></tr>`).join('')}
       <tr class="new"><td><input id="mcN" placeholder="${L('مثلاً: إيجار','e.g. Rent')}" list="mcDl"><datalist id="mcDl">${['إيجار', 'كهربا', 'مياه', 'إنترنت', 'زبالة', 'أمن'].map(x => `<option value="${x}">`).join('')}</datalist></td>
@@ -290,22 +303,85 @@ async function wkCosts(box){
   $$('tr[data-c] [data-f]', box).forEach(inp => inp.onchange = async () => {
     const id = inp.closest('tr').dataset.c, f = inp.dataset.f;
     const { error } = await sb.from('monthly_costs').update({ [f]: f === 'amount' ? +inp.value || 0 : inp.value.trim() || null }).eq('id', id);
-    if (error) return toast(error.message, true); toast(t('saved')); if (f === 'amount') wkCosts(box);
+    if (error) return toast(error.message, true); toast(t('saved')); if (f === 'amount') again();
   });
   $$('[data-rm]', box).forEach(b => b.onclick = async () => { if (!(await confirmBox(L('مسح البند ده؟','Delete this item?'), t('delete')))) return;
-    const { error } = await sb.from('monthly_costs').delete().eq('id', b.dataset.rm); if (error) return toast(error.message, true); wkCosts(box); });
+    const { error } = await sb.from('monthly_costs').delete().eq('id', b.dataset.rm); if (error) return toast(error.message, true); again(); });
   $('#mcAdd', box).onclick = async () => {
     const name = $('#mcN', box).value.trim(), amount = +$('#mcA', box).value;
     if (!name || !(amount > 0)) return toast(L('اكتب البند والمبلغ','Enter the item and amount'), true);
     const { error } = await sb.from('monthly_costs').insert({ month, name, amount, note: $('#mcNote', box).value.trim() || null }); if (error) return toast(error.message, true);
-    logAct('monthly_cost', { month, name, amount }); wkCosts(box);
+    logAct('monthly_cost', { month, name, amount }); again();
   };
   $('#mcCopy', box).onclick = async () => {
     const { data: prev } = await sb.from('monthly_costs').select('name,amount,note').eq('month', ymShift(MON.ym, -1) + '-01');
     if (!prev?.length) return toast(L('الشهر اللي فات مفيهوش مصاريف','Last month has no costs'), true);
     const have = new Set(data.map(c => c.name)), add = prev.filter(c => !have.has(c.name)).map(c => ({ ...c, month }));
     if (!add.length) return toast(L('كلهم موجودين','All already here'));
-    const { error } = await sb.from('monthly_costs').insert(add); if (error) return toast(error.message, true); wkCosts(box);
+    const { error } = await sb.from('monthly_costs').insert(add); if (error) return toast(error.message, true); again();
+  };
+}
+
+/* ---------------- Month page: monthly costs + owners' share + what is left ---------------- */
+function viewMonth(el){
+  el.className = 'view';
+  if (!isOwner()) { el.innerHTML = `<p>${t('notAllowed')}</p>`; return; }
+  const redraw = () => viewMonth(el), nav = monthNav(redraw);
+  el.innerHTML = `<div class="row" style="justify-content:flex-end;margin-bottom:10px">${nav.html}</div>
+    <div id="moSum" class="card" style="margin-bottom:12px">…</div>
+    <div class="month-grid"><div id="moCosts"></div><div id="moDraws"></div></div>`;
+  nav.wire(el);
+  wkCosts($('#moCosts', el), redraw);
+  ownerDraws($('#moDraws', el), redraw);
+  monthSummary($('#moSum', el));
+}
+async function monthSummary(box){
+  const [y, m] = MON.ym.split('-').map(Number), from = new Date(y, m - 1, 1), end = new Date(y, m, 1);
+  const now = new Date(), to = end > now ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1) : end, partial = end > now;
+  const [pl, dr] = await Promise.all([plCalc(from, to).catch(() => null), sb.from('owner_draws').select('amount').eq('month', MON.ym + '-01')]);
+  if (!pl) return box.innerHTML = `<p class="muted">${t('offline')}</p>`;
+  const draws = sum(dr.data || [], d => d.amount), left = pl.net - draws;
+  const line = (k, v, b) => `<div class="tot ${b ? 'big' : ''}"><span>${k}</span><span class="num ${v < 0 ? 'down' : ''}">${M2(v)}</span></div>`;
+  box.innerHTML = `<h3 style="margin-top:0">${L('حساب الشهر','The month')} — ${ymName(MON.ym)}${partial ? ` <span class="tag">${L('لحد النهارده','so far')}</span>` : ''}</h3>
+    ${kpiRowM([[L('صافي الربح','Net profit'), M2(pl.net), 'main'], [L('نصيب الملاك','Owners\' share'), M2(draws)], [L('الباقي في المحل','Left in the business'), M2(left)], [L('المبيعات','Sales'), M2(pl.salesV)]])}
+    <div class="pl" style="max-width:560px">
+      ${line(L('مجمل الربح','Gross profit'), pl.gross)}${line(L('المصروفات','Expenses'), -pl.exp)}${line(L('المرتبات','Salaries'), -pl.salaries)}
+      ${line(L('مصاريف شهرية','Monthly costs'), -pl.fixed)}${pl.wasteV ? line(L('الهالك','Wastage'), -pl.wasteV) : ''}${pl.inc ? line(L('إيرادات أخرى','Other income'), pl.inc) : ''}
+      ${pl.dAll ? line(L('فرق الكاشير عن الحقيقي','Till vs actual difference'), pl.dAll) : ''}${line(L('صافي الربح','Net profit'), pl.net, 1)}
+      ${line(L('نصيب الملاك','Owners\' share'), -draws)}${line(L('الباقي في المحل','Left in the business'), left, 1)}</div>`;
+}
+async function ownerDraws(box, redraw){
+  box.innerHTML = '…';
+  const month = MON.ym + '-01';
+  const { data, error } = await sb.from('owner_draws').select('*').eq('month', month).order('created_at');
+  if (error) return box.innerHTML = `<p class="muted">${t('offline')}</p>`;
+  box.innerHTML = `<div style="margin-bottom:10px"><h3 style="margin:0">${L('نصيب الملاك من الربح','Owners\' share of the profit')}</h3>
+      <div class="muted">${L('اللي كل واحد بياخده آخر الشهر. اكتبه كل شهر لأنه ممكن يختلف.','What each owner takes at the end of the month. Enter it each month — it can change.')}</div></div>
+    <div class="card"><table><thead><tr><th>${t('name')}</th><th>${t('amount')}</th><th>${L('ملاحظات','Notes')}</th><th></th></tr></thead><tbody>
+      ${data.map(c => `<tr data-c="${c.id}"><td><input data-f="name" value="${esc(c.name)}"></td><td><input type="number" step="any" data-f="amount" value="${c.amount}" style="width:130px"></td>
+        <td><input data-f="note" value="${esc(c.note || '')}"></td><td><button class="btn alt sm" data-rm="${c.id}">✕</button></td></tr>`).join('')}
+      <tr class="new"><td><input id="odN" placeholder="${L('الاسم','Name')}"></td><td><input id="odA" type="number" step="any" style="width:130px"></td><td><input id="odNote"></td><td><button class="btn sm" id="odAdd">${L('إضافة','Add')}</button></td></tr></tbody>
+      <tfoot><tr><td>${t('total')}</td><td class="num"><b>${M2(sum(data, c => c.amount))}</b></td><td colspan="2"></td></tr></tfoot></table>
+      <button class="btn alt" id="odCopy" style="margin-top:10px">${L('انسخ أسماء ومبالغ الشهر اللي فات','Copy last month\'s names and amounts')}</button></div>`;
+  $$('tr[data-c] [data-f]', box).forEach(inp => inp.onchange = async () => {
+    const id = inp.closest('tr').dataset.c, f = inp.dataset.f;
+    const { error } = await sb.from('owner_draws').update({ [f]: f === 'amount' ? +inp.value || 0 : inp.value.trim() || null }).eq('id', id);
+    if (error) return toast(error.message, true); toast(t('saved')); if (f === 'amount') redraw();
+  });
+  $$('[data-rm]', box).forEach(b => b.onclick = async () => { if (!(await confirmBox(L('مسح البند ده؟','Delete this item?'), t('delete')))) return;
+    const { error } = await sb.from('owner_draws').delete().eq('id', b.dataset.rm); if (error) return toast(error.message, true); redraw(); });
+  $('#odAdd', box).onclick = async () => {
+    const name = $('#odN', box).value.trim(), amount = +$('#odA', box).value;
+    if (!name || !(amount >= 0) || $('#odA', box).value === '') return toast(L('اكتب الاسم والمبلغ','Enter the name and amount'), true);
+    const { error } = await sb.from('owner_draws').insert({ month, name, amount, note: $('#odNote', box).value.trim() || null }); if (error) return toast(error.message, true);
+    logAct('owner_draw', { month, name, amount }); redraw();
+  };
+  $('#odCopy', box).onclick = async () => {
+    const { data: prev } = await sb.from('owner_draws').select('name,amount,note').eq('month', ymShift(MON.ym, -1) + '-01');
+    if (!prev?.length) return toast(L('الشهر اللي فات مفيهوش','Last month has none'), true);
+    const have = new Set(data.map(c => c.name)), add = prev.filter(c => !have.has(c.name)).map(c => ({ ...c, month }));
+    if (!add.length) return toast(L('كلهم موجودين','All already here'));
+    const { error } = await sb.from('owner_draws').insert(add); if (error) return toast(error.message, true); redraw();
   };
 }
 

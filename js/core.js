@@ -10,7 +10,7 @@ const sb = supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: tru
 const T = {
   sell:['بيع','Sell'], sales:['المبيعات','Sales'], returns:['مرتجع','Return'], exchange:['استبدال','Exchange'], shift:['الوردية','Shift'],
   stock:['المخزون','Stock'], purchases:['المشتريات','Purchases'], offers:['العروض','Offers'], products:['الأصناف','Items'],
-  reports:['التقارير','Reports'], customers:['العملاء','Customers'], staff:['الموظفين','Staff'], settings:['الإعدادات','Settings'], workers:['العمال','Workers'], money:['الإنستاباي والكاش','InstaPay & cash'], delete:['مسح','Delete'],
+  reports:['التقارير','Reports'], customers:['العملاء','Customers'], staff:['الموظفين','Staff'], settings:['الإعدادات','Settings'], workers:['العمال','Workers'], month:['الشهر','Month'], money:['الإنستاباي والكاش','InstaPay & cash'], delete:['مسح','Delete'],
   search:['ابحث بالاسم أو امسح الباركود…','Search by name or scan a barcode…'], all:['الكل','All'],
   total:['الإجمالي','Total'], subtotal:['قبل الخصم','Subtotal'], discount:['الخصم','Discount'], cash:['كاش','Cash'], instapay:['إنستاباي','InstaPay'],
   paid:['المدفوع','Paid'], change:['الباقي','Change'], pay:['دفع وحفظ','Pay & save'], hold:['تعليق','Hold'], clear:['مسح','Clear'],
@@ -381,3 +381,33 @@ function byName(a, b){
   if (la !== lb) return la ? -1 : 1;
   return na.localeCompare(nb, la ? 'en' : 'ar', { sensitivity: 'base', numeric: true });
 }
+
+/* ---------- simple time picker: tap hour, minutes, AM/PM (starts at 12:00 PM) ---------- */
+const fmt12 = v => { if (!v) return ''; const [h, m] = String(v).split(':').map(Number); return `${h % 12 || 12}:${String(m || 0).padStart(2, '0')} ${h >= 12 ? L('م','PM') : L('ص','AM')}`; };
+const timeInput = (attrs, v) => `<input type="text" readonly class="tpick" ${attrs} data-v="${esc(v || '')}" value="${esc(fmt12(v))}" placeholder="—">`;
+function pickTime(inp){
+  const cur = inp.dataset.v || '12:00';
+  let [h, m] = cur.split(':').map(Number); let pm = h >= 12; h = h % 12 || 12; m = m || 0;
+  const md = modal(`<h3>${L('اختار الوقت','Pick the time')}</h3>
+    <div class="tp-show num" id="tpShow"></div>
+    <div class="tp-grid">${[12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(x => `<button data-h="${x}">${x}</button>`).join('')}</div>
+    <div class="tp-row">${[0, 15, 30, 45].map(x => `<button data-m="${x}" dir="ltr">:${String(x).padStart(2, "0")}</button>`).join('')}</div>
+    <div class="tp-row tp-ap"><button data-ap="am">${L('صباحاً','AM')}</button><button data-ap="pm">${L('مساءً','PM')}</button></div>
+    <div class="foot"><button class="btn alt" data-clear>${L('فاضي','Clear')}</button><button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${L('تمام','OK')}</button></div>`);
+  const val = () => `${String((h % 12) + (pm ? 12 : 0)).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  const paint = () => {
+    md.el.querySelector('#tpShow').textContent = fmt12(val());
+    md.el.querySelectorAll('[data-h]').forEach(b => b.classList.toggle('on', +b.dataset.h === h));
+    md.el.querySelectorAll('[data-m]').forEach(b => b.classList.toggle('on', +b.dataset.m === m));
+    md.el.querySelectorAll('[data-ap]').forEach(b => b.classList.toggle('on', (b.dataset.ap === 'pm') === pm));
+  };
+  const set = v => { inp.dataset.v = v; inp.value = fmt12(v); md.close(); inp.dispatchEvent(new Event('change')); };
+  md.el.querySelectorAll('[data-h]').forEach(b => b.onclick = () => { h = +b.dataset.h; paint(); });
+  md.el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { m = +b.dataset.m; paint(); });
+  md.el.querySelectorAll('[data-ap]').forEach(b => b.onclick = () => { pm = b.dataset.ap === 'pm'; paint(); });
+  md.el.querySelector('[data-ok]').onclick = () => set(val());
+  md.el.querySelector('[data-clear]').onclick = () => set('');
+  md.el.querySelector('[data-x]').onclick = () => md.close();
+  paint();
+}
+document.addEventListener('click', e => { const i = e.target.closest && e.target.closest('input.tpick'); if (i) pickTime(i); });
