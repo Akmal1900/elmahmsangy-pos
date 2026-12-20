@@ -377,5 +377,7 @@ input.tpick{cursor:pointer;direction:ltr;text-align:center;min-width:90px}
 .gf-list{max-height:45vh;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:4px}
 .gf-it{display:flex;gap:8px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--line2);cursor:pointer}
 .gf-it input{width:auto;min-height:0}
-.tiles .fam-head{grid-column:1/-1;font-weight:700;font-size:13px;color:var(--blue);padding:6px 4px 0;border-top:2px solid var(--blue2,#d2e3fc)}
-.tiles .fam-end{grid-column:1/-1;height:0;border-top:2px solid var(--blue2,#d2e3fc)}
+/* a group tile looks like a small stack of cards */
+.tile.fam-tile{box-shadow:4px 4px 0 -1px var(--card),4px 4px 0 0 var(--line3),8px 8px 0 -1px var(--card),8px 8px 0 0 var(--line3);margin:0 8px 8px 0}
+.tile .fam-n{position:absolute;top:5px;inset-inline-end:5px;background:var(--blue);color:#fff;font-size:11px;border-radius:10px;padding:1px 7px;font-weight:700;z-index:1}
+.fam-back{grid-column:1/-1;text-align:start;border:1px solid var(--line3);background:var(--card);border-radius:6px;padding:10px 12px;font-weight:700;font-size:15px;color:var(--blue);cursor:pointer}
