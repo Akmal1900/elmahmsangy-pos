@@ -377,3 +377,5 @@ input.tpick{cursor:pointer;direction:ltr;text-align:center;min-width:90px}
 .gf-list{max-height:45vh;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:4px}
 .gf-it{display:flex;gap:8px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--line2);cursor:pointer}
 .gf-it input{width:auto;min-height:0}
+.tiles .fam-head{grid-column:1/-1;font-weight:700;font-size:13px;color:var(--blue);padding:6px 4px 0;border-top:2px solid var(--blue2,#d2e3fc)}
+.tiles .fam-end{grid-column:1/-1;height:0;border-top:2px solid var(--blue2,#d2e3fc)}
