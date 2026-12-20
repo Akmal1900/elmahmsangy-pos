@@ -614,7 +614,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '37';
+const APP_VERSION = '38';
 
 function viewSettings(el){
   el.className = 'view';
@@ -668,6 +668,9 @@ function viewSettings(el){
       ${setRow(L('صوت عند حفظ البيع','Sound when a sale is saved'), '', swP('saleSound') + ` <button class="btn alt sm" data-try="sale">▶</button>`)}
     </div>`);
   } else if (isOwner()){
+    cards.push(`<div class="card"><h3>${setIcon('store')}${L('أزرار سريعة في الكاشير','Quick buttons on the till')}</h3>
+      <p class="muted">${L('أكتر الأصناف اللي بتتباع — بتظهر فوق في نص شاشة الكاشير. لحد 8.','Your most-sold items — they show at the top middle of the till. Up to 8.')}</p>
+      <div id="qkList"></div><input id="qkAdd" placeholder="${L('أضف صنف…','Add an item…')}" style="margin-top:6px"></div>`);
     cards.push(`<div class="card rc-set"><h3>${setIcon('store')}${L('المحل والإيصال','Store & receipt')}</h3>
       <div class="rc-set-grid"><div>
       <label>${L('اللوجو','Logo')}</label>
@@ -738,6 +741,20 @@ function viewSettings(el){
     };
     $('#seLogoX').onclick = () => { logo = null; $('#seLogoBox').innerHTML = `<span class="muted">${L('مفيش لوجو','No logo')}</span>`; $('#seLogoX').hidden = true; preview(); };
     preview();
+    // quick buttons on the till (settings key "quick": product ids, in order)
+    let quick = (S.settings.quick || []).filter(id => prodById(id));
+    const saveQuick = async () => { const r = await sb.from('settings').upsert({ key:'quick', value: quick }); if (r.error) return toast(r.error.message, true); await refreshData(); drawQuick(); toast(t('saved')); };
+    const drawQuick = () => {
+      $('#qkList').innerHTML = quick.length ? quick.map((id, i) => `<div class="row" style="margin:4px 0;align-items:center"><b class="muted">${i + 1}</b><span class="grow">${esc(pName(prodById(id)))}</span>
+        <span class="mv"><button class="btn alt sm" data-qu="${i}" ${i ? '' : 'disabled'}>▲</button><button class="btn alt sm" data-qd="${i}" ${i < quick.length - 1 ? '' : 'disabled'}>▼</button></span><button class="btn alt sm" data-qx="${i}">✕</button></div>`).join('')
+        : `<p class="muted">${L('لسه مفيش. ضيف من تحت.','None yet. Add one below.')}</p>`;
+      $('#qkAdd').disabled = quick.length >= 8; $('#qkAdd').placeholder = quick.length >= 8 ? L('وصلت 8 — شيل واحد الأول','8 already — remove one first') : L('أضف صنف…','Add an item…');
+      $$('[data-qx]').forEach(b => b.onclick = () => { quick.splice(+b.dataset.qx, 1); saveQuick(); });
+      $$('[data-qu]').forEach(b => b.onclick = () => { const i = +b.dataset.qu; [quick[i - 1], quick[i]] = [quick[i], quick[i - 1]]; saveQuick(); });
+      $$('[data-qd]').forEach(b => b.onclick = () => { const i = +b.dataset.qd; [quick[i + 1], quick[i]] = [quick[i], quick[i + 1]]; saveQuick(); });
+    };
+    itemPicker($('#qkAdd'), { filter: p => p.active && !p.is_ingredient && !quick.includes(p.id), onPick: p => { if (quick.length >= 8) return; quick.push(p.id); saveQuick(); } });
+    drawQuick();
     $('#seSave').onclick = async () => {
       const r = await sb.from('settings').upsert({ key:'store', value: form() });
       if (r.error) return toast(r.error.message, true); await refreshData(); logAct('settings', { store: 'receipt' }); toast(t('saved'));

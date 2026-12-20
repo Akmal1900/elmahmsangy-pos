@@ -230,6 +230,11 @@ async function syncNow(btn){
 function redrawAfterSync(){
   if (typeof current === 'undefined' || !S.user) return;
   const v = $('#view'); if (!v) return;
+  if (MODE === 'till' && typeof quickBar === 'function'){ // quick buttons may have changed in the manager
+    const old = $('.quickbar'), html = quickBar();
+    if (old) old.outerHTML = html || ''; else if (html) $('.topbar .sp')?.insertAdjacentHTML('afterend', html + '<span class="sp"></span>');
+    $$('[data-quick]').forEach(b => b.onclick = () => { if (current !== 'sell') go('sell'); const p = prodById(b.dataset.quick); if (p){ sound('tap'); pickProduct(p); } });
+  }
   if (['sell', 'returns', 'exchange'].includes(current)){
     if ($('#tiles') && typeof drawTiles === 'function') drawTiles();
     if (typeof drawCart === 'function' && $('#cart')) drawCart();

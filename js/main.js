@@ -45,6 +45,12 @@ function tickClock(){ const c = $('#clock'); if (c) c.textContent = `${fmtTime(n
 setInterval(tickClock, 20000);
 let current = MODE === 'till' ? 'sell' : 'reports';
 function go(name){ current = name; renderShell(name); }
+// up to 8 favourite items picked in the manager, shown small in the middle of the till's top bar
+function quickBar(){
+  const list = (S.settings.quick || []).map(prodById).filter(p => p && p.active).slice(0, 8);
+  if (!list.length) return '';
+  return `<div class="quickbar">${list.map(p => `<button class="qk ${p.image_url ? "has-img" : ""}" data-quick="${p.id}" title="${esc(pName(p))}">${p.image_url ? `<img src="${esc(p.image_url)}" alt="" onerror="this.remove()">` : ''}<span class="qk-n">${esc(pName(p))}</span><span class="qk-p num">${r2(+p.price)}</span></button>`).join('')}</div>`;
+}
 function renderShell(name = current){
   current = name;
   const allowed = Object.keys(VIEWS);
@@ -52,10 +58,11 @@ function renderShell(name = current){
   $('#app').innerHTML = `<div class="shell"><div class="topbar">
     ${allowed.map(k => `<button class="tool ${k === name ? 'on' : ''}" data-v="${k}">${svgIcon(k)}<span>${t(k)}</span></button>`).join('')}
     <button class="tool" id="syncBtn" title="${L('مزامنة','Sync')}">${svgIcon('sync')}<span>${L('مزامنة','Sync')}</span></button>
-    <span class="sp"></span><div class="status">${P.clock ? `<b id="clock" class="num" style="color:var(--ink);font-size:13px"></b>` : ''}<b style="color:var(--ink)">${MODE === 'till' ? L('الكاشير','Till') : L('الإدارة','Manager')}</b><span id="netPill"></span><span>${esc(S.user.name)}${S.device ? ' · ' + esc(S.device) : ''}</span></div>
+    <span class="sp"></span>${MODE === 'till' ? quickBar() : ''}<span class="sp"></span><div class="status">${P.clock ? `<b id="clock" class="num" style="color:var(--ink);font-size:13px"></b>` : ''}<b style="color:var(--ink)">${MODE === 'till' ? L('الكاشير','Till') : L('الإدارة','Manager')}</b><span id="netPill"></span><span>${esc(S.user.name)}${S.device ? ' · ' + esc(S.device) : ''}</span></div>
     <button class="tool end" id="lockBtn">${svgIcon('lock')}<span>${t('lock')}</span></button></div>
     <div id="view" class="view"></div></div>`;
   $$('.tool[data-v]').forEach(b => b.onclick = () => go(b.dataset.v));
+  $$('[data-quick]').forEach(b => b.onclick = () => { if (current !== 'sell') go('sell'); const p = prodById(b.dataset.quick); if (p){ sound('tap'); pickProduct(p); } });
   $('#lockBtn').onclick = signOutNow;
   $('#syncBtn').onclick = e => syncNow(e.currentTarget);
   updateNetPill(); tickClock();
