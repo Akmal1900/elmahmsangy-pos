@@ -360,3 +360,12 @@ tr.clickable{cursor:pointer}tr.clickable:hover td{background:var(--hover)}
   .quick button{min-height:28px}
   .change{font-size:15px}
 }
+input.tpick{cursor:pointer;direction:ltr;text-align:center;min-width:90px}
+.tp-show{font-size:28px;font-weight:700;text-align:center;margin:4px 0 8px}
+.tp-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+.tp-row{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px}
+.tp-row.tp-ap{grid-template-columns:1fr 1fr}
+.tp-grid button,.tp-row button{min-height:44px;border:1px solid var(--line3);background:var(--card);border-radius:6px;font-weight:700;font-size:16px;color:inherit}
+.tp-grid button.on,.tp-row button.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.month-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:12px;align-items:start}
+.note-ic{font-size:12px;opacity:.8}
