@@ -23,9 +23,9 @@ function viewSell(el, mode){
   <div class="cart" id="cart"></div>`;
   const q = $('#q');
   q.oninput = () => { Till.q = q.value; drawTiles(); };
-  q.onkeydown = e => { if (e.key === 'Enter'){ e.preventDefault(); scanOrSearch(q.value); } if (e.key === 'Escape'){ q.value=''; Till.q=''; drawTiles(); } };
+  q.onkeydown = e => { if (e.key === 'Enter'){ e.preventDefault(); scanOrSearch(q.value); } if (e.key === 'Escape'){ q.value=''; Till.q=''; Till.fam = null; drawTiles(); } };
   $('#clearQ').onclick = () => { q.value=''; Till.q=''; drawTiles(); q.focus(); };
-  $$('.cats button').forEach(b => b.onclick = () => { Till.cat = b.dataset.c; $$('.cats button').forEach(x => x.classList.toggle('on', x === b)); drawTiles(); });
+  $$('.cats button').forEach(b => b.onclick = () => { Till.cat = b.dataset.c; Till.fam = null; $$('.cats button').forEach(x => x.classList.toggle('on', x === b)); drawTiles(); });
   drawTiles(); drawCart();
   setTimeout(() => q.focus(), 50);
 }
@@ -38,19 +38,29 @@ function visibleProducts(){
   if (P.sortItems === 'priceUp') list.sort((a, b) => a.price - b.price);
   else if (P.sortItems === 'priceDown') list.sort((a, b) => b.price - a.price);
   else if (P.sortItems === 'name') list.sort((a, b) => pName(a).localeCompare(pName(b), 'ar'));
-  // kinds of the same group (e.g. all the gummies) sit next to each other, where the group's first one is
+  // a group (e.g. all the gummies) is one tile; tapping it shows its kinds. Searching shows the kinds directly.
+  const kidsSort = arr => arr.sort((a, b) => pName(a).localeCompare(pName(b), 'ar', { numeric: true }));
+  if (Till.fam) return kidsSort(list.filter(p => p.family === Till.fam));
+  if (nq) return list;
   const out = [], done = new Set();
   for (const p of list){
     if (!p.family){ out.push(p); continue; }
     if (done.has(p.family)) continue; done.add(p.family);
-    out.push(...list.filter(x => x.family === p.family).sort((a, b) => pName(a).localeCompare(pName(b), 'ar', { numeric: true })));
+    const kids = kidsSort(list.filter(x => x.family === p.family));
+    out.push(kids.length > 1 ? { fam: p.family, kids } : p);
   }
   return out;
 }
 // Tiles are drawn 60 at a time as you scroll, and each photo loads only when it comes into view,
 // so the All tab opens as fast as a small category.
 let tileList = [], tileShown = 0, tileObs;
+function famTileHtml(g){
+  const img = g.kids.find(k => k.image_url)?.image_url, pr = g.kids.map(k => +k.price), lo = Math.min(...pr), hi = Math.max(...pr);
+  const ph = P.photos ? `<div class="ph">${img ? `<img loading="lazy" decoding="async" draggable="false" alt="" src="${esc(img)}" onload="this.classList.add('ok')" onerror="this.remove()">` : esc(g.fam.slice(0,1))}</div>` : '';
+  return `<button class="tile fam-tile" data-fam="${esc(g.fam)}"><span class="fam-n">${g.kids.length}</span>${ph}<div class="pr num">${lo === hi ? money(lo) : `${r2(lo)}–${money(hi)}`}</div><div class="nm">${esc(g.fam)}</div></button>`;
+}
 function tileHtml(p){
+  if (p.fam) return famTileHtml(p);
   const off = tileOffer(p); const low = P.lowBadge && p.track_stock && !p.is_cafe && +p.min_stock > 0 && +p.stock <= +p.min_stock;
   const ph = P.photos ? `<div class="ph">${p.image_url ? `<img loading="lazy" decoding="async" draggable="false" alt="" src="${esc(p.image_url)}" onload="this.classList.add('ok')" onerror="this.remove()">` : esc(pName(p).slice(0,1))}</div>` : '';
   return `<button class="tile" data-p="${p.id}">${off ? `<span class="badge">${esc(off)}</span>` : ''}${low ? `<span class="low">${L('قليل','low')}</span>` : ''}
@@ -68,12 +78,8 @@ function moreTiles(){
   const box = $('#tiles'); if (!box) return;
   box.querySelector('.more')?.remove();
   const next = tileList.slice(tileShown, tileShown + 60); tileShown += next.length;
-  const start = tileShown - next.length;
-  box.insertAdjacentHTML('beforeend', next.map((p, i) => {
-    const prev = tileList[start + i - 1], after = tileList[start + i + 1];
-    const head = p.family && prev?.family !== p.family ? `<div class="fam-head">${esc(p.family)}</div>` : '';
-    const end = p.family && after && after.family !== p.family ? '<div class="fam-end"></div>' : '';
-    return head + tileHtml(p) + end; }).join('') + (tileShown < tileList.length ? '<div class="more"></div>' : ''));
+  const back = tileShown === next.length && Till.fam ? `<button class="fam-back" data-famback>${LANG === 'ar' ? '→' : '←'} ${esc(Till.fam)} <span class="muted">— ${L('رجوع','back')}</span></button>` : '';
+  box.insertAdjacentHTML('beforeend', back + next.map(tileHtml).join('') + (tileShown < tileList.length ? '<div class="more"></div>' : ''));
   const sentinel = box.querySelector('.more');
   if (sentinel){
     tileObs?.disconnect();
@@ -81,7 +87,10 @@ function moreTiles(){
     tileObs.observe(sentinel);
   }
 }
-document.addEventListener('click', e => { const tile = e.target.closest('#tiles .tile'); if (tile){ sound('tap'); pickProduct(prodById(tile.dataset.p)); } });
+document.addEventListener('click', e => {
+  if (e.target.closest('#tiles [data-famback]')){ Till.fam = null; drawTiles(); return; }
+  const ft = e.target.closest('#tiles .fam-tile'); if (ft){ sound('tap'); Till.fam = ft.dataset.fam; drawTiles(); return; }
+  const tile = e.target.closest('#tiles .tile'); if (tile){ sound('tap'); pickProduct(prodById(tile.dataset.p)); } });
 document.addEventListener('dragstart', e => { if (e.target.closest && e.target.closest('#tiles, .cart')) e.preventDefault(); });
 
 /* Scale labels (لب، سوداني…): 13 digits starting with 2 = prefix + item code (5) + weight in grams or price (5) + check digit. */
