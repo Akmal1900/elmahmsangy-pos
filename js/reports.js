@@ -273,7 +273,12 @@ async function repReturns(from, to, box){
 const stockItems = () => S.products.filter(p => p.active && p.track_stock && !p.is_cafe);
 async function repValue(from, to, box){
   await refreshData().catch(() => {});
-  const rows = stockItems().map(p => ({ name: pName(p), cat: catOf(p), stock: r2(p.stock), cost: +p.cost, price: +p.price, atCost: r2(Math.max(0, p.stock) * p.cost), atPrice: r2(Math.max(0, p.stock) * p.price) }));
+  // value at cost = what the pieces on the shelf really cost (oldest batches first), not today's cost × stock
+  const layers = await fetchAll('cost_layers', 'product_id,qty_left,unit_cost', q => q.gt('qty_left', 0)).catch(() => []);
+  const lay = {}; layers.forEach(l => { const o = lay[l.product_id] ||= { q: 0, v: 0 }; o.q += +l.qty_left; o.v += +l.qty_left * +l.unit_cost; });
+  const valueOf = p => { const s = Math.max(0, +p.stock), o = lay[p.id] || { q: 0, v: 0 };
+    return o.q >= s ? (o.q ? o.v * s / o.q : 0) : o.v + (s - o.q) * +p.cost; };
+  const rows = stockItems().map(p => ({ name: pName(p), cat: catOf(p), stock: r2(p.stock), cost: +p.cost, price: +p.price, atCost: r2(valueOf(p)), atPrice: r2(Math.max(0, p.stock) * p.price) }));
   const c = sum(rows, r => r.atCost), pr = sum(rows, r => r.atPrice);
   box.innerHTML = kpiRow([[L('قيمة المخزون بالتكلفة','Stock value at cost'), M(c), 'main'], [L('بسعر البيع','At selling price'), M(pr)], [L('ربح متوقع','Expected profit'), M(pr - c)], [L('أصناف في المخزون','Items in stock'), rows.filter(r => r.stock > 0).length]]);
   const byCat = {}; rows.forEach(r => byCat[r.cat] = (byCat[r.cat] || 0) + r.atCost);
@@ -311,23 +316,28 @@ async function repDead(from, to, box){
 }
 
 /* ---------- Money reports ---------- */
-async function repPL(from, to, box){
+async function plCalc(from, to){
   const d1 = localDate(from), d2 = localDate(new Date(to - 1));
   const [items, cash, waste, pay, fixed] = await Promise.all([itemsRange(from, to), cashRange(from, to), movesRange(from, to, 'waste'),
     typeof payrollRange === 'function' ? payrollRange(d1, d2).catch(() => []) : [], typeof monthlyCostsRange === 'function' ? monthlyCostsRange(d1, d2).catch(() => 0) : 0]);
   const salaries = sum(pay, p => p.earned);
   const diffs = await diffsRange(from, to).catch(() => []), dAll = sum(diffs, x => x.dAll);
   const salesV = sum(items, i => i.line_total), cogs = sum(items, i => +i.qty * +i.unit_cost);
-  const exp = sum(cash.filter(c => c.kind === 'expense'), c => c.amount), inc = sum(cash.filter(c => c.kind === 'income'), c => c.amount);
+  // a worker's advance (سلفة) leaves the drawer but is part of his salary, which is already counted below
+  const exp = sum(cash.filter(c => c.kind === 'expense' && !c.worker_id), c => c.amount), inc = sum(cash.filter(c => c.kind === 'income'), c => c.amount);
   const wasteV = sum(waste, m => -m.qty_change * (+m.unit_cost || 0));
   const gross = salesV - cogs, net = gross - exp - wasteV + inc - salaries - fixed + dAll;
+  return { salesV, cogs, gross, exp, salaries, fixed, wasteV, inc, dAll, net };
+}
+async function repPL(from, to, box){
+  const { salesV, cogs, gross, exp, salaries, fixed, wasteV, inc, dAll, net } = await plCalc(from, to);
   const lines = [[L('صافي المبيعات','Net sales'), salesV], [L('تكلفة البضاعة المباعة','Cost of goods sold'), -cogs], [L('مجمل الربح','Gross profit'), gross, 1],
     [L('المصروفات','Expenses'), -exp], [L('المرتبات (من العمال)','Salaries (from Workers)'), -salaries], [L('مصاريف شهرية (إيجار…)','Monthly costs (rent…)'), -fixed],
     [L('الهالك','Wastage'), -wasteV], [L('إيرادات أخرى','Other income'), inc], ...(dAll ? [[L('فرق الكاشير عن الحقيقي','Till vs actual difference'), dAll]] : []), [L('صافي الربح','Net profit'), net, 1]];
   box.innerHTML = kpiRow([[L('صافي الربح','Net profit'), M(net), 'main'], [L('مجمل الربح','Gross profit'), M(gross)], [L('نسبة مجمل الربح','Gross margin'), pct(gross, salesV)]])
     + `<div class="card pl">${lines.map(([k, v, b]) => `<div class="tot ${b ? 'big' : ''}"><span>${k}</span><span class="num ${v < 0 ? 'down' : ''}">${M(v)}</span></div>`).join('')}</div>
     <p class="muted">${L('المرتبات من صفحة العمال (اليومية للأيام اللي في الفترة)، والمصاريف الشهرية متوزعة على أيام الشهر. السلف مش مصروف — هي جزء من المرتب.','Salaries come from the Workers page (day pay for days in the range); monthly costs are spread over the days of the month. Advances are not an expense — they are part of salary.')}</p>
-    <p class="muted">${L('الربح محسوب بتكلفة الصنف وقت البيع. الأصناف اللي من غير تكلفة بتطلع ربحها أعلى من الحقيقي.','Profit uses each item\'s cost at the time of sale. Items with no cost show more profit than they really make.')}</p>`;
+    <p class="muted">${L('التكلفة بتتحسب بالقطع الأقدم الأول: لو فاضل قطع اتشرت بسعر قديم، بتتباع بتكلفتها القديمة قبل الجديدة. الأصناف اللي من غير تكلفة بتطلع ربحها أعلى من الحقيقي.','Cost is worked out oldest pieces first: pieces bought at an older price are costed at that price before the new ones. Items with no cost show more profit than they really make.')}</p>`;
   REP_LAST = { cols: [{ k:'k', label:'line' }, { k:'v', label:'amount' }], rows: lines.map(([k, v]) => ({ k, v: r2(v) })) };
 }
 async function repDiff(from, to, box){
@@ -342,10 +352,12 @@ async function repDiff(from, to, box){
     { k:'instaReal', label:L('إنستاباي حقيقي','InstaPay (real)'), num:1, fmt:M }, { k:'dInsta', label:L('فرق الإنستاباي','InstaPay diff'), num:1, fmt:signed },
     { k:'dAll', label:L('الفرق الكلي','Total diff'), num:1, fmt:signed }, { k:'note', label:L('ملاحظات','Notes') }], rows);
 }
+let workersCache = null;
 async function repExp(from, to, box){
-  const cash = await cashRange(from, to);
+  const [cash, wk] = await Promise.all([cashRange(from, to), sb.from('workers').select('id,name,active').order('name').then(r => r.data || []).catch(() => [])]);
+  workersCache = wk; const wName = id => (wk.find(w => w.id === id) || {}).name || '';
   const last = new Date(to - 1), defDay = localDate() <= localDate(last) && localDate() >= localDate(from) ? localDate() : localDate(last);
-  const part = kind => cash.filter(c => c.kind === kind).map(c => ({ id: c.id, time: timeFmt(c.created_at), reason: c.reason, amount: +c.amount, who: staffName(c.staff_id) }));
+  const part = kind => cash.filter(c => c.kind === kind).map(c => ({ id: c.id, time: timeFmt(c.created_at), reason: c.worker_id ? `${L('سلفة','Advance')}: ${wName(c.worker_id)}${c.reason && !/^سلفة/.test(c.reason) ? ' — ' + c.reason : ''}` : c.reason, amount: +c.amount, who: staffName(c.staff_id) }));
   const ex = part('expense'), inc = part('income');
   const byReason = rows => { const o = {}; rows.forEach(c => o[c.reason] = (o[c.reason] || 0) + c.amount); return Object.entries(o).map(([k, v]) => ({ k, v: r2(v) })).sort((a, b) => b.v - a.v); };
   const net = r2(sum(inc, c => c.amount) - sum(ex, c => c.amount));
@@ -353,7 +365,8 @@ async function repExp(from, to, box){
     + `<div class="card add-cash"><h3>${L('إضافة مصروف أو إيراد لأي يوم','Add an expense or income for any day')}</h3>
       <div class="row wrap" style="gap:8px;align-items:flex-end">
         <label style="width:160px">${L('اليوم','Day')}<input id="xcD" type="date" value="${defDay}" max="${localDate()}"></label>
-        <div class="seg3" style="margin-bottom:2px"><button class="on" data-xk="expense">${t('expense')}</button><button data-xk="income">${t('income')}</button></div>
+        <div class="seg3" style="margin-bottom:2px"><button class="on" data-xk="expense">${t('expense')}</button><button data-xk="income">${t('income')}</button><button data-xk="advance">${L('سلفة عامل','Worker advance')}</button></div>
+        <label style="width:170px;display:none" id="xcWL">${L('العامل','Worker')}<select id="xcW"><option value="">—</option>${(workersCache || []).filter(w => w.active).map(w => `<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></label>
         <label style="width:130px">${t('amount')}<input id="xcA" type="number" step="any" min="0"></label>
         <label style="flex:1;min-width:180px">${t('reason')}<input id="xcR" placeholder="${L('مثلاً: كهربا، إيجار، تنظيف','e.g. electricity, rent, cleaning')}"></label>
         <button class="btn" id="xcSave">${L('إضافة','Add')}</button>
@@ -372,14 +385,21 @@ async function repExp(from, to, box){
   }
   REP_LAST = { cols: [{ k:'kind', label:L('النوع','Type') }, ...cols.slice(0, 4)], rows: ex.map(r => ({ ...r, kind: t('expense') })).concat(inc.map(r => ({ ...r, kind: t('income') }))) };
   let xk = 'expense';
-  box.querySelectorAll('[data-xk]').forEach(b => b.onclick = () => { xk = b.dataset.xk; box.querySelectorAll('[data-xk]').forEach(x => x.classList.toggle('on', x === b)); });
+  box.querySelectorAll('[data-xk]').forEach(b => b.onclick = () => { xk = b.dataset.xk; box.querySelectorAll('[data-xk]').forEach(x => x.classList.toggle('on', x === b));
+    box.querySelector('#xcWL').style.display = xk === 'advance' ? '' : 'none';
+    box.querySelector('#xcR').placeholder = xk === 'advance' ? L('اختياري','Optional') : L('مثلاً: كهربا، إيجار، تنظيف','e.g. electricity, rent, cleaning'); });
   const saveBtn = box.querySelector('#xcSave');
   saveBtn.onclick = async () => {
-    const day = box.querySelector('#xcD').value, amount = +box.querySelector('#xcA').value, reason = box.querySelector('#xcR').value.trim();
+    const day = box.querySelector('#xcD').value, amount = +box.querySelector('#xcA').value, wid = box.querySelector('#xcW').value;
+    let reason = box.querySelector('#xcR').value.trim();
+    if (xk === 'advance'){
+      if (!wid) return toast(L('اختار العامل','Pick the worker'), true);
+      reason = `سلفة — ${wName(wid)}${reason ? ' — ' + reason : ''}`;
+    }
     if (!day || !(amount > 0) || !reason) return toast(L('اكتب اليوم والمبلغ والسبب','Enter the day, amount and reason'), true);
     saveBtn.disabled = true;
     const at = day === localDate() ? new Date() : new Date(day + 'T12:00:00');
-    const row = { id: uuid(), kind: xk, amount, reason, staff_id: S.user.id, shift_id: null, created_at: at.toISOString() };
+    const row = { id: uuid(), kind: xk === 'advance' ? 'expense' : xk, amount, reason, staff_id: S.user.id, shift_id: null, created_at: at.toISOString(), ...(xk === 'advance' ? { worker_id: wid } : {}) };
     const { error } = await sb.from('cash_entries').insert(row);
     if (error){ saveBtn.disabled = false; return toast(error.message, true); }
     logAct(xk, { amount, reason, day });
