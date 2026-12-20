@@ -38,7 +38,14 @@ function visibleProducts(){
   if (P.sortItems === 'priceUp') list.sort((a, b) => a.price - b.price);
   else if (P.sortItems === 'priceDown') list.sort((a, b) => b.price - a.price);
   else if (P.sortItems === 'name') list.sort((a, b) => pName(a).localeCompare(pName(b), 'ar'));
-  return list;
+  // kinds of the same group (e.g. all the gummies) sit next to each other, where the group's first one is
+  const out = [], done = new Set();
+  for (const p of list){
+    if (!p.family){ out.push(p); continue; }
+    if (done.has(p.family)) continue; done.add(p.family);
+    out.push(...list.filter(x => x.family === p.family).sort((a, b) => pName(a).localeCompare(pName(b), 'ar', { numeric: true })));
+  }
+  return out;
 }
 // Tiles are drawn 60 at a time as you scroll, and each photo loads only when it comes into view,
 // so the All tab opens as fast as a small category.
@@ -61,7 +68,12 @@ function moreTiles(){
   const box = $('#tiles'); if (!box) return;
   box.querySelector('.more')?.remove();
   const next = tileList.slice(tileShown, tileShown + 60); tileShown += next.length;
-  box.insertAdjacentHTML('beforeend', next.map(tileHtml).join('') + (tileShown < tileList.length ? '<div class="more"></div>' : ''));
+  const start = tileShown - next.length;
+  box.insertAdjacentHTML('beforeend', next.map((p, i) => {
+    const prev = tileList[start + i - 1], after = tileList[start + i + 1];
+    const head = p.family && prev?.family !== p.family ? `<div class="fam-head">${esc(p.family)}</div>` : '';
+    const end = p.family && after && after.family !== p.family ? '<div class="fam-end"></div>' : '';
+    return head + tileHtml(p) + end; }).join('') + (tileShown < tileList.length ? '<div class="more"></div>' : ''));
   const sentinel = box.querySelector('.more');
   if (sentinel){
     tileObs?.disconnect();
