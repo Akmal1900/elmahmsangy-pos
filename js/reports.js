@@ -62,6 +62,7 @@ const REPORTS = [
   { id:'value', g:'stock', i:'value', t:['قيمة المخزون','Stock value'], d:['المخزون الحالي بالتكلفة وبسعر البيع','Stock on hand at cost and at price'], range:'none', run: repValue },
   { id:'low', g:'stock', i:'low', t:['نواقص المخزون','Low & out of stock'], d:['اللي خلص أو تحت الحد الأدنى','Out of stock or below minimum'], range:'none', run: repLow },
   { id:'moves', g:'stock', i:'moves', t:['حركة المخزون','Stock movement'], d:['بيع، شراء، مرتجع، هالك، جرد لكل صنف','Sold, bought, returned, wasted, counted per item'], run: repMoves },
+  { id:'expiry', g:'stock', i:'low', t:['الصلاحية','Expiry dates'], d:['البضاعة اللي صلاحيتها قربت تخلص','Stock that is close to its expiry date'], run: repExpiry },
   { id:'dead', g:'stock', i:'dead', t:['أصناف واقفة','Dead stock'], d:['مباعتش في الفترة دي','Not sold in the period'], run: repDead },
   { id:'pl', g:'money', i:'pl', t:['الأرباح والخسائر','Profit & loss'], d:['المبيعات − التكلفة − المصروفات − الهالك','Sales − cost − expenses − wastage'], run: repPL },
   { id:'diff', g:'money', i:'diff', t:['فرق الكاشير عن الحقيقي','Till vs actual'], d:['الأيام اللي الكاش أو الإنستاباي الحقيقي اختلف عن السيستم','Days the real cash or InstaPay was different from the system'], run: repDiff },
@@ -139,9 +140,9 @@ function openReport(el, rep){
 
 /* table with click-to-sort headers and a search box; the last one drawn is what CSV downloads */
 let REP_LAST = null;
-function repTable(box, cols, rows, { search = true, sortBy, total } = {}){
+function repTable(box, cols, rows, { search = true, sortBy, total, asc } = {}){
   REP_LAST = { cols, rows };
-  let key = sortBy || null, dir = -1, q = '';
+  let key = sortBy || null, dir = asc ? 1 : -1, q = '';
   const wrap = document.createElement('div'); wrap.className = 'section'; box.appendChild(wrap);
   const draw = () => {
     let list = rows.filter(r => !q || cols.some(c => norm(String(r[c.k] ?? '')).includes(norm(q))));
@@ -157,6 +158,7 @@ function repTable(box, cols, rows, { search = true, sortBy, total } = {}){
   $$('th', wrap).forEach(th => th.onclick = () => { if (key === th.dataset.k) dir = -dir; else { key = th.dataset.k; dir = -1; } draw(); });
   const inp = wrap.querySelector('input'); if (inp) inp.oninput = () => { q = inp.value; draw(); };
   draw();
+  return wrap;
 }
 const kpiRow = items => `<div class="kpis">${items.map(([k, v, cls = '']) => `<div class="kpi ${cls}"><div class="k">${k}</div><div class="v num">${v}</div></div>`).join('')}</div>`;
 const M = v => money(v);
@@ -224,9 +226,24 @@ async function repItems(from, to, box){
   const noCost = rows.filter(r => r.noCost).length;
   box.innerHTML = kpiRow([[L('المبيعات','Sales'), M(tS), 'main'], [L('الربح','Profit'), M(tP)], [L('نسبة الربح','Margin'), pct(tP, tS)], [L('أصناف اتباعت','Items sold'), rows.filter(r => r.qty > 0).length]])
     + (noCost ? `<p class="tag red" style="padding:6px 10px">${noCost} ${L('صنف من غير تكلفة — ربحهم مش حقيقي (معلّمين بالأحمر)','items have no cost — their profit is not real (marked red)')}</p>` : '');
-  repTable(box, [{ k:'name', label:t('name'), cls: r => r.noCost ? 'down' : '' }, { k:'cat', label:t('category') }, { k:'qty', label:L('اتباع','Sold'), num:1 }, { k:'returned', label:L('رجع','Returned'), num:1 },
-    { k:'sales', label:L('المبيعات','Sales'), num:1, fmt:M }, { k:'cost', label:t('cost'), num:1, fmt:M }, { k:'profit', label:L('الربح','Profit'), num:1, fmt:M }, { k:'margin', label:'%', num:1, fmt: v => v + '%' }],
-    rows, { sortBy:'sales' });
+  // quick rankings: one tap re-orders the table and shows the top 10
+  const ranks = [['sales', L('الأكثر مبيعاً (فلوس)','Top by sales'), M], ['qty', L('الأكثر مبيعاً (عدد)','Top by quantity'), v => r2(v)], ['profit', L('الأكثر ربحاً','Most profit'), M],
+    ['margin', L('أعلى نسبة ربح','Best margin'), v => v + '%'], ['least', L('الأقل مبيعاً','Least sold'), v => r2(v)]];
+  const cols = [{ k:'name', label:t('name'), cls: r => r.noCost ? 'down' : '' }, { k:'cat', label:t('category') }, { k:'qty', label:L('اتباع','Sold'), num:1 }, { k:'returned', label:L('رجع','Returned'), num:1 },
+    { k:'sales', label:L('المبيعات','Sales'), num:1, fmt:M }, { k:'cost', label:t('cost'), num:1, fmt:M }, { k:'profit', label:L('الربح','Profit'), num:1, fmt:M }, { k:'margin', label:'%', num:1, fmt: v => v + '%' }];
+  const holder = document.createElement('div'); box.appendChild(holder);
+  let cur = repItems.rank || 'sales';
+  const show = () => {
+    const [k, , fmt] = ranks.find(r => r[0] === cur), key = k === 'least' ? 'qty' : k;
+    const pool = rows.filter(r => r.qty > 0 && (k !== 'profit' && k !== 'margin' || !r.noCost));
+    const top = [...pool].sort((a, b) => k === 'least' ? a.qty - b.qty : b[key] - a[key]).slice(0, 10);
+    holder.innerHTML = `<div class="chips" style="margin:10px 0">${ranks.map(([rk, n]) => `<button class="chip ${rk === cur ? 'on' : ''}" data-rk="${rk}">${n}</button>`).join('')}</div>
+      <div class="section">${bars(top.map(r => ({ k: r.name, v: r2(r[key]) })), fmt)}</div>`;
+    holder.querySelectorAll('[data-rk]').forEach(b => b.onclick = () => { cur = repItems.rank = b.dataset.rk; show(); });
+    holder.querySelector('.rk-table')?.remove();
+    const w = repTable(holder, cols, rows, { sortBy: key, asc: k === 'least' }); w.classList.add('rk-table');
+  };
+  show();
 }
 async function repCats(from, to, box){
   const items = aggItems(await itemsRange(from, to)).filter(r => !r.isLine);
@@ -307,6 +324,20 @@ async function repMoves(from, to, box){
   box.innerHTML = kpiRow(Object.entries(moves.reduce((a, m) => (a[m.reason] = (a[m.reason] || 0) + Math.abs(+m.qty_change), a), {})).map(([k, v]) => [R[k] || k, r2(v)]));
   repTable(box, [{ k:'name', label:t('name') }, { k:'sold', label:L('اتباع','Sold'), num:1 }, { k:'bought', label:L('اتشرى','Bought'), num:1 }, { k:'back', label:L('رجع','Returned'), num:1 },
     { k:'wasted', label:L('هالك','Wasted'), num:1 }, { k:'other', label:L('جرد/تعديل','Count/adjust'), num:1 }, { k:'net', label:L('الصافي','Net'), num:1, cls: r => r.net < 0 ? 'down' : 'up' }, { k:'now', label:L('المخزون دلوقتي','Stock now'), num:1 }], rows, { sortBy:'sold' });
+}
+async function repExpiry(from, to, box){
+  // batches still on the shelf that came with an expiry date (entered on the delivery)
+  const rows0 = await fetchAll('cost_layers', 'product_id,qty_left,expires_on,created_at', q => q.gt('qty_left', 0).not('expires_on', 'is', null).order('expires_on'));
+  const today = new Date(localDate() + 'T12:00:00');
+  const rows = rows0.map(l => { const p = prodById(l.product_id), days = Math.round((new Date(l.expires_on + 'T12:00:00') - today) / 864e5);
+    return { name: pName(p) || '—', cat: p ? catOf(p) : '', left: qtyFmt(+l.qty_left, p?.unit), exp: l.expires_on, days, came: localDate(new Date(l.created_at)), value: r2(+l.qty_left * +(p?.price || 0)) }; });
+  const soon = rows.filter(r => r.days <= 30), gone = rows.filter(r => r.days < 0);
+  box.innerHTML = kpiRow([[L('هتخلص خلال شهر','Expiring within a month'), soon.length, 'main'], [L('خلصت','Already expired'), gone.length], [L('قيمتها بسعر البيع','Their value at selling price'), M(sum(soon, r => r.value))]])
+    + `<p class="muted">${L('بتظهر هنا البضاعة اللي اتكتبلها تاريخ صلاحية في الاستلام. الأقدم بيتباع الأول.','Shows stock that had an expiry date entered on its delivery. The oldest pieces sell first.')}</p>`;
+  if (!rows.length){ box.innerHTML += `<div class="empty muted">${L('مفيش بضاعة ليها تاريخ صلاحية لسه. اكتبه في الاستلام الجاي (اختياري).','No stock with an expiry date yet. Enter it on your next delivery (optional).')}</div>`; REP_LAST = { cols: [], rows: [] }; return; }
+  repTable(box, [{ k:'name', label:t('name') }, { k:'cat', label:t('category') }, { k:'left', label:L('فاضل','Left') }, { k:'exp', label:L('الصلاحية','Expires') },
+    { k:'days', label:L('باقي (يوم)','Days left'), num:1, fmt: v => `<span class="${v < 0 ? 'down' : v <= 30 ? 'down' : v <= 60 ? 'warn' : ''}">${v < 0 ? L('خلصت','expired') : v}</span>` },
+    { k:'came', label:L('دخلت','Came in') }, { k:'value', label:L('بسعر البيع','At price'), num:1, fmt:M }], rows, { sortBy: null });
 }
 async function repDead(from, to, box){
   const sold = new Set((await itemsRange(from, to)).filter(i => +i.qty > 0).map(i => i.product_id));

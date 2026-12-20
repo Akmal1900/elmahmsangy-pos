@@ -104,7 +104,7 @@ async function exportDaySales(day){
 }
 
 /* ---------- Items ---------- */
-const itemsTab = { q: '', cat: 'all', kind: 'sell' };
+const itemsTab = { q: '', cat: 'all', kind: 'sell', open: new Set() };
 function viewProducts(el){
   el.className = 'view';
   if (!isOwner()) { el.innerHTML = `<p>${t('notAllowed')}</p>`; return; }
@@ -112,7 +112,7 @@ function viewProducts(el){
   el.innerHTML = `<div class="seg" id="ipKind" style="margin-bottom:10px"><button data-k="sell" class="${itemsTab.kind === 'sell' ? 'on' : ''}">${L('أصناف البيع','Items for sale')}</button><button data-k="sup" class="${itemsTab.kind === 'sup' ? 'on' : ''}">${L('بضاعة','Supplies')} (${nSup})</button></div>
     <div class="row" style="margin-bottom:10px"><input id="ipQ" class="grow" placeholder="${t('search')}" value="${esc(itemsTab.q)}">
     <select id="ipC" style="width:auto;${itemsTab.kind === 'sup' ? 'display:none' : ''}"><option value="all">${t('all')}</option><option value="nocost">${L('بدون تكلفة','No cost')}</option>${S.categories.map(c => `<option value="${c.id}">${esc(catName(c))}</option>`).join('')}</select>
-    <button class="btn" id="ipAdd">+ ${itemsTab.kind === 'sup' ? L('بضاعة جديدة','New supply') : L('صنف جديد','New item')}</button>${itemsTab.kind === 'sup' ? '' : `<button class="btn alt" id="ipCats">${L('الأقسام','Categories')}</button><button class="btn alt" id="ipImp">${L('استيراد CSV','Import CSV')}</button>`}</div>
+    <button class="btn" id="ipAdd">+ ${itemsTab.kind === 'sup' ? L('بضاعة جديدة','New supply') : L('صنف جديد','New item')}</button>${itemsTab.kind === 'sup' ? '' : `<button class="btn alt" id="ipFam">${L('جمّع أصناف','Group items')}</button><button class="btn alt" id="ipCats">${L('الأقسام','Categories')}</button><button class="btn alt" id="ipImp">${L('استيراد CSV','Import CSV')}</button>`}</div>
     <div class="scroll" id="ipList"></div>`;
   $('#ipC').value = itemsTab.cat;
   const draw = () => {
@@ -131,12 +131,31 @@ function viewProducts(el){
       $$('[data-p]').forEach(r => r.onclick = () => editProduct(prodById(r.dataset.p), draw));
       return;
     }
-    $('#ipList').innerHTML = `<table><thead><tr><th>${t('name')}</th><th>${t('category')}</th><th>${t('price')}</th><th>${t('cost')}</th><th>${L('ربح','Margin')}</th><th>${t('barcode')}</th><th>${t('stockQty')}</th></tr></thead><tbody>
-      ${list.map(p => { const m = +p.price ? (p.price - p.cost) / p.price * 100 : 0;
-        return `<tr class="click" data-p="${p.id}"><td>${esc(pName(p))} ${p.note ? `<span class="note-ic" title="${esc(p.note)}">📝</span>` : ''} ${p.active ? '' : `<span class="tag">${L('موقوف','inactive')}</span>`} ${p.is_cafe ? `<span class="tag">${L('كافيه','café')}</span>` : ''} ${isLoose(p.unit) ? `<span class="tag">${esc(unitLbl(p.unit))}</span>` : ''} ${S.options.some(o => o.product_id === p.id) ? `<span class="tag">${L('أحجام/أنواع','variants')}</span>` : ''}</td>
+    // items that share a group (e.g. gummy: banana, cola, dino…) show as one row that opens; the till still shows each one on its own
+    const prow = (p, child) => { const m = +p.price ? (p.price - p.cost) / p.price * 100 : 0;
+        return `<tr class="click ${child ? 'fam-child' : ''}" data-p="${p.id}"><td>${child ? '<span class="fam-ind">↳</span> ' : ''}${esc(pName(p))} ${p.note ? `<span class="note-ic" title="${esc(p.note)}">📝</span>` : ''} ${p.active ? '' : `<span class="tag">${L('موقوف','inactive')}</span>`} ${p.is_cafe ? `<span class="tag">${L('كافيه','café')}</span>` : ''} ${isLoose(p.unit) ? `<span class="tag">${esc(unitLbl(p.unit))}</span>` : ''} ${S.options.some(o => o.product_id === p.id) ? `<span class="tag">${L('أحجام/أنواع','variants')}</span>` : ''}</td>
         <td>${esc(catName(S.categories.find(c => c.id === p.category_id)))}</td><td class="num">${money(p.price)}</td>
         <td class="num">${+p.cost ? money(p.cost) : `<span class="tag red">${t('noCostWarn')}</span>`}</td><td class="num">${+p.cost ? Math.round(m) + '%' : ''}</td>
-        <td class="num">${esc(p.barcode || '')}</td><td class="num">${p.track_stock ? r2(p.stock) : '—'}</td></tr>`; }).join('')}</tbody></table>`;
+        <td class="num">${esc(p.barcode || '')}</td><td class="num">${p.track_stock ? r2(p.stock) : '—'}</td></tr>`; };
+    const fams = {}; list.forEach(p => { if (p.family) (fams[p.family] ||= []).push(p); });
+    const range = (arr, f) => { const v = arr.map(f).filter(x => x > 0), lo = Math.min(...v), hi = Math.max(...v); return !v.length ? '—' : lo === hi ? money(lo) : `${r2(lo)}–${money(hi)}`; };
+    const seen = new Set(), out = [];
+    for (const p of list){
+      if (!p.family){ out.push(prow(p)); continue; }
+      if (seen.has(p.family)) continue; seen.add(p.family);
+      const kids = fams[p.family], open = !!nq || itemsTab.open.has(p.family), cats = [...new Set(kids.map(k => k.category_id))];
+      out.push(`<tr class="click fam-row" data-fam="${esc(p.family)}"><td><span class="fam-ar">${open ? '▾' : '▸'}</span> <b>${esc(p.family)}</b> <span class="tag">${kids.length} ${L('نوع','kinds')}</span>
+          <button class="btn alt sm" data-famadd="${esc(p.family)}" title="${L('ضيف نوع جديد للمجموعة دي','Add a new kind to this group')}">+ ${L('نوع','kind')}</button></td>
+        <td>${cats.length === 1 ? esc(catName(S.categories.find(c => c.id === cats[0]))) : L('متنوع','mixed')}</td><td class="num">${range(kids, k => +k.price)}</td><td class="num">${range(kids, k => +k.cost)}</td><td></td><td></td>
+        <td class="num">${kids.some(k => k.track_stock) ? r2(sum(kids.filter(k => k.track_stock), k => +k.stock)) : '—'}</td></tr>`);
+      if (open) kids.forEach(k => out.push(prow(k, true)));
+    }
+    $('#ipList').innerHTML = `<table><thead><tr><th>${t('name')}</th><th>${t('category')}</th><th>${t('price')}</th><th>${t('cost')}</th><th>${L('ربح','Margin')}</th><th>${t('barcode')}</th><th>${t('stockQty')}</th></tr></thead><tbody>
+      ${out.join('')}</tbody></table>`;
+    $$('[data-fam]').forEach(r => r.onclick = e => { if (e.target.closest('[data-famadd]')) return; const f = r.dataset.fam; itemsTab.open.has(f) ? itemsTab.open.delete(f) : itemsTab.open.add(f); draw(); });
+    $$('[data-famadd]').forEach(b => b.onclick = () => { const k = list.find(p => p.family === b.dataset.famadd) || S.products.find(p => p.family === b.dataset.famadd);
+      itemsTab.open.add(b.dataset.famadd); draw();
+      editProduct({ name_ar: '', family: k.family, category_id: k.category_id, supplier_id: k.supplier_id, unit: k.unit, price: k.price, cost: k.cost, pieces_per_carton: k.pieces_per_carton, min_stock: k.min_stock, track_stock: k.track_stock, active: true }, draw); });
     $$('[data-p]').forEach(r => r.onclick = () => editProduct(prodById(r.dataset.p), draw));
   };
   $('#ipQ').oninput = e => { itemsTab.q = e.target.value; draw(); };
@@ -144,7 +163,38 @@ function viewProducts(el){
   $$('#ipKind [data-k]').forEach(b => b.onclick = () => { itemsTab.kind = b.dataset.k; viewProducts(el); });
   $('#ipAdd').onclick = () => editProduct(itemsTab.kind === 'sup' ? { name_ar:'', unit:'piece', price:0, cost:0, pieces_per_carton:1, min_stock:0, track_stock:true, active:true, is_ingredient:true } : null, draw);
   if ($('#ipCats')) $('#ipCats').onclick = editCategories;
+  if ($('#ipFam')) $('#ipFam').onclick = () => groupItems(null, draw);
   if ($('#ipImp')) $('#ipImp').onclick = importCSV;
+  draw();
+}
+
+// put several items in one group at once
+function groupItems(name, after){
+  const pool = S.products.filter(p => !p.is_ingredient).sort(byName), picked = new Set(pool.filter(p => name && p.family === name).map(p => p.id));
+  const m = modal(`<h3>${L('جمّع أصناف في مجموعة','Group items together')}</h3>
+    <p class="muted">${L('في قايمة الأصناف هيبقوا صف واحد بيتفتح. في الكاشير كل واحد بيفضل لوحده بباركوده وسعره.','In the items list they become one row that opens. On the till each stays on its own with its barcode and price.')}</p>
+    <label>${L('اسم المجموعة','Group name')}<input id="gfN" list="gfDl" value="${esc(name || '')}" placeholder="${L('مثلاً: جامي','e.g. Gummy')}"><datalist id="gfDl">${[...new Set(S.products.map(x => x.family).filter(Boolean))].map(f => `<option value="${esc(f)}">`).join('')}</datalist></label>
+    <input id="gfQ" placeholder="${t('search')}" style="margin:6px 0">
+    <div id="gfList" class="gf-list"></div>
+    <div class="muted" id="gfCount"></div>
+    <div class="foot"><button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`, { wide: true });
+  const E = s => m.el.querySelector(s);
+  const draw = () => { const q = norm(E('#gfQ').value);
+    const shown = pool.filter(p => picked.has(p.id) || !q || norm(p.name_ar).includes(q) || norm(p.name_en).includes(q) || norm(p.alt_name).includes(q) || (p.barcode || '').includes(q)).slice(0, 200);
+    E('#gfList').innerHTML = shown.map(p => `<label class="gf-it"><input type="checkbox" data-id="${p.id}" ${picked.has(p.id) ? 'checked' : ''}> ${esc(pName(p))} <span class="muted num">${money(p.price)}${p.family ? ' · ' + esc(p.family) : ''}</span></label>`).join('');
+    E('#gfCount').textContent = `${picked.size} ${L('مختار','picked')}`;
+    m.el.querySelectorAll('[data-id]').forEach(c => c.onchange = () => { c.checked ? picked.add(c.dataset.id) : picked.delete(c.dataset.id); E('#gfCount').textContent = `${picked.size} ${L('مختار','picked')}`; }); };
+  E('#gfQ').oninput = draw;
+  E('#gfN').onchange = () => { const n = E('#gfN').value.trim(); pool.filter(p => p.family === n).forEach(p => picked.add(p.id)); draw(); };
+  E('[data-x]').onclick = () => m.close();
+  E('[data-ok]').onclick = async () => {
+    const n = E('#gfN').value.trim(); if (!n) return toast(L('اكتب اسم المجموعة','Enter the group name'), true);
+    if (picked.size < 2) return toast(L('اختار صنفين على الأقل','Pick at least two items'), true);
+    const ids = [...picked], out = pool.filter(p => p.family === n && !picked.has(p.id)).map(p => p.id);
+    let r = await sb.from('products').update({ family: n, updated_at: new Date().toISOString() }).in('id', ids); if (r.error) return toast(r.error.message, true);
+    if (out.length){ r = await sb.from('products').update({ family: null }).in('id', out); if (r.error) return toast(r.error.message, true); }
+    logAct('item_group', { name: n, n: ids.length }); await refreshData(); itemsTab.open.add(n); m.close(); toast(t('saved')); after && after();
+  };
   draw();
 }
 
@@ -158,6 +208,7 @@ function editProduct(p, after){
   }
   const m = modal(`<h3>${p.id ? t('edit') : t('add')}</h3>
     <div class="grid2"><label>${L('الاسم بالعربي','Arabic name')}<input id="pA" value="${esc(p.name_ar)}"></label><label>${L('الاسم بالإنجليزي','English name')}<input id="pE" value="${esc(p.name_en || '')}"></label>
+    <label title="${L('أصناف ليها أنواع كتير (جامي موز، جامي كولا…): حطهم في مجموعة واحدة عشان قايمة الأصناف تبقى أقصر. الكاشير بيشوف كل واحد لوحده.','Items with many kinds (gummy banana, gummy cola…): put them in one group so the items list stays short. The till still shows each one.')}">${L('المجموعة (لو ليه أنواع)','Group (if it has kinds)')}<input id="pFam" list="pFamDl" value="${esc(p.family || '')}" placeholder="${L('مثلاً: جامي','e.g. Gummy')}"><datalist id="pFamDl">${[...new Set(S.products.map(x => x.family).filter(Boolean))].map(f => `<option value="${esc(f)}">`).join('')}</datalist></label>
     <label title="${L('الاسم اللي المورد بيسمي بيه الصنف — بيظهر في البحث','The name the supplier uses for it — found by search')}">${L('اسمه عند المورد','Supplier\'s name for it')}<input id="pAlt" value="${esc(p.alt_name || '')}" placeholder="${L('مثلاً: مصاصه مروحيه','e.g. مصاصه مروحيه')}"></label>
     <label>${t('barcode')}<input id="pB" value="${esc(p.barcode || '')}"></label><label>SKU<input id="pS" value="${esc(p.sku || '')}"></label>
     <label>${t('category')}<select id="pC"><option value="">—</option>${S.categories.map(c => `<option value="${c.id}">${esc(catName(c))}</option>`).join('')}</select></label>
@@ -179,7 +230,7 @@ function editProduct(p, after){
     <div class="card" style="padding:12px" id="pVarBox"><b>${L('الأحجام والأنواع (اختياري)','Sizes & types (optional)')}</b>
       <p class="muted" style="margin:4px 0">${L('لو الصنف ليه أكتر من حجم أو نوع (عادي / دبل، صغير / كبير / شاي عمال): كل واحد ليه اسم وسعر ولون ووصفة كاملة لوحده. الكاشير بيختار واحد بس، واللي بينقص من البضاعة هو وصفة اللي اختاره بس.','If the item comes in more than one size or type (normal / double, small / large): each one has its own name, price, colour and full recipe. The cashier picks one, and only that one\'s recipe comes out of supplies.')}</p>
       <div id="pOpts"></div><button class="btn alt sm" id="pOptAdd">+ ${L('حجم / نوع','Size / type')}</button></div>
-    <div class="foot">${p.id ? `<button class="btn danger" id="pDel" style="margin-inline-end:auto">${t('delete')}</button><button class="btn alt" id="pHist">${L('تاريخ السعر والتكلفة','Price & cost history')}</button>` : ''}<button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`, { wide: true });
+    <div class="foot">${p.id ? `<button class="btn danger" id="pDel" style="margin-inline-end:auto">${t('delete')}</button><button class="btn alt" id="pDup" title="${L('صنف جديد بنفس البيانات (من غير باركود) في نفس المجموعة','A new item with the same details (no barcode) in the same group')}">${L('نسخة','Copy')}</button><button class="btn alt" id="pHist">${L('تاريخ السعر والتكلفة','Price & cost history')}</button>` : ''}<button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`, { wide: true });
   const E = s => m.el.querySelector(s);
   E('#pC').value = p.category_id || ''; E('#pSu').value = p.supplier_id || ''; E('#pU').value = p.unit;
   const swap = (arr, i, d) => { const j = i + d; if (j < 0 || j >= arr.length) return; [arr[i], arr[j]] = [arr[j], arr[i]]; };
@@ -256,6 +307,10 @@ function editProduct(p, after){
   };
   itemPicker(E('#pRecAdd'), { filter: x => x.id !== p.id && x.is_ingredient, onPick: ing => { firstRec(); rec.push({ ingredient_id: ing.id, qty: defQty(ing.unit) }); drawRec(); } });
   drawOpts(); drawRec();
+  if (p.id) E('#pDup').onclick = () => {
+    const { id, barcode, sku, stock, image_url, created_at, updated_at, ...rest } = p;
+    m.close(); editProduct({ ...rest, name_ar: p.name_ar + ' ' + L('(نسخة)','(copy)'), barcode: null, sku: null, stock: 0, family: E('#pFam').value.trim() || p.family || null }, after);
+  };
   if (p.id) E('#pDel').onclick = async () => {
     const usedIn = [...new Set(S.recipes.filter(r => r.ingredient_id === p.id).map(r => r.product_id))].map(x => pName(prodById(x))).filter(Boolean);
     if (usedIn.length) return toast(L('البضاعة دي داخلة في وصفة: ','This supply is in the recipe of: ') + usedIn.join('، ') + L(' — شيلها من الوصفة الأول.',' — remove it from those recipes first.'), true);
@@ -292,7 +347,7 @@ function editProduct(p, after){
   };
   E('[data-x]').onclick = () => m.close();
   E('[data-ok]').onclick = async () => {
-    const row = { name_ar: E('#pA').value.trim(), name_en: E('#pE').value.trim() || null, alt_name: E('#pAlt').value.trim() || null, note: E('#pNote').value.trim() || null, barcode: E('#pB').value.trim() || null, sku: E('#pS').value.trim() || null,
+    const row = { name_ar: E('#pA').value.trim(), name_en: E('#pE').value.trim() || null, alt_name: E('#pAlt').value.trim() || null, note: E('#pNote').value.trim() || null, family: E('#pFam').value.trim() || null, barcode: E('#pB').value.trim() || null, sku: E('#pS').value.trim() || null,
       category_id: E('#pC').value || null, supplier_id: E('#pSu').value || null, unit: E('#pU').value, price: +E('#pP').value || 0, cost: +E('#pCo').value || 0,
       pieces_per_carton: +E('#pPc').value || 1, min_stock: +E('#pMin').value || 0, track_stock: E('#pT').checked, is_cafe: E('#pCf').checked, is_ingredient: E('#pIng').checked, active: E('#pAc').checked, updated_at: new Date().toISOString() };
     if (!row.name_ar) return toast(L('اكتب الاسم','Enter a name'), true);
@@ -559,7 +614,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '32';
+const APP_VERSION = '35';
 
 function viewSettings(el){
   el.className = 'view';

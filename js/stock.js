@@ -140,16 +140,52 @@ async function restockList(box){
     const bySup = {}; rows.forEach(r => (bySup[r.p.supplier_id || 'none'] ||= []).push(r));
     box.querySelector('#rsOut').innerHTML = Object.keys(bySup).length ? Object.entries(bySup).map(([sid, list]) => {
       const sup = S.suppliers.find(s => s.id === sid);
-      return `<div class="section"><h3>${esc(sup ? sup.name : L('بدون مورد','No supplier'))} · ${money(list.reduce((a, r) => a + r.cost, 0))}</h3>
+      return `<div class="section"><div class="row" style="align-items:center;gap:8px"><h3 class="grow" style="margin:0">${esc(sup ? sup.name : L('بدون مورد','No supplier'))} · ${money(list.reduce((a, r) => a + r.cost, 0))}</h3>
+        <button class="btn sm" data-osheet="${esc(sid)}">${L('ورقة الطلب','Order sheet')}</button></div>
       <table><thead><tr><th>${t('name')}</th><th>${L('اشتري','Buy')}</th><th>${L('اتباع','Sold')}</th><th>${t('stockQty')}</th><th>${L('تكلفة تقريبية','Approx. cost')}</th></tr></thead><tbody>
       ${list.sort((a, b) => b.cartons - a.cartons).map(r => `<tr><td>${esc(pName(r.p))}</td><td><b>${r.ppc > 1 ? `${r.cartons} ${t('cartons')}` : `${isLoose(r.p.unit) ? r2(r.need) : Math.ceil(r.need)} ${isLoose(r.p.unit) ? unitLbl(r.p.unit) : t('pieces')}`}</b></td>
         <td class="num">${r2(r.sold)}</td><td class="num">${r2(r.p.stock)}</td><td class="num">${+r.p.cost ? money(r.cost) : '—'}</td></tr>`).join('')}</tbody></table></div>`;
     }).join('') : `<p>${L('مفيش حاجة محتاجة تتشتري دلوقتي.','Nothing needs buying right now.')}</p>`;
   };
   box.querySelector('#rsGo').onclick = run;
+  box.querySelector('#rsOut').onclick = e => { const b = e.target.closest('[data-osheet]'); if (b) orderSheet(b.dataset.osheet, last.filter(r => (r.p.supplier_id || 'none') === b.dataset.osheet)); };
   box.querySelector('#rsCsv').onclick = () => downloadFile(`restock-${localDate()}.csv`, [csvRow(['supplier','item','buy_cartons','pieces_per_carton','sold','stock'])]
     .concat(last.map(r => csvRow([S.suppliers.find(s => s.id === r.p.supplier_id)?.name || '', r.p.name_ar, r.cartons, r.ppc, r2(r.sold), r2(r.p.stock)]))).join('\n'));
   run();
+}
+
+// Order sheet for one supplier: change the amounts, then print it or send it on WhatsApp
+function orderSheet(sid, rows){
+  const sup = S.suppliers.find(s => s.id === sid), st = S.settings.store || {};
+  const lines = rows.sort((a, b) => pName(a.p).localeCompare(pName(b.p), 'ar')).map(r => ({ p: r.p, ppc: r.ppc, on: true,
+    unit: r.ppc > 1 ? 'carton' : 'piece', qty: r.ppc > 1 ? r.cartons : (isLoose(r.p.unit) ? r2(r.need) : Math.ceil(r.need)) }));
+  const m = modal(`<h3>${L('ورقة الطلب','Order sheet')} — ${esc(sup ? sup.name : L('بدون مورد','No supplier'))}</h3>
+    <p class="muted">${L('غيّر الكميات لو حابب، وشيل علامة اللي مش عايزه.','Change the amounts if you like, and untick anything you don\'t want.')}</p>
+    <table><thead><tr><th></th><th>${t('name')}</th><th>${L('الكمية','Qty')}</th><th>${L('تكلفة تقريبية','Approx. cost')}</th></tr></thead><tbody id="osB"></tbody>
+      <tfoot><tr><td></td><td>${t('total')}</td><td></td><td class="num"><b id="osT"></b></td></tr></tfoot></table>
+    <label>${L('ملاحظة للمورد','Note to the supplier')}<input id="osN" placeholder="${L('مثلاً: التوصيل بكرة الصبح','e.g. deliver tomorrow morning')}"></label>
+    <div class="foot"><button class="btn alt" data-x>${L('قفل','Close')}</button><button class="btn alt" id="osPrint">${L('طباعة','Print')}</button><button class="btn" id="osWa">${L('ابعت واتساب','Send on WhatsApp')}</button></div>`, { wide: true });
+  const E = s => m.el.querySelector(s);
+  const unitTxt = l => l.unit === 'carton' ? L('كرتونة','carton') : isLoose(l.p.unit) ? unitLbl(l.p.unit) : L('قطعة','pc');
+  const cost = l => (+l.qty || 0) * (l.unit === 'carton' ? l.ppc : 1) * +l.p.cost;
+  const tot = () => { E('#osT').textContent = money(r2(lines.filter(l => l.on).reduce((a, l) => a + cost(l), 0))); };
+  E('#osB').innerHTML = lines.map((l, i) => `<tr><td><input type="checkbox" data-on="${i}" checked style="width:auto;min-height:0"></td><td>${esc(pName(l.p))}</td>
+    <td><div class="row" style="gap:4px"><input type="number" step="any" min="0" data-q="${i}" value="${l.qty}" style="width:80px"><span class="muted">${esc(unitTxt(l))}</span></div></td><td class="num" data-c="${i}">${+l.p.cost ? money(r2(cost(l))) : '—'}</td></tr>`).join('');
+  m.el.querySelectorAll('[data-on]').forEach(c => c.onchange = () => { lines[+c.dataset.on].on = c.checked; tot(); });
+  m.el.querySelectorAll('[data-q]').forEach(c => c.oninput = () => { const l = lines[+c.dataset.q]; l.qty = +c.value || 0; E(`[data-c="${c.dataset.q}"]`).textContent = +l.p.cost ? money(r2(cost(l))) : '—'; tot(); });
+  tot();
+  const pick = () => lines.filter(l => l.on && +l.qty > 0);
+  const text = () => [`${L('طلبية','Order')} ${st.name_ar || ''} — ${localDate()}`, ...pick().map(l => `• ${pName(l.p)}: ${r2(l.qty)} ${unitTxt(l)}`), E('#osN').value.trim() ? '\n' + E('#osN').value.trim() : ''].filter(Boolean).join('\n');
+  E('[data-x]').onclick = () => m.close();
+  E('#osWa').onclick = () => { if (!pick().length) return toast(L('مفيش أصناف','No items'), true);
+    const ph = (sup?.phone || '').replace(/\D/g, '').replace(/^0/, '20');
+    window.open(`https://wa.me/${ph}?text=${encodeURIComponent(text())}`, '_blank'); };
+  E('#osPrint').onclick = () => { if (!pick().length) return toast(L('مفيش أصناف','No items'), true);
+    const w = window.open('', '_blank'); if (!w) return toast(L('المتصفح منع النافذة','The browser blocked the window'), true);
+    w.document.write(`<!doctype html><html dir="rtl"><head><meta charset="utf-8"><title>${L('ورقة الطلب','Order sheet')}</title><style>body{font-family:system-ui,Arial;padding:24px}table{width:100%;border-collapse:collapse}td,th{border:1px solid #999;padding:8px;text-align:right}h2{margin:0 0 4px}</style></head><body>
+      <h2>${esc(st.name_ar || '')} — ${L('طلبية','Order')}</h2><div>${esc(sup ? sup.name : '')} · ${localDate()}</div><br>
+      <table><thead><tr><th>#</th><th>${t('name')}</th><th>${L('الكمية','Qty')}</th></tr></thead><tbody>${pick().map((l, i) => `<tr><td>${i + 1}</td><td>${esc(pName(l.p))}</td><td>${r2(l.qty)} ${esc(unitTxt(l))}</td></tr>`).join('')}</tbody></table>
+      ${E('#osN').value.trim() ? `<p>${esc(E('#osN').value.trim())}</p>` : ''}<script>print()<\/script></body></html>`); w.document.close(); };
 }
 
 async function deadStock(box){
@@ -229,12 +265,13 @@ function purNew(box){
     G.innerHTML = gs.length ? gs.map((g, gi) => `<div class="card pu-group ${g.sup ? '' : 'warn'}">
       <div class="pu-ghead"><label>${t('supplier')}<select data-gs="${gi}">${supOpts(g.sup)}</select></label>
         <div class="grow"></div><div class="pu-gtot">${L('حساب المورد','Supplier total')} <b class="num" data-gt="${gi}"></b></div></div>
-      <table><thead><tr><th>${t('name')}</th><th style="width:150px">${L('الوحدة','Unit')}</th><th style="width:120px">${L('الكمية','Qty')}</th><th style="width:140px">${L('سعر الوحدة','Unit cost')}</th><th style="width:120px">${t('total')}</th><th style="width:44px"></th></tr></thead><tbody>
+      <table><thead><tr><th>${t('name')}</th><th style="width:150px">${L('الوحدة','Unit')}</th><th style="width:120px">${L('الكمية','Qty')}</th><th style="width:140px">${L('سعر الوحدة','Unit cost')}</th><th style="width:150px">${L('الصلاحية (اختياري)','Expiry (optional)')}</th><th style="width:120px">${t('total')}</th><th style="width:44px"></th></tr></thead><tbody>
       ${g.rows.map(r => { const i = d.items.indexOf(r), p = prodById(r.product_id);
         return `<tr><td>${esc(pName(p))}${ppcOf(p) > 1 ? ` <span class="muted">(${ppcOf(p)} ${L('في الكرتونة','per carton')})</span>` : ''}</td>
           <td><div class="seg3">${modesOf(p).map(([k, n]) => `<button data-md="${i}" data-mv="${k}" class="${r.mode === k ? 'on' : ''}">${n}</button>`).join('')}</div></td>
           <td><input type="number" step="any" min="0" data-q="${i}" value="${r.qty ?? ''}"></td>
           <td><input type="number" step="any" min="0" data-c="${i}" value="${r.cost ?? ''}"></td>
+          <td><input type="date" data-ex="${i}" value="${r.exp || ''}" min="${localDate()}"></td>
           <td class="num" data-lt="${i}"></td><td><button class="btn alt sm" data-del="${i}">✕</button></td></tr>`; }).join('')}</tbody></table>
       <div class="pu-gfoot"><div><div class="muted" style="font-size:12px;margin-bottom:3px">${L('اتدفع بـ','Paid by')}</div><div class="seg3">${[['cash', L('كاش','Cash')], ['instapay', 'InstaPay']].map(([k, n]) => `<button data-gm="${gi}" data-mv="${k}" class="${(d.meth?.[g.sup] || 'cash') === k ? 'on' : ''}">${n}</button>`).join('')}</div></div>
         <label>${L('اتدفع دلوقتي','Paid now')}<input type="number" step="any" min="0" data-gp="${gi}" value="${paidOf(g)}"></label>
@@ -243,6 +280,7 @@ function purNew(box){
     G.querySelectorAll('[data-gs]').forEach(sel => sel.onchange = () => { const g = gs[+sel.dataset.gs]; g.rows.forEach(r => r.sup = sel.value); d.lastSup = sel.value || d.lastSup; draw(); });
     G.querySelectorAll('[data-md]').forEach(b => b.onclick = () => { const r = d.items[+b.dataset.md], p = prodById(r.product_id); if (r.mode === b.dataset.mv) return; r.mode = b.dataset.mv; r.cost = unitCost(p, r.mode); draw(); });
     G.querySelectorAll('[data-q]').forEach(inp => inp.oninput = () => { d.items[+inp.dataset.q].qty = inp.value === '' ? null : +inp.value; totals(); });
+    G.querySelectorAll('[data-ex]').forEach(inp => inp.onchange = () => { d.items[+inp.dataset.ex].exp = inp.value || null; save(); });
     G.querySelectorAll('[data-c]').forEach(inp => inp.oninput = () => { d.items[+inp.dataset.c].cost = inp.value === '' ? null : +inp.value; totals(); });
     G.querySelectorAll('[data-gp]').forEach(inp => inp.oninput = () => { const g = gs[+inp.dataset.gp]; d.paidEdit[g.sup] = true; d.paid[g.sup] = +inp.value || 0; totals(); });
     G.querySelectorAll('[data-gm]').forEach(b => b.onclick = () => { const g = gs[+b.dataset.gm]; (d.meth ||= {})[g.sup] = b.dataset.mv; draw(); });
@@ -268,8 +306,8 @@ function purNew(box){
     let grand = 0;
     for (const g of gs){
       const items = g.rows.map(r => { const p = prodById(r.product_id), ppc = +p?.pieces_per_carton || 1, q = +r.qty || 0, c = +r.cost || 0;
-        return r.mode === 'carton' ? { product_id: r.product_id, cartons: q, pieces: 0, carton_cost: c, line_total: r2(q * c) }
-                                   : { product_id: r.product_id, cartons: 0, pieces: q, carton_cost: r2(c * ppc), line_total: r2(q * c) }; });
+        return { ...(r.mode === 'carton' ? { product_id: r.product_id, cartons: q, pieces: 0, carton_cost: c, line_total: r2(q * c) }
+                                   : { product_id: r.product_id, cartons: 0, pieces: q, carton_cost: r2(c * ppc), line_total: r2(q * c) }), ...(r.exp ? { expires_on: r.exp } : {}) }; });
       const { data, error } = await sb.rpc('record_purchase', { p: { id: uuid(), supplier_id: g.sup, items, paid: paidOf(g), paid_method: d.meth?.[g.sup] || 'cash', staff_id: S.user.id, created_at: at } });
       if (error){ btn.disabled = false; d.items = d.items.filter(r => !gs.slice(0, gs.indexOf(g)).some(x => x.sup === r.sup)); save(); draw(); return toast(error.message, true); }
       grand += +data.total; logAct('purchase', { supplier: supName(g.sup), total: data.total, paid: paidOf(g), method: d.meth?.[g.sup] || 'cash' });
