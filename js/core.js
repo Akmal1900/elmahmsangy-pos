@@ -271,6 +271,16 @@ async function refreshData(){
 
 /* ---------- offline outbox: every write goes through here ---------- */
 let outbox = store.get('outbox', []);
+/* sales that failed only because their shift was missing on the server go back in line (the shift is re-made below) */
+(() => { const bad = store.get('failed', []); const back = bad.filter(b => /shift_id_fkey/.test(b.error || ''));
+  if (back.length){ outbox = back.map(b => b.op).concat(outbox); store.set('outbox', outbox); store.set('failed', bad.filter(b => !back.includes(b))); } })();
+async function remakeShift(op){
+  const r = op.args?.p || op.row || {}; const sid = r.shift_id; if (!sid) return false;
+  const sh = S.shift && S.shift.id === sid ? S.shift : {};
+  const res = await sb.from('shifts').insert({ id: sid, staff_id: sh.staff_id || r.staff_id || S.user?.id || null, device: sh.device || r.device || S.device,
+    opened_at: sh.opened_at || r.created_at || new Date().toISOString(), opening_cash: sh.opening_cash ?? cashFloat() });
+  return !res.error || /duplicate key/i.test(res.error.message || '');
+}
 function queue(op){ outbox.push({ ...op, qid: uuid(), at: new Date().toISOString() }); store.set('outbox', outbox); updateNetPill(); flush(); }
 let flushing = false;
 async function flush(){
@@ -287,6 +297,7 @@ async function flush(){
         const network = /fetch|network|Failed|timeout/i.test(msg) || res.error.code === '' || res.status === 0;
         if (network){ S.online = false; break; }
         if (/duplicate key/i.test(msg)){ outbox.shift(); store.set('outbox', outbox); continue; }
+        if (/shift_id_fkey/.test(msg) && !op._sh){ op._sh = 1; if (await remakeShift(op)) continue; }
         console.error('Outbox op failed, kept aside', op, res.error);
         const bad = store.get('failed', []); bad.push({ op, error: msg }); store.set('failed', bad);
         outbox.shift(); store.set('outbox', outbox); toast(L('عملية لم تُحفظ: ','Not saved: ') + msg, true); continue;
