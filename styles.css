@@ -394,3 +394,4 @@ input.tpick{cursor:pointer;direction:ltr;text-align:center;min-width:90px}
 .ilist{display:block;margin-top:3px;border:0;background:none;color:var(--blue);font-size:12px;cursor:pointer;padding:0;text-decoration:underline dotted}
 .ilist:hover{text-decoration:underline}
 .money tr.open-row td{background:var(--blue2)}
+.money tr.moved td,tr.moved td{opacity:.55;text-decoration:line-through}tr.moved td:last-child{opacity:1;text-decoration:none}
