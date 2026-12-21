@@ -473,7 +473,7 @@ async function moneySheet(box, quiet){
     if (await saveDay(d, { [f]: v })){ logAct('money_day', { day: d, [f]: v }); if (f === 'note') toast(t('saved')); else moneySheet(box, true); }
   });
   $$('[data-reset]', box).forEach(b => b.onclick = async () => { if (await saveDay(b.closest('tr').dataset.d, { [b.dataset.reset]: null })) moneySheet(box, true); });
-  $$('[data-ilist]', box).forEach(b => b.onclick = () => instaList(b.dataset.ilist, agg[b.dataset.ilist], md[b.dataset.ilist]));
+  $$('[data-ilist]', box).forEach(b => b.onclick = () => instaList(b.dataset.ilist, agg[b.dataset.ilist], md[b.dataset.ilist], () => moneySheet(box, true)));
   $('#mnImp', box).onclick = () => importMoneyExcel(() => moneySheet(box));
   $$('[data-pay]', box).forEach(b => b.onclick = () => dayPayments(b.dataset.pay, agg[b.dataset.pay] || { auto: [], manual: [] }, () => moneySheet(box, true)));
   const saveStart = async v => {
@@ -528,7 +528,8 @@ function dayPayments(d, a, done){
 
 
 /* Every InstaPay sale of one day, one by one */
-async function instaList(d, a, m){
+async function instaList(d, a, m, changed){
+  instaList.changed = changed;
   const from = new Date(d + 'T00:00:00'), to = new Date(from.getTime() + 864e5);
   const w = modal(`<h3>${L('تحويلات الإنستاباي يوم','InstaPay sales on')} ${d} <span class="muted" style="font-weight:400">${dayName(d)}</span></h3><div id="ilBody">…</div>
     <div class="foot"><button class="btn" data-x>${t('close')}</button></div>`, { wide: true });
@@ -541,11 +542,11 @@ async function instaList(d, a, m){
   const kindTxt = { sale: '', return: L('مرتجع','Return'), exchange: L('استبدال','Exchange') };
   const tot = sum(data, x => x.total), manual = (a?.manual || []).filter(x => x.method === 'instapay' && x.direction === 'in');
   body.innerHTML = !data.length && !manual.length ? `<p class="muted">${L('مفيش تحويلات إنستاباي من الكاشير اليوم ده.','No InstaPay sales from the till that day.')}</p>` : `
-    <div class="table-wrap" style="max-height:60vh"><table><thead><tr><th>#</th><th>${L('الوقت','Time')}</th><th>${L('الفاتورة','Bill')}</th><th>${L('الأصناف','Items')}</th><th>${L('الكاشير','Cashier')}</th><th>${t('total')}</th></tr></thead><tbody>
-    ${data.map((x, i) => `<tr><td class="muted">${i + 1}</td><td class="num">${fmt12(new Date(x.created_at).toTimeString().slice(0, 5))}</td><td class="num">${x.bill_no ?? ''} ${kindTxt[x.kind] ? `<small class="down">${kindTxt[x.kind]}</small>` : ''}</td>
-      <td style="font-size:13px">${(x.sale_items || []).filter(it => it.name).map(it => `${esc(it.name)}${+it.qty !== 1 ? ` ×${r2(+it.qty)}` : ''}`).join('، ')}</td><td>${esc(staffName(x.staff_id))}</td><td class="num"><b>${M2(x.total)}</b></td></tr>`).join('')}
-    ${manual.map(x => `<tr><td></td><td></td><td class="muted">${L('يدوي','Manual')}</td><td>${esc(x.note || '')}</td><td></td><td class="num"><b>${M2(x.amount)}</b></td></tr>`).join('')}
-    </tbody><tfoot><tr><td colspan="5">${data.length} ${L('عملية','sales')}</td><td class="num">${M2(tot + sum(manual, x => x.amount))}</td></tr></tfoot></table></div>
+    <div class="table-wrap" style="max-height:60vh"><table><thead><tr><th>#</th><th>${L('الوقت','Time')}</th><th>${L('الفاتورة','Bill')}</th><th>${L('الأصناف','Items')}</th><th>${L('الكاشير','Cashier')}</th><th>${t('total')}</th><th></th></tr></thead><tbody>
+    ${data.map((x, i) => `<tr data-sale="${x.id}" data-amt="${+x.total}"><td class="muted">${i + 1}</td><td class="num">${fmt12(new Date(x.created_at).toTimeString().slice(0, 5))}</td><td class="num">${x.bill_no ?? ''} ${kindTxt[x.kind] ? `<small class="down">${kindTxt[x.kind]}</small>` : ''}</td>
+      <td style="font-size:13px">${(x.sale_items || []).filter(it => it.name).map(it => `${esc(it.name)}${+it.qty !== 1 ? ` ×${r2(+it.qty)}` : ''}`).join('، ')}</td><td>${esc(staffName(x.staff_id))}</td><td class="num"><b>${M2(x.total)}</b></td><td><button class="btn alt sm" data-tocash="${x.id}">${L('حوّلها كاش','Make it cash')}</button></td></tr>`).join('')}
+    ${manual.map(x => `<tr><td></td><td></td><td class="muted">${L('يدوي','Manual')}</td><td>${esc(x.note || '')}</td><td></td><td class="num"><b>${M2(x.amount)}</b></td><td></td></tr>`).join('')}
+    </tbody><tfoot><tr><td colspan="5"><span id="ilN">${data.length}</span> ${L('عملية','sales')}</td><td class="num" id="ilT" data-man="${sum(manual, x => x.amount)}">${M2(tot + sum(manual, x => x.amount))}</td><td></td></tr></tfoot></table></div>
     ${m?.insta_in != null && r2(m.insta_in) !== r2(tot) ? `<p class="muted">${L('الشيت مستخدم رقمك','The sheet uses your number')} <b>${M2(m.insta_in)}</b> ${L('بدل رقم الكاشير','instead of the till\'s')} ${M2(tot)}.</p>` : ''}`;
 }
 
@@ -630,3 +631,21 @@ function readMoneyTab(X, ws, name){
   }
   return { name, opener, lastTotal, days };
 }
+
+/* switch one sale between InstaPay and cash (wrong button on the till) */
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-tocash],[data-toinsta]'); if (!b) return;
+  const id = b.dataset.tocash || b.dataset.toinsta, pay = b.dataset.tocash ? 'cash' : 'instapay';
+  b.disabled = true;
+  const { error } = await sb.from('sales').update({ payment: pay }).eq('id', id);
+  if (error){ b.disabled = false; return toast(error.message, true); }
+  logAct('sale_payment', { sale: id, payment: pay });
+  const tr = b.closest('tr'); tr.classList.toggle('moved', pay === 'cash');
+  b.parentElement.innerHTML = pay === 'cash' ? `<span class="muted" style="font-size:12px">${L('بقت كاش','Now cash')}</span> <button class="btn alt sm" data-toinsta="${id}">${L('رجّعها','Undo')}</button>`
+    : `<button class="btn alt sm" data-tocash="${id}">${L('حوّلها كاش','Make it cash')}</button>`;
+  const rows = [...tr.parentElement.querySelectorAll('tr[data-sale]')].filter(r => !r.classList.contains('moved'));
+  const n = document.getElementById('ilN'); if (n) n.textContent = rows.length;
+  const tt = document.getElementById('ilT'); if (tt) tt.textContent = M2(sum(rows, r => +r.dataset.amt) + (+tt.dataset.man || 0));
+  toast(pay === 'cash' ? L('اتحولت كاش','Changed to cash') : L('رجعت إنستاباي','Back to InstaPay'));
+  instaList.changed?.();
+});
