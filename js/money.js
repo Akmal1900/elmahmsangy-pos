@@ -400,8 +400,13 @@ function viewMoney(el){
 async function moneySheet(box, quiet){
   if (!quiet) box.innerHTML = '…';   // quiet = redraw in place after an edit (no flash, keep scroll and cursor)
   const cfg = moneyCfg(), days = ymDays(MON.ym), today = localDate();
-  const openDay = cfg.openingDate || days[0];
-  const from = openDay < days[0] ? openDay : days[0], to = days.at(-1);
+  const ym = days[0].slice(0, 7), ops = cfg.openings || {}, to = days.at(-1);
+  // where counting starts: the latest month whose starting balance was typed, or the old starting-balance day
+  const anchors = Object.entries(ops).filter(([k, v]) => k <= ym && v != null).map(([k, v]) => ({ day: k + '-01', amt: +v, month: 1 }));
+  if (cfg.openingDate && cfg.openingDate <= to) anchors.push({ day: cfg.openingDate, amt: +cfg.opening || 0, month: 0 });
+  anchors.sort((a, b) => a.day.localeCompare(b.day) || a.month - b.month);
+  const anc = anchors.at(-1) || { day: days[0], amt: 0 };
+  const openDay = anc.day, from = openDay < days[0] ? openDay : days[0];
   const startTs = new Date(from + 'T00:00:00').toISOString(), endTs = new Date(new Date(to + 'T00:00:00').getTime() + 864e5).toISOString();
   const [sales, mdays, sp, moves] = await Promise.all([
     fetchAllRange('sales', 'created_at,total,payment', startTs, endTs),
@@ -417,12 +422,13 @@ async function moneySheet(box, quiet){
   moves.data.forEach(m => D(m.day).manual.push(m));
   const md = Object.fromEntries(mdays.data.map(r => [r.day, r]));
   // running balance from the opening day
-  let bal = +cfg.opening || 0; const rows = [];
+  let bal = anc.amt, startBal = null; const rows = [];
   for (let d = from; d <= to; d = localDate(new Date(new Date(d + 'T12:00:00').getTime() + 864e5))){
     const a = agg[d] || { insta: 0, cash: 0, nInsta: 0, auto: [], manual: [] }, m = md[d] || {};
     const instaIn = m.insta_in != null ? +m.insta_in : a.insta;
     const manIn = sum(a.manual.filter(x => x.method === 'instapay' && x.direction === 'in'), x => x.amount);
     const out = sum(a.auto, x => x.amount) + sum(a.manual.filter(x => x.method === 'instapay' && x.direction === 'out'), x => x.amount);
+    if (d === days[0]) startBal = d >= openDay ? r2(bal) : null;
     if (d >= openDay) bal += instaIn + manIn - out;
     if (d >= days[0]) rows.push({ d, a, m, instaIn, manIn, out, bal: d >= openDay ? bal : null, cashIn: m.cash_in != null ? +m.cash_in : a.cash });
   }
@@ -437,10 +443,11 @@ async function moneySheet(box, quiet){
     ${kpiRowM([[L('رصيد الإنستاباي دلوقتي','InstaPay balance now'), M2(shown.at(-1)?.bal ?? bal), 'main'], [L('دخل إنستاباي الشهر ده','InstaPay in this month'), M2(sum(shown, r => r.instaIn + r.manIn))],
       [L('اتدفع من الإنستاباي','Paid out of InstaPay'), M2(sum(shown, r => r.out))], [L('كاش المبيعات','Cash sales'), M2(sum(shown, r => r.cashIn))],
       [L('كاش لسه ما استلمتوش','Cash not collected yet'), `${M2(sum(notCollected, r => r.cashIn))} <small>(${notCollected.length} ${L('يوم','days')})</small>`]])}
-    <div class="muted" style="margin-bottom:8px">${L('رصيد البداية','Starting balance')} <b>${M2(cfg.opening)}</b> ${L('من يوم','from')} <b>${cfg.openingDate || days[0]}</b>
-      <button class="btn alt sm" id="mnOpen">${t('edit')}</button> · ${L('الأرقام الخضرا جاية من الكاشير لوحدها؛ لو غيّرت رقم بيبقى أزرق وتقدر ترجّعه بـ ↺.','Numbers come from the till by themselves; a number you change turns blue and ↺ puts the till\'s number back.')}</div>
+    <div class="muted" style="margin-bottom:8px">${L('الأرقام الخضرا جاية من الكاشير لوحدها؛ لو غيّرت رقم بيبقى أزرق وتقدر ترجّعه بـ ↺.','Numbers come from the till by themselves; a number you change turns blue and ↺ puts the till\'s number back.')}</div>
     <div class="table-wrap"><table class="money"><thead><tr><th>${L('اليوم','Day')}</th><th>${L('إنستاباي داخل','InstaPay in')}</th><th>${L('مدفوعات (إنستاباي)','Payments (InstaPay)')}</th><th>${L('رصيد الإنستاباي','InstaPay balance')}</th>
       <th>${L('كاش المبيعات','Cash sales')}</th><th>${L('استلمت الكاش؟','Cash collected?')}</th><th>${L('ملاحظات','Notes')}</th></tr></thead><tbody>
+      <tr class="open-row"><td class="dn"><b>${L('رصيد أول الشهر','Start of month')}</b></td><td colspan="2" class="muted" style="font-size:12px">${ops[ym] != null ? L('إنت كاتبه بإيدك','You typed this') : L('= آخر رصيد في الشهر اللي فات','= last month\'s closing balance')}</td>
+        <td><div class="cell"><input type="number" step="any" id="mnStart" class="${ops[ym] != null ? 'edited' : 'auto'}" value="${startBal != null ? startBal : ''}">${ops[ym] != null ? `<button class="x" id="mnStartReset" title="${L('رجّعه لآخر رصيد الشهر اللي فات','Back to last month\'s closing balance')}">↺</button>` : ''}</div></td><td colspan="3"></td></tr>
       ${rows.map(r => { const fut = r.d > today, ei = r.m.insta_in != null, ec = r.m.cash_in != null;
         return `<tr data-d="${r.d}" class="${fut ? 'fut' : ''}"><td class="dn"><b>${dayNum(r.d)}</b> <span class="muted">${dayName(r.d)}</span></td>
           <td><div class="cell"><input type="number" step="any" data-f="insta_in" class="${ei ? 'edited' : 'auto'}" value="${fut && !ei ? '' : r2(r.instaIn)}" title="${ei ? L('الكاشير: ','Till: ') + r2(r.a.insta) : ''}">${ei ? `<button class="x" data-reset="insta_in" title="${L('رجّع رقم الكاشير','Back to the till number')}">↺</button>` : ''}</div>${ei ? diffTag(r.instaIn - r.a.insta) : ''}
@@ -469,18 +476,13 @@ async function moneySheet(box, quiet){
   $$('[data-ilist]', box).forEach(b => b.onclick = () => instaList(b.dataset.ilist, agg[b.dataset.ilist], md[b.dataset.ilist]));
   $('#mnImp', box).onclick = () => importMoneyExcel(() => moneySheet(box));
   $$('[data-pay]', box).forEach(b => b.onclick = () => dayPayments(b.dataset.pay, agg[b.dataset.pay] || { auto: [], manual: [] }, () => moneySheet(box, true)));
-  $('#mnOpen', box).onclick = async () => {
-    const m = modal(`<h3>${L('رصيد الإنستاباي في البداية','InstaPay starting balance')}</h3>
-      <p class="muted">${L('اكتب الرصيد اللي كان في الإنستاباي في أول يوم، والبرنامج يكمل يحسب من بعده.','Enter what was in InstaPay on the first day; the sheet keeps counting from there.')}</p>
-      <label>${L('الرصيد','Balance')}<input id="opA" type="number" step="any" value="${cfg.opening || 0}"></label>
-      <label>${L('من يوم','On day')}<input id="opD" type="date" value="${cfg.openingDate || days[0]}"></label>
-      <div class="foot"><button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`);
-    m.el.querySelector('[data-x]').onclick = () => m.close();
-    m.el.querySelector('[data-ok]').onclick = async () => {
-      const { error } = await sb.from('settings').upsert({ key: 'money', value: { opening: +$('#opA').value || 0, openingDate: $('#opD').value || '' } });
-      if (error) return toast(error.message, true); await refreshData(); m.close(); moneySheet(box, true);
-    };
+  const saveStart = async v => {
+    const o = { ...(moneyCfg().openings || {}) }; if (v == null) delete o[ym]; else o[ym] = v;
+    const { error } = await sb.from('settings').upsert({ key: 'money', value: { ...moneyCfg(), openings: o } }); if (error) return toast(error.message, true);
+    S.settings.money = { ...(S.settings.money || {}), openings: o }; logAct('money_start', { month: ym, amount: v }); moneySheet(box, true);
   };
+  $('#mnStart', box).onchange = e => saveStart(e.target.value === '' ? null : num(e.target.value));
+  if ($('#mnStartReset', box)) $('#mnStartReset', box).onclick = () => saveStart(null);
 }
 
 const diffTag = v => { v = r2(v); return v ? `<small class="${v > 0 ? 'up' : 'down'}" title="${L('الفرق عن السيستم','Difference from the system')}">${v > 0 ? '+' : ''}${money(v)}</small>` : ''; };
@@ -567,8 +569,7 @@ function importMoneyExcel(done){
         return `<tr><td><b>${esc(x.name)}</b> <span class="muted">${x.days[0].d.slice(0, 7)}</span></td><td class="num">${x.days.filter(d => d.insta || d.pays.length).length}</td><td class="num">${x.opener != null ? M2(x.opener) : '—'}</td>
           <td class="num">${M2(sum(x.days, d => d.insta))}</td><td class="num">${M2(sum(x.days, d => sum(d.pays, p => p.amount)))}</td><td class="num">${x.lastTotal != null ? M2(x.lastTotal) : '—'}</td>
           <td class="num">${M2(ours)} ${x.lastTotal != null ? (Math.abs(ours - x.lastTotal) < 0.05 ? '<span class="up">✓</span>' : `<small class="down">${money(r2(ours - x.lastTotal))}</small>`) : ''}</td></tr>`; }).join('')}</tbody></table>
-      ${first.opener != null ? `<label class="chk" style="margin-top:10px"><input type="checkbox" id="mxOpen" ${!cfg.openingDate || cfg.openingDate >= first.days[0].d ? 'checked' : ''}> ${L('خلّي رصيد البداية','Set the starting balance to')} <b>${M2(first.opener)}</b> ${L('من يوم','from')} <b>${first.days[0].d}</b></label>` : ''}
-      <p class="muted" style="font-size:13px">${L('الأيام اللي فيها رقم في الشيت بتتكتب فوق رقم الكاشير. المدفوعات بتتحط في "مدفوعات" بالملاحظة بتاعتها. "Taken? = YES" بتعلّم "استلمت الكاش". لو استوردت نفس الشيت تاني مش هيتكرر حاجة. لو رصيد أول شهر مختلف عن آخر الشهر اللي قبله بنحط حركة فرق عشان الرصيد يطلع زي الشيت.','Days with a number replace the till\'s number. Payments go under Payments with their note. "Taken? = YES" ticks Cash collected. Importing the same sheet again repeats nothing. If a month\'s opener differs from the previous month\'s last total, a difference move is added so the balance matches the sheet.')}</p>`;
+      <p class="muted" style="font-size:13px">${L('الأيام اللي فيها رقم في الشيت بتتكتب فوق رقم الكاشير. المدفوعات بتتحط في "مدفوعات" بالملاحظة بتاعتها. "Taken? = YES" بتعلّم "استلمت الكاش". لو استوردت نفس الشيت تاني مش هيتكرر حاجة. رقم Opener بيتحط في "رصيد أول الشهر" لكل شهر.','Days with a number replace the till\'s number. Payments go under Payments with their note. "Taken? = YES" ticks Cash collected. Importing the same sheet again repeats nothing. Each month\'s Opener goes into its "Start of month" balance.')}</p>`;
     m.el.querySelector('[data-ok]').disabled = false;
   };
   m.el.querySelector('[data-ok]').onclick = async () => {
@@ -578,25 +579,18 @@ function importMoneyExcel(done){
     const del = await sb.from('money_moves').delete().eq('source', 'excel').gte('day', allDays[0]).lte('day', allDays.at(-1));
     if (del.error){ btn.disabled = false; return toast(del.error.message, true); }
     const dayRows = [], moves = [];
-    let prevTotal = null;
+    const openings = { ...(moneyCfg().openings || {}) };
     for (const x of months){
-      if (prevTotal != null && x.opener != null && Math.abs(x.opener - prevTotal) >= 0.01){
-        const diff = r2(x.opener - prevTotal);
-        moves.push({ day: x.days[0].d, method: 'instapay', direction: diff > 0 ? 'in' : 'out', amount: Math.abs(diff), note: L('فرق رصيد أول الشهر (من الشيت)','Month-start balance difference (from sheet)'), source: 'excel' });
-      }
+      if (x.opener != null) openings[x.days[0].d.slice(0, 7)] = x.opener;
       for (const d of x.days){
         const dayNote = d.pays.length ? null : d.note;
         if (d.insta || d.taken || dayNote) dayRows.push({ day: d.d, insta_in: d.insta || 0, collected: !!d.taken, ...(dayNote ? { note: dayNote } : {}), updated_at: new Date().toISOString() });
         d.pays.forEach(p => moves.push({ day: d.d, method: 'instapay', direction: p.amount < 0 ? 'in' : 'out', amount: Math.abs(p.amount), note: p.note || null, source: 'excel' }));
       }
-      prevTotal = x.lastTotal ?? prevTotal;
     }
     for (let i = 0; i < dayRows.length; i += 200){ const { error } = await sb.from('money_days').upsert(dayRows.slice(i, i + 200), { onConflict: 'day' }); if (error){ btn.disabled = false; return toast(error.message, true); } }
     if (moves.length){ const { error } = await sb.from('money_moves').insert(moves); if (error){ btn.disabled = false; return toast(error.message, true); } }
-    if (m.el.querySelector('#mxOpen')?.checked){
-      const { error } = await sb.from('settings').upsert({ key: 'money', value: { ...moneyCfg(), opening: months[0].opener, openingDate: months[0].days[0].d } }); if (error) return toast(error.message, true);
-      await refreshData();
-    }
+    { const { error } = await sb.from('settings').upsert({ key: 'money', value: { ...moneyCfg(), openings } }); if (error) return toast(error.message, true); await refreshData(); }
     logAct('money_import', { days: dayRows.length, moves: moves.length });
     out.innerHTML = `<p class="up">${t('saved')}: ${dayRows.length} ${L('يوم','days')}، ${moves.length} ${L('حركة','moves')}</p>`;
     toast(t('saved')); done(); setTimeout(() => m.close(), 900);
