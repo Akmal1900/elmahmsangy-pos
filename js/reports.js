@@ -9,8 +9,10 @@ async function diffsRange(from, to, salesIn){
   const { data: md, error } = await sb.from('money_days').select('day,insta_in,cash_in,note').gte('day', d1).lte('day', d2);
   if (error || !md) return [];
   const edited = md.filter(m => m.insta_in != null || m.cash_in != null); if (!edited.length) return [];
-  const sales = salesIn || await salesRange(from, to);
+  const [sales, cash] = await Promise.all([salesIn || salesRange(from, to), cashRange(from, to)]);
+  // "cash" here is the drawer: cash sales (after returns/exchanges) + other income − expenses, so a typed count compares like for like
   const till = {}; sales.forEach(s => { const d = localDate(new Date(s.created_at)), x = till[d] ||= { cash: 0, insta: 0 }; if (s.payment === 'instapay') x.insta += +s.total; else x.cash += +s.total; });
+  cash.forEach(c => { const d = localDate(new Date(c.created_at)), x = till[d] ||= { cash: 0, insta: 0 }; if (c.kind === 'income') x.cash += +c.amount; else if (c.kind === 'expense') x.cash -= +c.amount; });
   return edited.map(m => { const t = till[m.day] || { cash: 0, insta: 0 };
     const cashReal = m.cash_in != null ? +m.cash_in : t.cash, instaReal = m.insta_in != null ? +m.insta_in : t.insta;
     return { day: m.day, note: m.note || '', cashTill: r2(t.cash), cashReal: r2(cashReal), dCash: r2(cashReal - t.cash), instaTill: r2(t.insta), instaReal: r2(instaReal), dInsta: r2(instaReal - t.insta) }; })
@@ -378,7 +380,7 @@ async function repDiff(from, to, box){
       [L('زيادة عن السيستم','More than the system'), signed(over)], [L('ناقص عن السيستم','Less than the system'), signed(short)]])
     + `<p class="muted">${L('الأرقام دي من صفحة الإنستاباي والكاش: لما تكتب المبلغ الحقيقي بدل رقم الكاشير. موجب = الحقيقي أكتر من السيستم، سالب = ناقص.','These come from the InstaPay & cash page, when you type the real amount over the till\'s number. Plus = more than the system, minus = less.')}</p>`;
   if (!rows.length){ box.innerHTML += `<div class="empty muted">${L('مفيش فروق في الفترة دي 👍','No differences in these dates 👍')}</div>`; REP_LAST = { cols: [], rows: [] }; return; }
-  repTable(box, [{ k:'day', label:L('اليوم','Day') }, { k:'cashTill', label:L('كاش السيستم','Cash (system)'), num:1, fmt:M }, { k:'cashReal', label:L('كاش حقيقي','Cash (real)'), num:1, fmt:M },
+  repTable(box, [{ k:'day', label:L('اليوم','Day') }, { k:'cashTill', label:L('الدرج (السيستم)','Drawer (system)'), num:1, fmt:M }, { k:'cashReal', label:L('الدرج (اتعد)','Drawer (counted)'), num:1, fmt:M },
     { k:'dCash', label:L('فرق الكاش','Cash diff'), num:1, fmt:signed }, { k:'instaTill', label:L('إنستاباي السيستم','InstaPay (system)'), num:1, fmt:M },
     { k:'instaReal', label:L('إنستاباي حقيقي','InstaPay (real)'), num:1, fmt:M }, { k:'dInsta', label:L('فرق الإنستاباي','InstaPay diff'), num:1, fmt:signed },
     { k:'dAll', label:L('الفرق الكلي','Total diff'), num:1, fmt:signed }, { k:'note', label:L('ملاحظات','Notes') }], rows);

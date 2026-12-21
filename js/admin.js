@@ -74,7 +74,7 @@ async function daySummary(box, day = localDate()){
     ]);
     const sum = (f, arr = sales) => r2(arr.filter(f).reduce((a, s) => a + +s.total, 0));
     const inc = r2(cash.filter(c => c.kind === 'income').reduce((a, c) => a + +c.amount, 0)), exp = r2(cash.filter(c => c.kind === 'expense').reduce((a, c) => a + +c.amount, 0));
-    const cashTill = sum(s => s.payment === 'cash'), instaTill = sum(s => s.payment === 'instapay');
+    const cashTill = r2(sum(s => s.payment === 'cash') + inc - exp), instaTill = sum(s => s.payment === 'instapay');
     const cashIn = md && md.cash_in != null ? +md.cash_in : cashTill, instaIn = md && md.insta_in != null ? +md.insta_in : instaTill;
     const diffNote = (real, till) => real !== till ? `<div class="muted" style="font-size:12px">${L('السيستم','System')} ${money(till)} · <span class="${real > till ? 'up' : 'down'}">${real > till ? '+' : ''}${money(r2(real - till))}</span></div>` : '';
     box.innerHTML = `<h3>${L('ملخص اليوم (كل الأجهزة)','Today, all tills')} · ${day}</h3><div class="kpis">
@@ -83,7 +83,7 @@ async function daySummary(box, day = localDate()){
       <div class="kpi"><div class="k">${L('مرتجعات','Returns')}</div><div class="v num down">${money(-sum(s => s.kind === 'return'))}</div></div>
       <div class="kpi"><div class="k">${L('إنستاباي','InstaPay')}</div><div class="v num">${money(instaIn)}</div>${diffNote(instaIn, instaTill)}</div>
       <div class="kpi"><div class="k">${t('income')} / ${t('expense')}</div><div class="v num">${money(inc)} / ${money(exp)}</div></div>
-      <div class="kpi"><div class="k">${L('صافي الكاش','Net cash')}</div><div class="v num">${money(r2(cashIn + inc - exp))}</div>${diffNote(cashIn, cashTill)}</div></div>`;
+      <div class="kpi"><div class="k">${L('صافي الكاش','Net cash')}</div><div class="v num">${money(cashIn)}</div>${diffNote(cashIn, cashTill)}</div></div>`;
   } catch { box.innerHTML = `<p class="muted">${t('offline')}</p>`; }
 }
 
@@ -653,7 +653,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '42';
+const APP_VERSION = '43';
 
 function viewSettings(el){
   el.className = 'view';

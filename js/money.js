@@ -408,16 +408,19 @@ async function moneySheet(box, quiet){
   const anc = anchors.at(-1) || { day: days[0], amt: 0 };
   const openDay = anc.day, from = openDay < days[0] ? openDay : days[0];
   const startTs = new Date(from + 'T00:00:00').toISOString(), endTs = new Date(new Date(to + 'T00:00:00').getTime() + 864e5).toISOString();
-  const [sales, mdays, sp, moves] = await Promise.all([
+  const [sales, mdays, sp, moves, cashE] = await Promise.all([
     fetchAllRange('sales', 'created_at,total,payment', startTs, endTs),
     sb.from('money_days').select('*').gte('day', from).lte('day', to),
     sb.from('supplier_payments').select('id,amount,created_at,paid_on,method,supplier_id,note,purchase_id,purchases(status)').eq('method', 'instapay').gte('created_at', new Date(new Date(from + 'T00:00:00').getTime() - 864e5 * 3).toISOString()),
     sb.from('money_moves').select('*').gte('day', from).lte('day', to).order('created_at'),
+    fetchAllRange('cash_entries', 'created_at,kind,amount', startTs, endTs),
   ]).catch(e => [null]);
   if (!sales || mdays.error || sp.error || moves.error) return box.innerHTML = `<p class="muted">${t('offline')} ${esc((mdays?.error || sp?.error || moves?.error)?.message || '')}</p>`;
   const agg = {};
   const D = d => agg[d] ||= { insta: 0, cash: 0, nInsta: 0, auto: [], manual: [] };
   sales.forEach(s => { const x = D(dayOf(s.created_at)); if (s.payment === 'instapay'){ x.insta += +s.total; x.nInsta++; } else x.cash += +s.total; });
+  // the cash column is the drawer: cash sales + other income − expenses (salary advances included)
+  cashE.forEach(c => { const x = D(dayOf(c.created_at)); if (c.kind === 'income') x.cash += +c.amount; else if (c.kind === 'expense') x.cash -= +c.amount; });
   sp.data.filter(p => p.purchases?.status !== 'cancelled').forEach(p => D(p.paid_on || dayOf(p.created_at)).auto.push(p));
   moves.data.forEach(m => D(m.day).manual.push(m));
   const md = Object.fromEntries(mdays.data.map(r => [r.day, r]));
@@ -441,11 +444,11 @@ async function moneySheet(box, quiet){
   box.innerHTML = `<div class="row wrap" style="justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px">
       <h2 style="margin:0">${L('الإنستاباي والكاش','InstaPay & cash')}</h2><div class="row" style="gap:8px;align-items:center">${nav.html}<button class="btn alt sm" id="mnImp">⬆ ${L('استيراد شيت قديم','Import old sheet')}</button></div></div>
     ${kpiRowM([[L('رصيد الإنستاباي دلوقتي','InstaPay balance now'), M2(shown.at(-1)?.bal ?? bal), 'main'], [L('دخل إنستاباي الشهر ده','InstaPay in this month'), M2(sum(shown, r => r.instaIn + r.manIn))],
-      [L('اتدفع من الإنستاباي','Paid out of InstaPay'), M2(sum(shown, r => r.out))], [L('كاش المبيعات','Cash sales'), M2(sum(shown, r => r.cashIn))],
+      [L('اتدفع من الإنستاباي','Paid out of InstaPay'), M2(sum(shown, r => r.out))], [L('الكاش في الدرج','Cash in drawer'), M2(sum(shown, r => r.cashIn))],
       [L('كاش لسه ما استلمتوش','Cash not collected yet'), `${M2(sum(notCollected, r => r.cashIn))} <small>(${notCollected.length} ${L('يوم','days')})</small>`]])}
     <div class="muted" style="margin-bottom:8px">${L('الأرقام الخضرا جاية من الكاشير لوحدها؛ لو غيّرت رقم بيبقى أزرق وتقدر ترجّعه بـ ↺.','Numbers come from the till by themselves; a number you change turns blue and ↺ puts the till\'s number back.')}</div>
     <div class="table-wrap"><table class="money"><thead><tr><th>${L('اليوم','Day')}</th><th>${L('إنستاباي داخل','InstaPay in')}</th><th>${L('مدفوعات (إنستاباي)','Payments (InstaPay)')}</th><th>${L('رصيد الإنستاباي','InstaPay balance')}</th>
-      <th>${L('كاش المبيعات','Cash sales')}</th><th>${L('استلمت الكاش؟','Cash collected?')}</th><th>${L('ملاحظات','Notes')}</th></tr></thead><tbody>
+      <th>${L('الكاش في الدرج','Cash in drawer')}</th><th>${L('استلمت الكاش؟','Cash collected?')}</th><th>${L('ملاحظات','Notes')}</th></tr></thead><tbody>
       <tr class="open-row"><td class="dn"><b>${L('رصيد أول الشهر','Start of month')}</b></td><td colspan="2" class="muted" style="font-size:12px">${ops[ym] != null ? L('إنت كاتبه بإيدك','You typed this') : L('= آخر رصيد في الشهر اللي فات','= last month\'s closing balance')}</td>
         <td><div class="cell"><input type="number" step="any" id="mnStart" class="${ops[ym] != null ? 'edited' : 'auto'}" value="${startBal != null ? startBal : ''}">${ops[ym] != null ? `<button class="x" id="mnStartReset" title="${L('رجّعه لآخر رصيد الشهر اللي فات','Back to last month\'s closing balance')}">↺</button>` : ''}</div></td><td colspan="3"></td></tr>
       ${rows.map(r => { const fut = r.d > today, ei = r.m.insta_in != null, ec = r.m.cash_in != null;
