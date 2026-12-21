@@ -112,7 +112,7 @@ function viewProducts(el){
   el.innerHTML = `<div class="seg" id="ipKind" style="margin-bottom:10px"><button data-k="sell" class="${itemsTab.kind === 'sell' ? 'on' : ''}">${L('أصناف البيع','Items for sale')}</button><button data-k="sup" class="${itemsTab.kind === 'sup' ? 'on' : ''}">${L('بضاعة','Supplies')} (${nSup})</button></div>
     <div class="row" style="margin-bottom:10px"><input id="ipQ" class="grow" placeholder="${t('search')}" value="${esc(itemsTab.q)}">
     <select id="ipC" style="width:auto;${itemsTab.kind === 'sup' ? 'display:none' : ''}"><option value="all">${t('all')}</option><option value="nocost">${L('بدون تكلفة','No cost')}</option>${S.categories.map(c => `<option value="${c.id}">${esc(catName(c))}</option>`).join('')}</select>
-    <button class="btn" id="ipAdd">+ ${itemsTab.kind === 'sup' ? L('بضاعة جديدة','New supply') : L('صنف جديد','New item')}</button>${itemsTab.kind === 'sup' ? '' : `<button class="btn alt" id="ipFam">${L('جمّع أصناف','Group items')}</button><button class="btn alt" id="ipCats">${L('الأقسام','Categories')}</button><button class="btn alt" id="ipImp">${L('استيراد CSV','Import CSV')}</button>`}</div>
+    <button class="btn" id="ipAdd">+ ${itemsTab.kind === 'sup' ? L('بضاعة جديدة','New supply') : L('صنف جديد','New item')}</button>${itemsTab.kind === 'sup' ? '' : `<button class="btn alt" id="ipFam">${L('جمّع أصناف','Group items')}</button><button class="btn alt" id="ipCats">${L('الأقسام','Categories')}</button><button class="btn alt" id="ipImp">${L('استيراد','Import')}</button>`}<button class="btn alt" id="ipExp" title="${L('ينزّل كل الأصناف والبضاعة في ملف إكسل','Downloads every item and supply as an Excel file')}">⬇ ${L('تصدير (نسخة احتياطية)','Export (backup)')}</button></div>
     <div class="scroll" id="ipList"></div>`;
   $('#ipC').value = itemsTab.cat;
   const draw = () => {
@@ -165,6 +165,7 @@ function viewProducts(el){
   if ($('#ipCats')) $('#ipCats').onclick = editCategories;
   if ($('#ipFam')) $('#ipFam').onclick = () => groupItems(null, draw);
   if ($('#ipImp')) $('#ipImp').onclick = importCSV;
+  $('#ipExp').onclick = exportItems;
   draw();
 }
 
@@ -411,26 +412,62 @@ function editCategories(){
   draw();
 }
 
+/* Backup: every item, supply, size, recipe, category and supplier in one Excel file. The Items sheet can be imported back. */
+async function exportItems(){
+  const X = await loadXLSX().catch(err => toast(err.message, true)); if (!X) return;
+  await refreshData().catch(() => {});
+  const cat = id => catName(S.categories.find(c => c.id === id)) || '', sup = id => S.suppliers.find(s => s.id === id)?.name || '';
+  const nm = id => prodById(id)?.name_ar || '', optName = id => S.options.find(o => o.id === id)?.name || '';
+  const items = [...S.products].sort((a, b) => (!!a.is_ingredient - !!b.is_ingredient) || byName(a, b)).map(p => ({
+    name_ar: p.name_ar, name_en: p.name_en || '', barcode: p.barcode || '', sku: p.sku || '', category: cat(p.category_id), supplier: sup(p.supplier_id),
+    price: +p.price, cost: +p.cost, stock: +p.stock, unit: p.unit, pieces_per_carton: +p.pieces_per_carton || '', min_stock: +p.min_stock || 0,
+    track_stock: p.track_stock ? 'yes' : 'no', is_cafe: p.is_cafe ? 'yes' : 'no', is_supply: p.is_ingredient ? 'yes' : 'no', active: p.active ? 'yes' : 'no',
+    family: p.family || '', alt_name: p.alt_name || '', note: p.note || '', image_url: p.image_url || '' }));
+  const strip = (o, drop) => Object.fromEntries(Object.entries(o).filter(([k]) => !drop.includes(k)));
+  const sizes = S.options.map(o => ({ item: nm(o.product_id), ...strip(o, ['id', 'product_id']) }));
+  const recipes = S.recipes.map(r => ({ item: nm(r.product_id), size: optName(r.option_id), uses: nm(r.ingredient_id), qty: +r.qty, unit: prodById(r.ingredient_id)?.unit || '' }));
+  const cats = S.categories.map(c => strip(c, ['id'])), sups = S.suppliers.map(s => strip(s, ['id']));
+  const wb = X.utils.book_new();
+  const add = (rows, name) => { const ws = X.utils.json_to_sheet(rows.length ? rows : [{}]);
+    ws['!cols'] = Object.keys(rows[0] || {}).map(k => ({ wch: Math.min(40, Math.max(k.length, ...rows.slice(0, 300).map(r => String(r[k] ?? '').length)) + 2) }));
+    X.utils.book_append_sheet(wb, ws, name); };
+  add(items, 'Items'); add(sizes, 'Sizes'); add(recipes, 'Recipes'); add(cats, 'Categories'); add(sups, 'Suppliers');
+  X.writeFile(wb, `elmahmsangy-items-${localDate()}.xlsx`);
+  logAct('export_items', { items: items.length }); toast(`${L('اتنزّل','Downloaded')}: ${items.length} ${L('صنف','items')}`);
+}
+
 /* CSV import: works with a Nexchar item export or any sheet with name / barcode / price / cost / category columns. */
 function importCSV(){
   const m = modal(`<h3>${L('استيراد أصناف من CSV','Import items from CSV')}</h3>
     <p class="muted">${L('أعمدة مقبولة: name / name_ar, name_en, barcode, sku, category, price, cost, stock, unit, pieces_per_carton, image_url. الأصناف الموجودة بنفس الباركود أو الاسم بتتحدث.','Columns: name / name_ar, name_en, barcode, sku, category, price, cost, stock, unit, pieces_per_carton, image_url. Items with the same barcode or name are updated.')}</p>
-    <input type="file" id="imF" accept=".csv,text/csv"><div id="imOut" class="muted"></div>
+    <input type="file" id="imF" accept=".csv,text/csv,.xlsx,.xls"><div id="imOut" class="muted"></div>
     <div class="foot"><button class="btn alt" data-x>${t('close')}</button><button class="btn" data-ok disabled>${L('استيراد','Import')}</button></div>`, { wide: true });
   let rows = [];
   m.el.querySelector('[data-x]').onclick = () => m.close();
   m.el.querySelector('#imF').onchange = async e => {
-    const data = parseCSV(await e.target.files[0].text()); const head = data[0].map(h => h.trim().toLowerCase());
+    const f = e.target.files[0]; let data;
+    if (/\.xlsx?$/i.test(f.name)){
+      const X = await loadXLSX().catch(err => toast(err.message, true)); if (!X) return;
+      const wb = X.read(await f.arrayBuffer()); const ws = wb.Sheets[wb.SheetNames.find(n => /items|أصناف/i.test(n)) || wb.SheetNames[0]];
+      data = X.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' }).map(r => r.map(v => String(v ?? '')));
+    } else data = parseCSV(await f.text());
+    const head = data[0].map(h => h.trim().toLowerCase());
     const col = (...names) => head.findIndex(h => names.includes(h));
     const ix = { name: col('name_ar','name','item name','item','الاسم'), en: col('name_en','english'), bc: col('barcode','الباركود'), sku: col('sku'), cat: col('category','القسم'),
       price: col('price','retail price','السعر'), cost: col('cost','cost price','التكلفة'), stock: col('stock','quantity','qty'), unit: col('unit','sold by'), ppc: col('pieces_per_carton','carton'), img: col('image_url','image'),
-      sup: col('supplier','المورد'), min: col('min_stock','low stock'), track: col('track_stock'), cafe: col('is_cafe') };
+      sup: col('supplier','المورد'), min: col('min_stock','low stock'), track: col('track_stock'), cafe: col('is_cafe'),
+      fam: col('family','group'), alt: col('alt_name','supplier name'), note: col('note'), ing: col('is_supply','is_ingredient'), act: col('active') };
+    const yes = v => v === '1' || /true|yes|نعم/i.test(v || '');
     rows = data.slice(1).map(r => ({ name_ar: r[ix.name]?.trim(), name_en: ix.en >= 0 ? r[ix.en] : null, barcode: ix.bc >= 0 ? r[ix.bc]?.trim() || null : null, sku: ix.sku >= 0 ? r[ix.sku] : null,
       cat: ix.cat >= 0 ? r[ix.cat]?.trim() : '', price: ix.price >= 0 ? parseFloat(r[ix.price]) || 0 : 0, cost: ix.cost >= 0 ? parseFloat(r[ix.cost]) || 0 : 0,
       stock: ix.stock >= 0 ? parseFloat(r[ix.stock]) : null, unit: ix.unit >= 0 && /kg|weight|وزن|كيلو/i.test(r[ix.unit]) ? 'kg' : 'piece',
       ppc: ix.ppc >= 0 ? parseFloat(r[ix.ppc]) || 1 : null, img: ix.img >= 0 ? r[ix.img] || null : null,
       sup: ix.sup >= 0 ? r[ix.sup]?.trim() : '', min: ix.min >= 0 ? parseFloat(r[ix.min]) || 0 : null,
-      track: ix.track >= 0 ? r[ix.track] === '1' || /true|yes/i.test(r[ix.track]) : null, cafe: ix.cafe >= 0 ? r[ix.cafe] === '1' || /true|yes/i.test(r[ix.cafe]) : null })).filter(r => r.name_ar);
+      track: ix.track >= 0 ? yes(r[ix.track]) : null, cafe: ix.cafe >= 0 ? yes(r[ix.cafe]) : null,
+      fam: ix.fam >= 0 ? r[ix.fam]?.trim() || null : undefined, alt: ix.alt >= 0 ? r[ix.alt]?.trim() || null : undefined, note: ix.note >= 0 ? r[ix.note]?.trim() || null : undefined,
+      ing: ix.ing >= 0 ? yes(r[ix.ing]) : null, act: ix.act >= 0 && r[ix.act] !== '' ? yes(r[ix.act]) : null,
+      unitRaw: ix.unit >= 0 ? String(r[ix.unit] || '').trim() : '' })).filter(r => r.name_ar);
+    rows.forEach(r => { if (['piece','kg','g','l','ml','pack'].includes(r.unitRaw)) r.unit = r.unitRaw; });
     m.el.querySelector('#imOut').textContent = `${rows.length} ${L('صنف جاهز','items ready')}${ix.name < 0 ? ' — ' + L('مفيش عمود اسم!','no name column!') : ''}`;
     m.el.querySelector('[data-ok]').disabled = !rows.length;
   };
@@ -446,6 +483,8 @@ function importCSV(){
       if (r.ppc) row.pieces_per_carton = r.ppc; if (r.img) row.image_url = r.img;
       if (r.sup && sups[r.sup]) row.supplier_id = sups[r.sup]; if (r.min != null) row.min_stock = r.min;
       if (r.track != null) row.track_stock = r.track; if (r.cafe != null) row.is_cafe = r.cafe;
+      if (r.fam !== undefined) row.family = r.fam; if (r.alt !== undefined) row.alt_name = r.alt; if (r.note !== undefined) row.note = r.note;
+      if (r.ing != null) row.is_ingredient = r.ing; if (r.act != null) row.active = r.act;
       const res = ex ? await sb.from('products').update(row).eq('id', ex.id).select().single() : await sb.from('products').insert(row).select().single();
       if (res.error){ console.warn(res.error, r); continue; }
       if (r.stock != null && !isNaN(r.stock)){ const cur = ex ? +ex.stock : 0; if (r.stock !== cur) await sb.from('stock_moves').insert({ product_id: res.data.id, qty_change: r.stock - cur, reason: 'import' }); }
@@ -614,7 +653,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '39';
+const APP_VERSION = '40';
 
 function viewSettings(el){
   el.className = 'view';

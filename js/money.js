@@ -411,15 +411,15 @@ async function moneySheet(box, quiet){
   ]).catch(e => [null]);
   if (!sales || mdays.error || sp.error || moves.error) return box.innerHTML = `<p class="muted">${t('offline')} ${esc((mdays?.error || sp?.error || moves?.error)?.message || '')}</p>`;
   const agg = {};
-  const D = d => agg[d] ||= { insta: 0, cash: 0, auto: [], manual: [] };
-  sales.forEach(s => { const x = D(dayOf(s.created_at)); if (s.payment === 'instapay') x.insta += +s.total; else x.cash += +s.total; });
+  const D = d => agg[d] ||= { insta: 0, cash: 0, nInsta: 0, auto: [], manual: [] };
+  sales.forEach(s => { const x = D(dayOf(s.created_at)); if (s.payment === 'instapay'){ x.insta += +s.total; x.nInsta++; } else x.cash += +s.total; });
   sp.data.filter(p => p.purchases?.status !== 'cancelled').forEach(p => D(p.paid_on || dayOf(p.created_at)).auto.push(p));
   moves.data.forEach(m => D(m.day).manual.push(m));
   const md = Object.fromEntries(mdays.data.map(r => [r.day, r]));
   // running balance from the opening day
   let bal = +cfg.opening || 0; const rows = [];
   for (let d = from; d <= to; d = localDate(new Date(new Date(d + 'T12:00:00').getTime() + 864e5))){
-    const a = agg[d] || { insta: 0, cash: 0, auto: [], manual: [] }, m = md[d] || {};
+    const a = agg[d] || { insta: 0, cash: 0, nInsta: 0, auto: [], manual: [] }, m = md[d] || {};
     const instaIn = m.insta_in != null ? +m.insta_in : a.insta;
     const manIn = sum(a.manual.filter(x => x.method === 'instapay' && x.direction === 'in'), x => x.amount);
     const out = sum(a.auto, x => x.amount) + sum(a.manual.filter(x => x.method === 'instapay' && x.direction === 'out'), x => x.amount);
@@ -433,7 +433,7 @@ async function moneySheet(box, quiet){
   const scrollers = []; for (let n = box; n; n = n.parentElement) if (n.scrollTop) scrollers.push([n, n.scrollTop]);
   const tw = box.querySelector('.table-wrap'), twPos = tw ? [tw.scrollTop, tw.scrollLeft] : null;
   box.innerHTML = `<div class="row wrap" style="justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px">
-      <h2 style="margin:0">${L('الإنستاباي والكاش','InstaPay & cash')}</h2>${nav.html}</div>
+      <h2 style="margin:0">${L('الإنستاباي والكاش','InstaPay & cash')}</h2><div class="row" style="gap:8px;align-items:center">${nav.html}<button class="btn alt sm" id="mnImp">⬆ ${L('استيراد شيت قديم','Import old sheet')}</button></div></div>
     ${kpiRowM([[L('رصيد الإنستاباي دلوقتي','InstaPay balance now'), M2(shown.at(-1)?.bal ?? bal), 'main'], [L('دخل إنستاباي الشهر ده','InstaPay in this month'), M2(sum(shown, r => r.instaIn + r.manIn))],
       [L('اتدفع من الإنستاباي','Paid out of InstaPay'), M2(sum(shown, r => r.out))], [L('كاش المبيعات','Cash sales'), M2(sum(shown, r => r.cashIn))],
       [L('كاش لسه ما استلمتوش','Cash not collected yet'), `${M2(sum(notCollected, r => r.cashIn))} <small>(${notCollected.length} ${L('يوم','days')})</small>`]])}
@@ -444,7 +444,7 @@ async function moneySheet(box, quiet){
       ${rows.map(r => { const fut = r.d > today, ei = r.m.insta_in != null, ec = r.m.cash_in != null;
         return `<tr data-d="${r.d}" class="${fut ? 'fut' : ''}"><td class="dn"><b>${dayNum(r.d)}</b> <span class="muted">${dayName(r.d)}</span></td>
           <td><div class="cell"><input type="number" step="any" data-f="insta_in" class="${ei ? 'edited' : 'auto'}" value="${fut && !ei ? '' : r2(r.instaIn)}" title="${ei ? L('الكاشير: ','Till: ') + r2(r.a.insta) : ''}">${ei ? `<button class="x" data-reset="insta_in" title="${L('رجّع رقم الكاشير','Back to the till number')}">↺</button>` : ''}</div>${ei ? diffTag(r.instaIn - r.a.insta) : ''}
-            ${r.manIn ? `<small class="up">+${M2(r.manIn)}</small>` : ''}</td>
+            ${r.manIn ? `<small class="up">+${M2(r.manIn)}</small>` : ''}${fut ? '' : `<button class="ilist" data-ilist="${r.d}" title="${L('كل تحويلات الإنستاباي في اليوم ده','Every InstaPay sale that day')}">${r.a.nInsta || 0} ${L('عملية','sales')} ▸</button>`}</td>
           <td><button class="btn alt sm pay-btn" data-pay="${r.d}">${r.out ? M2(r.out) : '+'}</button>${r.a.auto.length + r.a.manual.length ? ` <small class="muted">${r.a.auto.length + r.a.manual.length}</small>` : ''}</td>
           <td class="num"><b>${r.bal != null && !fut ? M2(r.bal) : ''}</b></td>
           <td><div class="cell"><input type="number" step="any" data-f="cash_in" class="${ec ? 'edited' : 'auto'}" value="${fut && !ec ? '' : r2(r.cashIn)}" title="${ec ? L('الكاشير: ','Till: ') + r2(r.a.cash) : ''}">${ec ? `<button class="x" data-reset="cash_in">↺</button>` : ''}</div>${ec ? diffTag(r.cashIn - r.a.cash) : ''}</td>
@@ -466,6 +466,8 @@ async function moneySheet(box, quiet){
     if (await saveDay(d, { [f]: v })){ logAct('money_day', { day: d, [f]: v }); if (f === 'note') toast(t('saved')); else moneySheet(box, true); }
   });
   $$('[data-reset]', box).forEach(b => b.onclick = async () => { if (await saveDay(b.closest('tr').dataset.d, { [b.dataset.reset]: null })) moneySheet(box, true); });
+  $$('[data-ilist]', box).forEach(b => b.onclick = () => instaList(b.dataset.ilist, agg[b.dataset.ilist], md[b.dataset.ilist]));
+  $('#mnImp', box).onclick = () => importMoneyExcel(() => moneySheet(box));
   $$('[data-pay]', box).forEach(b => b.onclick = () => dayPayments(b.dataset.pay, agg[b.dataset.pay] || { auto: [], manual: [] }, () => moneySheet(box, true)));
   $('#mnOpen', box).onclick = async () => {
     const m = modal(`<h3>${L('رصيد الإنستاباي في البداية','InstaPay starting balance')}</h3>
@@ -520,4 +522,117 @@ function dayPayments(d, a, done){
     const { error } = await sb.from('money_moves').delete().eq('id', b.dataset.rm); if (error) return toast(error.message, true);
     a.manual = a.manual.filter(x => x.id !== b.dataset.rm); changed(); m.close(); dayPayments(d, a, done);
   });
+}
+
+
+/* Every InstaPay sale of one day, one by one */
+async function instaList(d, a, m){
+  const from = new Date(d + 'T00:00:00'), to = new Date(from.getTime() + 864e5);
+  const w = modal(`<h3>${L('تحويلات الإنستاباي يوم','InstaPay sales on')} ${d} <span class="muted" style="font-weight:400">${dayName(d)}</span></h3><div id="ilBody">…</div>
+    <div class="foot"><button class="btn" data-x>${t('close')}</button></div>`, { wide: true });
+  w.el.querySelector('[data-x]').onclick = () => w.close();
+  const { data, error } = await sb.from('sales').select('id,bill_no,created_at,kind,total,staff_id,customer_id,sale_items(name,qty,line_total)')
+    .eq('payment', 'instapay').gte('created_at', from.toISOString()).lt('created_at', to.toISOString()).order('created_at');
+  const body = w.el.querySelector('#ilBody'); if (!body) return;
+  if (error) return body.innerHTML = `<p class="muted">${esc(error.message)}</p>`;
+  const staffName = id => S.staff.find(x => x.id === id)?.name || '';
+  const kindTxt = { sale: '', return: L('مرتجع','Return'), exchange: L('استبدال','Exchange') };
+  const tot = sum(data, x => x.total), manual = (a?.manual || []).filter(x => x.method === 'instapay' && x.direction === 'in');
+  body.innerHTML = !data.length && !manual.length ? `<p class="muted">${L('مفيش تحويلات إنستاباي من الكاشير اليوم ده.','No InstaPay sales from the till that day.')}</p>` : `
+    <div class="table-wrap" style="max-height:60vh"><table><thead><tr><th>#</th><th>${L('الوقت','Time')}</th><th>${L('الفاتورة','Bill')}</th><th>${L('الأصناف','Items')}</th><th>${L('الكاشير','Cashier')}</th><th>${t('total')}</th></tr></thead><tbody>
+    ${data.map((x, i) => `<tr><td class="muted">${i + 1}</td><td class="num">${fmt12(new Date(x.created_at).toTimeString().slice(0, 5))}</td><td class="num">${x.bill_no ?? ''} ${kindTxt[x.kind] ? `<small class="down">${kindTxt[x.kind]}</small>` : ''}</td>
+      <td style="font-size:13px">${(x.sale_items || []).filter(it => it.name).map(it => `${esc(it.name)}${+it.qty !== 1 ? ` ×${r2(+it.qty)}` : ''}`).join('، ')}</td><td>${esc(staffName(x.staff_id))}</td><td class="num"><b>${M2(x.total)}</b></td></tr>`).join('')}
+    ${manual.map(x => `<tr><td></td><td></td><td class="muted">${L('يدوي','Manual')}</td><td>${esc(x.note || '')}</td><td></td><td class="num"><b>${M2(x.amount)}</b></td></tr>`).join('')}
+    </tbody><tfoot><tr><td colspan="5">${data.length} ${L('عملية','sales')}</td><td class="num">${M2(tot + sum(manual, x => x.amount))}</td></tr></tfoot></table></div>
+    ${m?.insta_in != null && r2(m.insta_in) !== r2(tot) ? `<p class="muted">${L('الشيت مستخدم رقمك','The sheet uses your number')} <b>${M2(m.insta_in)}</b> ${L('بدل رقم الكاشير','instead of the till\'s')} ${M2(tot)}.</p>` : ''}`;
+}
+
+/* Import an old InstaPay sheet (Excel / Google Sheets download): one tab per month with Date, Instapay, Payments, Total, Notes, Taken? */
+function importMoneyExcel(done){
+  const m = modal(`<h3>${L('استيراد شيت الإنستاباي القديم','Import the old InstaPay sheet')}</h3>
+    <p class="muted">${L('من جوجل شيتس: File ← Download ← Microsoft Excel (.xlsx)، وبعدين اختار الملف هنا. كل تاب شهر بيتقري لوحده.','From Google Sheets: File → Download → Microsoft Excel (.xlsx), then pick the file here. Each month tab is read.')}</p>
+    <input type="file" id="mxF" accept=".xlsx,.xls,.csv"><div id="mxOut" style="margin-top:10px"></div>
+    <div class="foot"><button class="btn alt" data-x>${t('close')}</button><button class="btn" data-ok disabled>${L('استيراد','Import')}</button></div>`, { wide: true });
+  m.el.querySelector('[data-x]').onclick = () => m.close();
+  let months = [];
+  m.el.querySelector('#mxF').onchange = async e => {
+    const out = m.el.querySelector('#mxOut'); out.textContent = '…';
+    const X = await loadXLSX().catch(err => { out.textContent = err.message; }); if (!X) return;
+    let wb; try { wb = X.read(await e.target.files[0].arrayBuffer(), { cellDates: true }); } catch (err){ return out.textContent = L('الملف ده مش مقروء','Could not read this file'); }
+    months = wb.SheetNames.map(n => readMoneyTab(X, wb.Sheets[n], n)).filter(x => x && x.days.length).sort((a, b) => a.days[0].d.localeCompare(b.days[0].d));
+    if (!months.length){ out.innerHTML = `<p class="down">${L('ملقيتش جدول فيه Date و Instapay.','No table with Date and Instapay columns found.')}</p>`; return; }
+    const cfg = moneyCfg(), first = months[0];
+    out.innerHTML = `<table><thead><tr><th>${L('الشهر','Month')}</th><th>${L('أيام','Days')}</th><th>${L('أول الشهر','Opener')}</th><th>${L('إنستاباي داخل','InstaPay in')}</th><th>${L('مدفوعات','Payments')}</th><th>${L('آخر رصيد في الشيت','Last total in sheet')}</th><th>${L('حسابنا','Our count')}</th></tr></thead><tbody>
+      ${months.map(x => { const ours = r2((x.opener ?? 0) + sum(x.days, d => d.insta) - sum(x.days, d => sum(d.pays, p => p.amount)));
+        return `<tr><td><b>${esc(x.name)}</b> <span class="muted">${x.days[0].d.slice(0, 7)}</span></td><td class="num">${x.days.filter(d => d.insta || d.pays.length).length}</td><td class="num">${x.opener != null ? M2(x.opener) : '—'}</td>
+          <td class="num">${M2(sum(x.days, d => d.insta))}</td><td class="num">${M2(sum(x.days, d => sum(d.pays, p => p.amount)))}</td><td class="num">${x.lastTotal != null ? M2(x.lastTotal) : '—'}</td>
+          <td class="num">${M2(ours)} ${x.lastTotal != null ? (Math.abs(ours - x.lastTotal) < 0.05 ? '<span class="up">✓</span>' : `<small class="down">${money(r2(ours - x.lastTotal))}</small>`) : ''}</td></tr>`; }).join('')}</tbody></table>
+      ${first.opener != null ? `<label class="chk" style="margin-top:10px"><input type="checkbox" id="mxOpen" ${!cfg.openingDate || cfg.openingDate >= first.days[0].d ? 'checked' : ''}> ${L('خلّي رصيد البداية','Set the starting balance to')} <b>${M2(first.opener)}</b> ${L('من يوم','from')} <b>${first.days[0].d}</b></label>` : ''}
+      <p class="muted" style="font-size:13px">${L('الأيام اللي فيها رقم في الشيت بتتكتب فوق رقم الكاشير. المدفوعات بتتحط في "مدفوعات" بالملاحظة بتاعتها. "Taken? = YES" بتعلّم "استلمت الكاش". لو استوردت نفس الشيت تاني مش هيتكرر حاجة. لو رصيد أول شهر مختلف عن آخر الشهر اللي قبله بنحط حركة فرق عشان الرصيد يطلع زي الشيت.','Days with a number replace the till\'s number. Payments go under Payments with their note. "Taken? = YES" ticks Cash collected. Importing the same sheet again repeats nothing. If a month\'s opener differs from the previous month\'s last total, a difference move is added so the balance matches the sheet.')}</p>`;
+    m.el.querySelector('[data-ok]').disabled = false;
+  };
+  m.el.querySelector('[data-ok]').onclick = async () => {
+    const btn = m.el.querySelector('[data-ok]'), out = m.el.querySelector('#mxOut'); btn.disabled = true;
+    const allDays = months.flatMap(x => x.days.map(d => d.d));
+    // drop what an earlier import of these days added, so nothing doubles
+    const del = await sb.from('money_moves').delete().eq('source', 'excel').gte('day', allDays[0]).lte('day', allDays.at(-1));
+    if (del.error){ btn.disabled = false; return toast(del.error.message, true); }
+    const dayRows = [], moves = [];
+    let prevTotal = null;
+    for (const x of months){
+      if (prevTotal != null && x.opener != null && Math.abs(x.opener - prevTotal) >= 0.01){
+        const diff = r2(x.opener - prevTotal);
+        moves.push({ day: x.days[0].d, method: 'instapay', direction: diff > 0 ? 'in' : 'out', amount: Math.abs(diff), note: L('فرق رصيد أول الشهر (من الشيت)','Month-start balance difference (from sheet)'), source: 'excel' });
+      }
+      for (const d of x.days){
+        const dayNote = d.pays.length ? null : d.note;
+        if (d.insta || d.taken || dayNote) dayRows.push({ day: d.d, insta_in: d.insta || 0, collected: !!d.taken, ...(dayNote ? { note: dayNote } : {}), updated_at: new Date().toISOString() });
+        d.pays.forEach(p => moves.push({ day: d.d, method: 'instapay', direction: p.amount < 0 ? 'in' : 'out', amount: Math.abs(p.amount), note: p.note || null, source: 'excel' }));
+      }
+      prevTotal = x.lastTotal ?? prevTotal;
+    }
+    for (let i = 0; i < dayRows.length; i += 200){ const { error } = await sb.from('money_days').upsert(dayRows.slice(i, i + 200), { onConflict: 'day' }); if (error){ btn.disabled = false; return toast(error.message, true); } }
+    if (moves.length){ const { error } = await sb.from('money_moves').insert(moves); if (error){ btn.disabled = false; return toast(error.message, true); } }
+    if (m.el.querySelector('#mxOpen')?.checked){
+      const { error } = await sb.from('settings').upsert({ key: 'money', value: { ...moneyCfg(), opening: months[0].opener, openingDate: months[0].days[0].d } }); if (error) return toast(error.message, true);
+      await refreshData();
+    }
+    logAct('money_import', { days: dayRows.length, moves: moves.length });
+    out.innerHTML = `<p class="up">${t('saved')}: ${dayRows.length} ${L('يوم','days')}، ${moves.length} ${L('حركة','moves')}</p>`;
+    toast(t('saved')); done(); setTimeout(() => m.close(), 900);
+  };
+}
+
+function readMoneyTab(X, ws, name){
+  if (!ws || !ws['!ref']) return null;
+  const rows = X.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
+  const low = v => String(v ?? '').trim().toLowerCase();
+  const hi = rows.findIndex(r => r && r.some(v => low(v) === 'date') && r.some(v => /insta/.test(low(v))));
+  if (hi < 0) return null;
+  const h = rows[hi].map(low), col = re => h.findIndex(v => re.test(v));
+  const c = { date: col(/^date$|التاريخ|اليوم/), insta: col(/insta/), pay: col(/payment|مدفوع/), total: col(/^total|الإجمالي|الرصيد/), note: col(/note|ملاحظ/), taken: col(/taken|استلم/) };
+  const n = v => { if (v == null || v === '') return 0; const x = typeof v === 'number' ? v : parseFloat(String(v).replace(/[^\d.\-]/g, '')); return isNaN(x) ? 0 : x; };
+  const MON = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+  const thisYear = new Date().getFullYear(), nowM = new Date().getMonth();
+  const toDay = v => {
+    if (v instanceof Date && !isNaN(v)) return localDate(new Date(v.getTime() + 12 * 36e5));
+    if (typeof v === 'number' && v > 20000 && v < 80000){ const p = X.SSF.parse_date_code(v); return `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`; }
+    const s = String(v ?? '').trim(); let mm = s.match(/^(\d{1,2})[-\s\/]([A-Za-z]{3})/);
+    if (mm && MON[mm[2].toLowerCase()] != null){ const mo = MON[mm[2].toLowerCase()]; const y = mo > nowM ? thisYear - 1 : thisYear; return `${y}-${String(mo + 1).padStart(2, '0')}-${mm[1].padStart(2, '0')}`; }
+    mm = s.match(/^(\d{4})-(\d{2})-(\d{2})/); if (mm) return mm[0];
+    return null;
+  };
+  let opener = null, lastTotal = null; const days = [];
+  for (const r of rows.slice(hi + 1)){
+    if (!r) continue;
+    const dv = r[c.date];
+    if (/open|بداية|افتتاح/i.test(String(dv ?? ''))){ opener = n(c.insta >= 0 ? r[c.insta] : null) || n(c.total >= 0 ? r[c.total] : null); if (c.total >= 0 && r[c.total] != null) lastTotal = n(r[c.total]); continue; }
+    const d = toDay(dv); if (!d) continue;
+    const insta = c.insta >= 0 ? n(r[c.insta]) : 0, pay = c.pay >= 0 ? n(r[c.pay]) : 0;
+    const note = c.note >= 0 && r[c.note] != null ? String(r[c.note]).trim() || null : null;
+    const taken = c.taken >= 0 && /yes|نعم|ايوه|أيوه|✓|true/i.test(String(r[c.taken] ?? ''));
+    if (insta || pay) if (c.total >= 0 && r[c.total] != null && r[c.total] !== '') lastTotal = n(r[c.total]);
+    days.push({ d, insta: r2(insta), pays: pay ? [{ amount: r2(pay), note }] : [], note, taken });
+  }
+  return { name, opener, lastTotal, days };
 }

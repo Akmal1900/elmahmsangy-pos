@@ -105,6 +105,11 @@ function askNumber(title, { value = '', step = 'any' } = {}){
     m.el.querySelector('[data-x]').onclick = () => m.close();
   });
 }
+let _xl; const loadXLSX = () => _xl ||= new Promise((ok, no) => {   // Excel reader/writer, loaded only when needed
+  if (window.XLSX) return ok(window.XLSX);
+  const sc = document.createElement('script'); sc.src = 'vendor/xlsx.js?v=1'; sc.onload = () => ok(window.XLSX);
+  sc.onerror = () => { _xl = null; no(new Error(L('مش قادر أحمّل قارئ الإكسل — اتأكد من النت','Could not load the Excel reader — check the internet'))); }; document.head.appendChild(sc);
+});
 function downloadFile(name, text, type = 'text/csv'){
   const blob = new Blob(['﻿' + text], { type: type + ';charset=utf-8' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
