@@ -55,7 +55,7 @@ const RI = {
 };
 
 const REPORTS = [
-  { id:'daily', g:'sales', i:'cash', t:['يومية الخزنة','Daily cash'], d:['كاش وإنستاباي ومرتجعات ومصروفات اليوم','Cash, InstaPay, returns and expenses for a day'], range:'day', run: repDaily },
+  { id:'daily', g:'sales', i:'cash', t:['يومية الخزنة','Daily cash'], d:['الكاش في الدرج والإنستاباي والمرتجعات والمصروفات — ليوم أو لأي فترة','Cash in drawer, InstaPay, returns and expenses — for a day or any period'], run: repDaily },
   { id:'summary', g:'sales', i:'summary', t:['ملخص المبيعات','Sales summary'], d:['المبيعات يوم بيوم','Sales day by day'], run: repSummary },
   { id:'items', g:'sales', i:'items', t:['مبيعات الأصناف','Item sales'], d:['كل صنف: الكمية والمبيعات والربح','Every item: quantity, sales, profit'], run: repItems },
   { id:'cats', g:'sales', i:'cats', t:['مبيعات الأقسام','Category sales'], d:['المبيعات والربح لكل قسم','Sales and profit per category'], run: repCats },
@@ -174,11 +174,29 @@ async function repDaily(from, to, box){
   const cashNet = sum(sales.filter(s => s.payment === 'cash'), s => s.total) + inc - exp + dC;
   box.innerHTML = kpiRow([
     [L('صافي الكاش في الدرج','Net cash in drawer'), M(cashNet) + (dC ? ` <small>(${L('فيه فرق','incl. difference')} ${signed(dC)})</small>` : ''), 'main'],
-    ...(dI ? [[L('فرق الإنستاباي','InstaPay difference'), signed(dI)]] : []),
-    [L('مبيعات كاش','Cash sales'), M(by('sale','cash'))], [L('مبيعات إنستاباي','InstaPay sales'), M(by('sale','instapay'))],
+    [t('instapay'), M(r2(sum(sales.filter(s => s.payment === 'instapay'), s => s.total) + dI)) + (dI ? ` <small>(${L('فيه فرق','incl. difference')} ${signed(dI)})</small>` : '')],
+    [L('مبيعات كاش','Cash sales'), M(by('sale','cash'))],
     [L('مرتجعات','Returns'), M(-by('return'))], [L('فرق استبدال','Exchange difference'), M(by('exchange'))],
     [t('income'), M(inc)], [t('expense'), M(exp)], [L('فواتير','Receipts'), sales.filter(s => s.kind === 'sale').length],
   ]) + `<p class="muted">${L(`صافي الكاش من غير الـ ${cashFloat()} الثابتين.`, `Net cash leaves out the fixed ${cashFloat()} float.`)}</p>`;
+  if (to - from > 864e5 + 1){   // more than one day: add it up day by day
+    const days = {};
+    for (let d = new Date(from); d < to; d = addDays(d, 1)) days[localDate(d)] = { day: localDate(d), receipts: 0, cashSales: 0, insta: 0, returns: 0, exch: 0, inc: 0, exp: 0, diff: 0 };
+    for (const x of sales){ const o = days[localDate(new Date(x.created_at))]; if (!o) continue;
+      if (x.payment === 'instapay') o.insta += +x.total;
+      if (x.kind === 'sale'){ o.receipts++; if (x.payment !== 'instapay') o.cashSales += +x.total; }
+      else if (x.kind === 'return') o.returns += -x.total; else o.exch += +x.total;
+      if (x.kind !== 'sale' && x.payment === 'cash') o.cashMoves = (o.cashMoves || 0) + +x.total; }
+    for (const c of cash){ const o = days[localDate(new Date(c.created_at))]; if (!o) continue; if (c.kind === 'income') o.inc += +c.amount; else if (c.kind === 'expense') o.exp += +c.amount; }
+    for (const d of diffs){ if (days[d.day]){ days[d.day].diff = d.dCash; days[d.day].insta += d.dInsta; } }
+    const rows = Object.values(days).map(o => ({ ...o, drawer: r2(o.cashSales + (o.cashMoves || 0) + o.inc - o.exp + o.diff) }));
+    const tot = { day: L('الإجمالي','Total') }; for (const k of ['receipts','cashSales','insta','returns','exch','inc','exp','diff','drawer']) tot[k] = sum(rows, r => r[k]);
+    box.insertAdjacentHTML('beforeend', `<h3>${L('يوم بيوم','Day by day')}</h3>`);
+    repTable(box, [{ k:'day', label:L('اليوم','Day') }, { k:'drawer', label:L('الكاش في الدرج','Cash in drawer'), num:1, fmt:v => `<b>${M(v)}</b>` }, { k:'insta', label:t('instapay'), num:1, fmt:M },
+      { k:'cashSales', label:L('مبيعات كاش','Cash sales'), num:1, fmt:M }, { k:'returns', label:L('مرتجعات','Returns'), num:1, fmt:M }, { k:'exch', label:L('فرق استبدال','Exchange diff.'), num:1, fmt:M },
+      { k:'inc', label:t('income'), num:1, fmt:M }, { k:'exp', label:t('expense'), num:1, fmt:M }, { k:'diff', label:L('فرق العد','Count diff.'), num:1, fmt:v => v ? signed(v) : '' },
+      { k:'receipts', label:L('فواتير','Receipts'), num:1 }], rows, { search:false, total: tot, sortBy:'day', asc:true });
+  }
   const staff = {};
   for (const s of sales){ const o = staff[s.staff_id] ||= { name: staffName(s.staff_id) || '—', receipts: 0, cash: 0, insta: 0, returns: 0 };
     if (s.kind === 'sale') o.receipts++; if (s.kind === 'return') o.returns += -s.total; else if (s.payment === 'cash') o.cash += +s.total; else o.insta += +s.total; }
