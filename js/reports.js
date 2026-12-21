@@ -178,7 +178,7 @@ async function repDaily(from, to, box){
     [L('مبيعات كاش','Cash sales'), M(by('sale','cash'))],
     [L('مرتجعات','Returns'), M(-by('return'))], [L('فرق استبدال','Exchange difference'), M(by('exchange'))],
     [t('income'), M(inc)], [t('expense'), M(exp)], [L('فواتير','Receipts'), sales.filter(s => s.kind === 'sale').length],
-  ]) + `<p class="muted">${L(`صافي الكاش من غير الـ ${cashFloat()} الثابتين.`, `Net cash leaves out the fixed ${cashFloat()} float.`)}</p>`;
+  ]);
   if (to - from > 864e5 + 1){   // more than one day: add it up day by day
     const days = {};
     for (let d = new Date(from); d < to; d = addDays(d, 1)) days[localDate(d)] = { day: localDate(d), receipts: 0, cashSales: 0, insta: 0, returns: 0, exch: 0, inc: 0, exp: 0, diff: 0 };
@@ -564,8 +564,7 @@ async function showReceipt(s, after){
 async function salesShifts(box){
   const rows = await fetchAll('shifts', '*', q => q.order('opened_at', { ascending: false }).limit(200));
   const fl = cashFloat();
-  box.innerHTML = `<p class="muted">${L(`الأرقام من غير الـ ${fl} جنيه الثابتين في الدرج.`, `Figures leave out the fixed ${fl} EGP float.`)}</p>
-    <table><thead><tr><th>${L('فتحت','Opened')}</th><th>${L('اتقفلت','Closed')}</th><th>${L('الكاشير','Cashier')}</th><th>${L('الجهاز','Till')}</th><th>${L('المفروض','Expected')}</th><th>${t('counted')}</th><th>${t('difference')}</th><th>${L('ملاحظة','Note')}</th></tr></thead><tbody>
+  box.innerHTML = `<table><thead><tr><th>${L('فتحت','Opened')}</th><th>${L('اتقفلت','Closed')}</th><th>${L('الكاشير','Cashier')}</th><th>${L('الجهاز','Till')}</th><th>${L('المفروض','Expected')}</th><th>${t('counted')}</th><th>${t('difference')}</th><th>${L('ملاحظة','Note')}</th></tr></thead><tbody>
     ${rows.map(s => { const exp = s.expected_cash != null ? +s.expected_cash - fl : null, cnt = s.counted_cash != null ? +s.counted_cash - fl : null, d = exp != null && cnt != null ? r2(cnt - exp) : null;
       return `<tr><td>${timeFmt(s.opened_at)}</td><td>${s.closed_at ? timeFmt(s.closed_at) : `<span class="tag green">${L('مفتوحة','Open')}</span>`}</td><td>${esc(staffName(s.staff_id))}</td><td>${esc(s.device || '')}</td>
         <td class="num">${exp != null ? money(exp) : ''}</td><td class="num">${cnt != null ? money(cnt) : ''}</td>

@@ -20,7 +20,6 @@ function viewShift(el){
   const x = shiftTotalsLocal(S.shift.id), fl = cashFloat();
   const cashTaken = r2(x.salesCash - x.refundsCash + x.exchangeCash + x.income - x.expense);   // cash made this shift, without the float
   el.innerHTML = `<h2>${t('shift')}: ${esc(S.shift.staff_name || S.user.name)} · ${L('من','since')} ${timeFmt(S.shift.opened_at)}</h2>
-    <p class="muted" style="margin-top:-4px">${L(`الـ ${fl} جنيه الثابتين في الدرج مش داخلين في أي حساب هنا.`, `The fixed ${fl} EGP float in the drawer is left out of everything here.`)}</p>
     <div class="kpis">
       <div class="kpi"><div class="k">${L('مبيعات كاش','Cash sales')} (${x.count})</div><div class="v num">${money(x.salesCash)}</div></div>
       <div class="kpi"><div class="k">${L('مبيعات إنستاباي','InstaPay sales')}</div><div class="v num">${money(x.salesInsta)}</div></div>
@@ -36,7 +35,7 @@ function viewShift(el){
         <input id="ceR" placeholder="${t('reason')}" list="ceDl"><datalist id="ceDl"><option value="${L('مرتب','Salary')}"><option value="${L('كهرباء','Electricity')}"><option value="${L('شاي وقهوة للمحل','Shop tea/coffee')}"><option value="${L('نقل بضاعة','Delivery fare')}"><option value="${L('أكياس','Bags')}"></datalist>
         <button class="btn" id="ceSave">${t('save')}</button></div>
       <div class="card" style="display:grid;gap:10px"><h3>${t('closeShift')}</h3>
-        <label>${L(`الكاش المعدود (من غير الـ ${fl})`, `Counted cash (without the ${fl} float)`)}<input id="clCnt" type="number" inputmode="decimal"></label><div id="clDiff" class="tot big"></div>
+        <label>${L('الكاش المعدود','Counted cash')}<input id="clCnt" type="number" inputmode="decimal"></label><div id="clDiff" class="tot big"></div>
         <label>${L('ملاحظة','Note')}<input id="clNote"></label>
         <button class="btn dark" id="clGo">${t('closeShift')}</button>
         <div class="muted" style="font-size:12.5px">${L('عند القفل بيتنزل ملف مبيعات اليوم (CSV) تلقائياً، والوردية الجديدة بتبدأ لوحدها مع أول دخول.','On close, today\'s sales file (CSV) downloads, and the next shift starts by itself at the next sign-in.')}</div></div>
@@ -653,7 +652,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '44';
+const APP_VERSION = '45';
 
 function viewSettings(el){
   el.className = 'view';
