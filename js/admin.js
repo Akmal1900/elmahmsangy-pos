@@ -411,6 +411,34 @@ function editCategories(){
   draw();
 }
 
+/* Full backup: every table in the database in one compressed file. Restored with restore-backup.py (see the POS build notes). */
+const BACKUP_TABLES = { settings:'key', categories:'id', suppliers:'id', products:'id', product_options:'id', recipes:'id', price_history:'id', staff:'id', customers:'id', offers:'id', shifts:'id', workers:'id',
+  sales:'id', sale_items:'id', stock_moves:'id', cost_layers:'id', purchases:'id', purchase_items:'id', supplier_payments:'id', supplier_returns:'id', supplier_return_items:'id', cash_entries:'id', activity_log:'id',
+  attendance:'id', monthly_costs:'id', owner_draws:'id', money_days:'day', money_moves:'id', nexchar_daily:'day', nexchar_item_sales:'day,name' };
+async function buildBackup(){
+  const tables = {};
+  for (const [tb, key] of Object.entries(BACKUP_TABLES)) tables[tb] = await fetchAll(tb, '*', q => key.split(',').reduce((a, k) => a.order(k), q));
+  return { app: 'elmahmsangy-pos', version: APP_VERSION, made_at: new Date().toISOString(), counts: Object.fromEntries(Object.entries(tables).map(([k, v]) => [k, v.length])), tables };
+}
+async function fullBackup(auto){
+  if (fullBackup.busy) return; fullBackup.busy = true;
+  try {
+    const b = await buildBackup();
+    const gz = await new Response(new Blob([JSON.stringify(b)]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+    const a = document.createElement('a'); a.href = URL.createObjectURL(gz); a.download = `elmahmsangy-backup-${localDate()}.json.gz`; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+    store.set('lastBackup', new Date().toISOString());
+    toast(L(`النسخة الاحتياطية نزلت (${b.counts.sales} فاتورة)`, `Backup downloaded (${b.counts.sales} sales)`));
+  } catch (e) { if (!auto) toast(L('النسخة الاحتياطية ما نزلتش: ','Backup failed: ') + e.message, true); }
+  finally { fullBackup.busy = false; }
+}
+// once a day, by itself, the first time the owner opens the manager on a computer
+function autoBackup(){
+  if (MODE !== 'manager' || !isOwner() || !P.autoBackup || !navigator.onLine || matchMedia('(pointer: coarse)').matches) return;
+  const last = store.get('lastBackup', null); if (last && localDate(new Date(last)) === localDate()) return;
+  setTimeout(() => S.user && fullBackup(true), 6000);
+}
+
 /* Backup: every item, supply, size, recipe, category and supplier in one Excel file. The Items sheet can be imported back. */
 async function exportItems(){
   const X = await loadXLSX().catch(err => toast(err.message, true)); if (!X) return;
@@ -512,7 +540,7 @@ function viewOffers(el){
 
   function editOffer(o){
     o = o ? JSON.parse(JSON.stringify(o)) : { name:'', kind:'percent', value:20, target_type:'category', target_ids:[], weekdays:[], active:true, bundle:[] };
-    const dt = v => v ? new Date(v).toISOString().slice(0,16) : '';
+    const dt = v => { if (!v) return ''; const d = new Date(v); return `${localDate(d)}T${d.toTimeString().slice(0, 5)}`; };   // local time, as the box expects
     const m = modal(`<h3>${o.id ? t('edit') : L('عرض جديد','New offer')}</h3>
       <label>${t('name')}<input id="oN" value="${esc(o.name)}" placeholder="${L('مثلاً: خميس المشروبات الساقعة','e.g. Thursday cold drinks')}"></label>
       <div class="grid2"><label>${L('النوع','Type')}<select id="oK">${Object.entries(kindName).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></label>
@@ -652,7 +680,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '45';
+const APP_VERSION = '46';
 
 function viewSettings(el){
   el.className = 'view';
@@ -727,6 +755,11 @@ function viewSettings(el){
       <label>${L('الفلوس الثابتة في الدرج (مش بتتحسب)','Fixed drawer float (not counted)')}<input id="seFloat" type="number" value="${cashFloat()}"></label>
       <button class="btn" id="seSave">${t('save')}</button>
       </div><div><div class="muted" style="margin-bottom:6px">${L('شكل الإيصال','Receipt preview')}</div><div class="rc-preview"><div class="rcpt paper80" id="seRcpt"></div></div></div></div></div>`);
+    const lb = store.get('lastBackup', null);
+    cards.push(`<div class="card"><h3>${setIcon('device')}${L('نسخة احتياطية كاملة','Full backup')}</h3>
+      <p class="muted">${L('كل حاجة في السيستم في ملف واحد: المبيعات والأصناف والمخزون والعمال والإنستاباي. بينزل في Downloads. خلّي نسخة على Google Drive كمان.','Everything in the system in one file: sales, items, stock, workers and InstaPay. It goes to Downloads. Keep a copy on Google Drive too.')}</p>
+      ${setRow(L('نزّل دلوقتي','Download now'), lb ? L('آخر نسخة ','Last one ') + timeFmt(lb) : L('لسه مفيش نسخة من الجهاز ده','None from this computer yet'), `<button class="btn alt sm" id="seBackup">⬇ ${L('تنزيل','Download')}</button>`)}
+      ${setRow(L('كل يوم لوحدها','Every day by itself'), L('أول ما تفتح الإدارة على الكمبيوتر','The first time you open the manager on a computer'), swP('autoBackup'))}</div>`);
     cards.push(`<div class="card"><h3>${setIcon('star')}${L('نقاط العملاء','Loyalty points')}</h3>
       ${setRow(L('جنيه لكل نقطة','EGP per point'), '', `<input id="seE" type="number" value="${loy.egp_per_point ?? 10}" style="width:100px">`)}
       ${setRow(L('قيمة النقطة (جنيه)','Point value (EGP)'), '', `<input id="seV" type="number" step="any" value="${loy.point_value_egp ?? 0.5}" style="width:100px">`)}
@@ -793,6 +826,7 @@ function viewSettings(el){
     };
     itemPicker($('#qkAdd'), { filter: p => p.active && !p.is_ingredient && !quick.includes(p.id), onPick: p => { if (quick.length >= 8) return; quick.push(p.id); saveQuick(); } });
     drawQuick();
+    $('#seBackup').onclick = async e => { e.currentTarget.disabled = true; await fullBackup(); viewSettings(el); };
     $('#seSave').onclick = async () => {
       const r = await sb.from('settings').upsert({ key:'store', value: form() });
       if (r.error) return toast(r.error.message, true); await refreshData(); logAct('settings', { store: 'receipt' }); toast(t('saved'));

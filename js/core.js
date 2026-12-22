@@ -148,7 +148,7 @@ const S = {   // app state
 /* ---------- this device's settings ---------- */
 const PREFS_DEF = { theme:'light', tile:'m', photos:true, lowBadge:false, print:'ask', paper:80, copies:1, printLogoName:true,
   payDefault:'cash', quick:[20,50,100,200], beep:true, focusAfterSale:true,
-  tapSound:true, receiptLang:'ar', printTick:false, scaleMode:'weight', saleSound:true, clock:true, h24:false, dateStyle:'long', sortItems:'default', confirmClear:true, requirePaid:false };
+  tapSound:true, receiptLang:'ar', printTick:false, scaleMode:'weight', saleSound:true, clock:true, h24:false, dateStyle:'long', autoBackup:false, sortItems:'default', confirmClear:true, requirePaid:false };
 let P = { ...PREFS_DEF, ...store.get('prefs', {}) };
 function savePrefs(){ store.set('prefs', P); applyPrefs(); }
 function applyPrefs(){
@@ -224,7 +224,7 @@ function itemPicker(input, { filter = () => true, onPick, keep = false }){
 async function syncNow(btn){
   btn && btn.classList.add('spin');
   const t0 = Date.now();
-  try { await flush(); await refreshData(); S.online = true; store.set('lastSync', new Date().toISOString());
+  try { retryFailed(); await flush(); await refreshData(); S.online = true; store.set('lastSync', new Date().toISOString());
     redrawAfterSync();
     if (Date.now() - t0 < 500) await new Promise(r => setTimeout(r, 500 - (Date.now() - t0)));
     toast(outbox.length ? L('في عمليات لسه متبعتتش','Some items are still waiting to send') : L('تمت المزامنة','Synced'), !!outbox.length);
@@ -276,9 +276,13 @@ async function refreshData(){
 
 /* ---------- offline outbox: every write goes through here ---------- */
 let outbox = store.get('outbox', []);
-/* sales that failed only because their shift was missing on the server go back in line (the shift is re-made below) */
-(() => { const bad = store.get('failed', []); const back = bad.filter(b => /shift_id_fkey/.test(b.error || ''));
-  if (back.length){ outbox = back.map(b => b.op).concat(outbox); store.set('outbox', outbox); store.set('failed', bad.filter(b => !back.includes(b))); } })();
+/* Anything the server refused is kept on this device and tried again: at every start, on Sync, and from the red note at the top. */
+const cleanOp = ({ _sh, tries, ...op }) => op;
+function retryFailed(){
+  const bad = store.get('failed', []); if (!bad.length) return 0;
+  outbox = bad.map(b => cleanOp(b.op)).concat(outbox); store.set('outbox', outbox); store.set('failed', []); return bad.length;
+}
+retryFailed();
 async function remakeShift(op){
   const r = op.args?.p || op.row || {}; const sid = r.shift_id; if (!sid) return false;
   const sh = S.shift && S.shift.id === sid ? S.shift : {};
@@ -299,15 +303,24 @@ async function flush(){
       else if (op.type === 'update') res = await sb.from(op.table).update(op.row).eq('id', op.id);
       if (res.error){
         const msg = res.error.message || '';
-        const network = /fetch|network|Failed|timeout/i.test(msg) || res.error.code === '' || res.status === 0;
+        const network = /fetch|network|Failed|timeout/i.test(msg) || res.status === 0;
         if (network){ S.online = false; break; }
+        if (res.status === 401){   // the sign-in on this device ran out: keep everything, renew it, or ask to sign in again
+          const { data, error } = await sb.auth.refreshSession().catch(e => ({ error: e }));
+          S.needLogin = !(data && data.session) && !/fetch|network|Failed|timeout/i.test(error?.message || '');
+          break;
+        }
+        if (res.status >= 500 || res.status === 429 || res.status === 408 || res.error.code === ''){   // the server is busy or down: wait and try again
+          op.tries = (op.tries || 0) + 1; store.set('outbox', outbox);
+          if (op.tries < 40) break;   // about 10 minutes; after that let the others through and keep this one aside
+        }
         if (/duplicate key/i.test(msg)){ outbox.shift(); store.set('outbox', outbox); continue; }
         if (/shift_id_fkey/.test(msg) && !op._sh){ op._sh = 1; if (await remakeShift(op)) continue; }
         console.error('Outbox op failed, kept aside', op, res.error);
         const bad = store.get('failed', []); bad.push({ op, error: msg }); store.set('failed', bad);
         outbox.shift(); store.set('outbox', outbox); toast(L('عملية لم تُحفظ: ','Not saved: ') + msg, true); continue;
       }
-      S.online = true; outbox.shift(); store.set('outbox', outbox);
+      S.online = true; S.needLogin = false; outbox.shift(); store.set('outbox', outbox);
     }
   } catch (e) { S.online = false; }
   flushing = false; updateNetPill();
@@ -317,8 +330,24 @@ window.addEventListener('online', () => { S.online = true; flush(); });
 window.addEventListener('offline', () => { S.online = false; updateNetPill(); });
 function updateNetPill(){
   const el = $('#netPill'); if (!el) return;
-  const n = outbox.length, on = S.online && navigator.onLine;
-  el.innerHTML = `<span><span class="dot ${on ? '' : 'off'}"></span>${on ? t('online') : t('offline')}${n ? ` · ${n} ${t('pending')}` : ''}</span>`;
+  const n = outbox.length, on = S.online && navigator.onLine, bad = store.get('failed', []).length;
+  el.innerHTML = `<span><span class="dot ${on ? '' : 'off'}"></span>${on ? t('online') : t('offline')}${n ? ` · ${n} ${t('pending')}` : ''}</span>`
+    + (S.needLogin ? `<button class="net-bad" data-relogin>${L('سجّل دخول تاني عشان المبيعات تتبعت','Sign in again to send the sales')}</button>` : '')
+    + (bad ? `<button class="net-bad" data-failed>${bad} ${L('ما اتحفظتش — دوس هنا','not saved — tap here')}</button>` : '');
+}
+document.addEventListener('click', e => {
+  if (e.target.closest?.('[data-relogin]')) return renderLogin(L('المبيعات محفوظة على الجهاز وهتتبعت أول ما تدخل.','The sales are safe on this device and are sent as soon as you sign in.'));
+  if (e.target.closest?.('[data-failed]')) showFailed();
+});
+/* The list of what the server refused, with the reason, and a button to try again. */
+function showFailed(){
+  const bad = store.get('failed', []);
+  const what = op => op.name === 'record_sale' ? `${op.args.p.kind === 'return' ? L('مرتجع','Return') : op.args.p.kind === 'exchange' ? L('استبدال','Exchange') : L('بيع','Sale')} · ${money(op.args.p.total)}` : op.table === 'cash_entries' ? `${t(op.row.kind)} · ${money(op.row.amount)}` : (op.table || op.name);
+  const m = modal(`<h3>${L('عمليات ما اتحفظتش على السيرفر','Not saved on the server yet')}</h3><p class="muted">${L('محفوظة على الجهاز ده. متمسحش بيانات البرنامج لحد ما تتبعت.','They are kept on this device. Do not clear the app data until they are sent.')}</p>
+    <table><thead><tr><th>${L('الوقت','Time')}</th><th>${L('العملية','What')}</th><th>${t('reason')}</th></tr></thead><tbody>${bad.map(b => `<tr><td>${timeFmt(b.op.args?.p?.created_at || b.op.row?.created_at || b.op.at)}</td><td>${esc(what(b.op))}</td><td class="muted" dir="ltr">${esc(b.error)}</td></tr>`).join('')}</tbody></table>
+    <div class="foot"><button class="btn alt" data-x>${t('close')}</button><button class="btn" data-ok>${L('جرّب تاني','Try again')}</button></div>`, { wide: true });
+  m.el.querySelector('[data-x]').onclick = () => m.close();
+  m.el.querySelector('[data-ok]').onclick = async () => { m.close(); retryFailed(); await flush(); updateNetPill(); const left = store.get('failed', []).length; toast(left ? `${left} ${L('لسه ما اتحفظتش','still not saved')}` : t('saved'), !!left); };
 }
 
 /* The drawer always keeps the same float (1000 EGP). A shift opens by itself with it; nobody types it. */
@@ -365,19 +394,19 @@ function renderLogin(msg){
 // After sign-in: find this person's staff record and check they may use this app.
 async function startSession(session){
   const me = S.staff.find(s => s.auth_id === session.user.id);
-  if (!me || !me.active){ await sb.auth.signOut(); return renderLogin(L('الحساب ده مش مربوط بموظف شغال.','This login is not an active staff member.')); }
-  if (MODE === 'manager' && me.role !== 'owner'){ await sb.auth.signOut(); return renderLogin(L('الإدارة للمالك بس. الكاشير يستخدم برنامج الكاشير.','Manager is for the owner only. Cashiers use the till app.')); }
+  if (!me || !me.active){ await sb.auth.signOut({ scope: 'local' }); return renderLogin(L('الحساب ده مش مربوط بموظف شغال.','This login is not an active staff member.')); }
+  if (MODE === 'manager' && me.role !== 'owner'){ await sb.auth.signOut({ scope: 'local' }); return renderLogin(L('الإدارة للمالك بس. الكاشير يستخدم برنامج الكاشير.','Manager is for the owner only. Cashiers use the till app.')); }
   S.user = { id: me.id, name: me.name, role: me.role };
   logAct('login', { app: MODE });
   if (MODE === 'till') ensureShift();
   renderShell();
 }
 async function signOutNow(){
-  if (outbox.length){ await flush(); if (outbox.length) return toast(L('في عمليات لسه متبعتتش — استنى الإنترنت قبل الخروج','Unsent sales — wait for the internet before signing out'), true); }
+  if (outbox.length){ await flush(); if (S.needLogin) return renderLogin(L('المبيعات محفوظة على الجهاز وهتتبعت أول ما تدخل.','The sales are safe on this device and are sent as soon as you sign in.')); if (outbox.length) return toast(L('في عمليات لسه متبعتتش — استنى الإنترنت قبل الخروج','Unsent sales — wait for the internet before signing out'), true); }
   if (MODE === 'till' && S.shift) closeShiftQuietly();
   logAct('logout', { app: MODE }); await flush();
   if (MODE === 'till' && store.get('lastExport') !== localDate()) exportDaySales(localDate()).then(() => store.set('lastExport', localDate())).catch(() => {});
-  await sb.auth.signOut(); S.user = null; renderLogin();
+  await sb.auth.signOut({ scope: 'local' }); S.user = null; renderLogin();   // this device only: other tills on the same login stay signed in
 }
 
 // Esc closes the top window wherever the cursor is

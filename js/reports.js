@@ -18,6 +18,15 @@ async function diffsRange(from, to, salesIn){
     return { day: m.day, note: m.note || '', cashTill: r2(t.cash), cashReal: r2(cashReal), dCash: r2(cashReal - t.cash), instaTill: r2(t.insta), instaReal: r2(instaReal), dInsta: r2(instaReal - t.insta) }; })
     .map(x => ({ ...x, dAll: r2(x.dCash + x.dInsta) })).filter(x => x.dCash || x.dInsta).sort((a, b) => a.day < b.day ? -1 : 1);
 }
+/* First day this system sold anything. InstaPay numbers imported for days before it are only for the balance: not a till difference, not profit. */
+async function firstSaleDay(){
+  if (firstSaleDay.v) return firstSaleDay.v;
+  const { data, error } = await sb.from('sales').select('created_at').order('created_at').limit(1);
+  if (error) throw error;
+  if (!data.length) return '9999-12-31';
+  return firstSaleDay.v = localDate(new Date(data[0].created_at));
+}
+async function realDiffs(from, to){ const d0 = await firstSaleDay(); return (await diffsRange(from, to)).filter(x => x.day >= d0); }
 const signed = v => `<span class="num ${v > 0 ? 'up' : v < 0 ? 'down' : ''}">${v > 0 ? '+' : ''}${money(v)}</span>`;
 
 async function itemsRange(from, to){
@@ -372,7 +381,7 @@ async function plCalc(from, to){
   const [items, cash, waste, pay, fixed] = await Promise.all([itemsRange(from, to), cashRange(from, to), movesRange(from, to, 'waste'),
     typeof payrollRange === 'function' ? payrollRange(d1, d2).catch(() => []) : [], typeof monthlyCostsRange === 'function' ? monthlyCostsRange(d1, d2).catch(() => 0) : 0]);
   const salaries = sum(pay, p => p.earned);
-  const diffs = await diffsRange(from, to).catch(() => []), dAll = sum(diffs, x => x.dAll);
+  const diffs = await realDiffs(from, to).catch(() => []), dAll = sum(diffs, x => x.dAll);
   const salesV = sum(items, i => i.line_total), cogs = sum(items, i => +i.qty * +i.unit_cost);
   // a worker's advance (سلفة) leaves the drawer but is part of his salary, which is already counted below
   const exp = sum(cash.filter(c => c.kind === 'expense' && !c.worker_id), c => c.amount), inc = sum(cash.filter(c => c.kind === 'income'), c => c.amount);
@@ -392,7 +401,7 @@ async function repPL(from, to, box){
   REP_LAST = { cols: [{ k:'k', label:'line' }, { k:'v', label:'amount' }], rows: lines.map(([k, v]) => ({ k, v: r2(v) })) };
 }
 async function repDiff(from, to, box){
-  const rows = await diffsRange(from, to);
+  const rows = await realDiffs(from, to);
   const over = sum(rows.filter(x => x.dAll > 0), x => x.dAll), short = sum(rows.filter(x => x.dAll < 0), x => x.dAll);
   box.innerHTML = kpiRow([[L('صافي الفرق','Net difference'), signed(r2(over + short)), 'main'], [L('أيام فيها فرق','Days with a difference'), rows.length],
       [L('زيادة عن السيستم','More than the system'), signed(over)], [L('ناقص عن السيستم','Less than the system'), signed(short)]])

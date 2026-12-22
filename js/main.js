@@ -85,7 +85,7 @@ async function boot(){
   if (!session) return renderLogin(navigator.onLine ? '' : L('مفيش إنترنت — أول تسجيل دخول محتاج نت.','No internet — the first sign-in needs internet.'));
   try { if (!navigator.onLine) throw new Error('offline'); await withTimeout(refreshData(), 8000); S.online = true; }
   catch (e) { S.online = false; if (!S.staff.length) return renderLogin(L('مفيش اتصال بقاعدة البيانات: ','Cannot reach the database: ') + e.message); }
-  await startSession(session); updateNetPill(); flush();
+  await startSession(session); updateNetPill(); flush(); autoBackup();
 }
 // Refresh items, prices and offers every 2 minutes so both tills stay the same.
 setInterval(() => { if (S.user && navigator.onLine) refreshData().then(() => { if (current === 'sell' && $('#tiles')) drawTiles(); updateNetPill(); }).catch(() => {}); }, 120000);
