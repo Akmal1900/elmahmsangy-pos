@@ -105,11 +105,21 @@ function viewReports(el){
   el.innerHTML = `<div class="rep-hub"><div id="todayStrip" class="kpis">…</div>
     ${GROUPS().map(([g, name]) => `<section class="rep-group"><h3>${name}</h3><div class="rep-cards">
       ${REPORTS.filter(r => r.g === g).map(r => `<button class="rep-card" data-r="${r.id}">${ri(r.i)}<b>${L(...r.t)}</b><span>${L(...r.d)}</span></button>`).join('')}
-    </div></section>`).join('')}</div>`;
+    </div></section>`).join('')}</div><div class="now-boxes" id="nowBoxes"></div>`;
+  nowBoxes($('#nowBoxes'));
   $$('[data-r]', el).forEach(b => b.onclick = () => { repState.open = b.dataset.r; repState.preset = REPORTS.find(r => r.id === b.dataset.r).range === 'day' ? 'today' : repState.preset; viewReports(el); });
   todayStrip($('#todayStrip'));
 }
 
+// bottom right: how much cash and InstaPay we have right now
+async function nowBoxes(box){
+  try {
+    const x = await moneyNow(); if (!box.isConnected) return;
+    box.innerHTML = `<button class="now-box"><span>${L('الكاش معانا دلوقتي','Cash we have now')}</span><b class="num">${money(x.cash)}</b><small>${x.days ? `${L('أيام لسه ما استلمتهاش','Days not collected')}: ${x.days}` : L('استلمت كله','All collected')}</small></button>
+      <button class="now-box"><span>${L('الإنستاباي معانا دلوقتي','InstaPay we have now')}</span><b class="num">${money(x.insta)}</b><small>${L('الرصيد','balance')}</small></button>`;
+    box.querySelectorAll('button').forEach(b => b.onclick = () => { MON.ym = localDate().slice(0, 7); go('money'); });
+  } catch { box.innerHTML = ''; }
+}
 async function todayStrip(box){
   try {
     const now = new Date(), t0 = startOfDay(now);

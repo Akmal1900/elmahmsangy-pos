@@ -397,9 +397,9 @@ function viewMoney(el){
   moneySheet($('#mnBody', el));
 }
 
-async function moneySheet(box, quiet){
-  if (!quiet) box.innerHTML = '…';   // quiet = redraw in place after an edit (no flash, keep scroll and cursor)
-  const cfg = moneyCfg(), days = ymDays(MON.ym), today = localDate();
+/* One month of InstaPay and drawer cash, day by day. The sheet and the "now" boxes both use it, so they always agree. */
+async function moneyData(month){
+  const cfg = moneyCfg(), days = ymDays(month);
   const ym = days[0].slice(0, 7), ops = cfg.openings || {}, to = days.at(-1);
   // where counting starts: the latest month whose starting balance was typed, or the old starting-balance day
   const anchors = Object.entries(ops).filter(([k, v]) => k <= ym && v != null).map(([k, v]) => ({ day: k + '-01', amt: +v, month: 1 }));
@@ -415,7 +415,7 @@ async function moneySheet(box, quiet){
     sb.from('money_moves').select('*').gte('day', from).lte('day', to).order('created_at'),
     fetchAllRange('cash_entries', 'created_at,kind,amount', startTs, endTs),
   ]).catch(e => [null]);
-  if (!sales || mdays.error || sp.error || moves.error) return box.innerHTML = `<p class="muted">${t('offline')} ${esc((mdays?.error || sp?.error || moves?.error)?.message || '')}</p>`;
+  if (!sales || mdays.error || sp.error || moves.error) throw new Error((mdays?.error || sp?.error || moves?.error)?.message || '');
   const agg = {};
   const D = d => agg[d] ||= { insta: 0, cash: 0, nInsta: 0, auto: [], manual: [] };
   sales.forEach(s => { const x = D(dayOf(s.created_at)); if (s.payment === 'instapay'){ x.insta += +s.total; x.nInsta++; } else x.cash += +s.total; });
@@ -435,6 +435,19 @@ async function moneySheet(box, quiet){
     if (d >= openDay) bal += instaIn + manIn - out;
     if (d >= days[0]) rows.push({ d, a, m, instaIn, manIn, out, bal: d >= openDay ? bal : null, cashIn: m.cash_in != null ? +m.cash_in : a.cash });
   }
+  return { days, ym, ops, agg, md, rows, startBal, bal };
+}
+/* What we have right now: the InstaPay balance, and drawer cash of days not ticked as collected (this month and last). */
+async function moneyNow(){
+  const today = localDate(), ym = today.slice(0, 7), prev = localDate(new Date(+ym.slice(0, 4), +ym.slice(5) - 2, 1)).slice(0, 7), d0 = await firstSaleDay();
+  const now = await moneyData(ym), before = d0.slice(0, 7) <= prev ? (await moneyData(prev)).rows : [];
+  const open = before.concat(now.rows).filter(r => r.d >= d0 && r.d <= today && !r.m.collected && r.cashIn);
+  return { insta: r2(now.rows.filter(r => r.d <= today).at(-1)?.bal ?? now.bal), cash: r2(sum(open, r => r.cashIn)), days: open.length };
+}
+async function moneySheet(box, quiet){
+  if (!quiet) box.innerHTML = '…';   // quiet = redraw in place after an edit (no flash, keep scroll and cursor)
+  let data; try { data = await moneyData(MON.ym); } catch (e) { return box.innerHTML = `<p class="muted">${t('offline')} ${esc(e.message)}</p>`; }
+  const { days, ym, ops, agg, md, rows, startBal, bal } = data, today = localDate();
   const shown = rows.filter(r => r.d <= today);
   const notCollected = shown.filter(r => !r.m.collected && r.cashIn);
   const nav = monthNav(() => moneySheet(box));
