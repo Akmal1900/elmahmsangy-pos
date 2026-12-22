@@ -396,3 +396,7 @@ input.tpick{cursor:pointer;direction:ltr;text-align:center;min-width:90px}
 .money tr.open-row td{background:var(--blue2)}
 .money tr.moved td,tr.moved td{opacity:.55;text-decoration:line-through}tr.moved td:last-child{opacity:1;text-decoration:none}
 .net-bad{border:0;border-radius:6px;background:#d93025;color:#fff;font-size:12px;font-weight:600;padding:3px 8px;margin-top:2px;cursor:pointer}
+.now-boxes{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:14px}
+@media (min-width:1300px) and (min-height:760px){html[dir=ltr] .now-boxes{position:fixed;right:14px;bottom:14px;margin:0;z-index:5}}
+.now-box{display:grid;gap:1px;text-align:start;min-width:150px;padding:8px 12px;background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.18);color:inherit;cursor:pointer;font:inherit}
+.now-box span{font-size:12px;color:var(--muted)}.now-box b{font-size:18px}.now-box small{font-size:11px;color:var(--muted)}
