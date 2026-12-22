@@ -395,3 +395,4 @@ input.tpick{cursor:pointer;direction:ltr;text-align:center;min-width:90px}
 .ilist:hover{text-decoration:underline}
 .money tr.open-row td{background:var(--blue2)}
 .money tr.moved td,tr.moved td{opacity:.55;text-decoration:line-through}tr.moved td:last-child{opacity:1;text-decoration:none}
+.net-bad{border:0;border-radius:6px;background:#d93025;color:#fff;font-size:12px;font-weight:600;padding:3px 8px;margin-top:2px;cursor:pointer}
