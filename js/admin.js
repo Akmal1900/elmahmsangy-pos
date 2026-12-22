@@ -109,14 +109,15 @@ function viewProducts(el){
   if (!isOwner()) { el.innerHTML = `<p>${t('notAllowed')}</p>`; return; }
   const nSup = S.products.filter(p => p.is_ingredient).length;
   el.innerHTML = `<div class="seg" id="ipKind" style="margin-bottom:10px"><button data-k="sell" class="${itemsTab.kind === 'sell' ? 'on' : ''}">${L('أصناف البيع','Items for sale')}</button><button data-k="sup" class="${itemsTab.kind === 'sup' ? 'on' : ''}">${L('بضاعة','Supplies')} (${nSup})</button></div>
-    <div class="row" style="margin-bottom:10px"><input id="ipQ" class="grow" placeholder="${t('search')}" value="${esc(itemsTab.q)}">
+    <div class="row" style="margin-bottom:10px"><input id="ipQ" class="grow" placeholder="${L('ابحث بالاسم أو المورد أو امسح الباركود…','Search by name, supplier or barcode…')}" value="${esc(itemsTab.q)}">
     <select id="ipC" style="width:auto;${itemsTab.kind === 'sup' ? 'display:none' : ''}"><option value="all">${t('all')}</option><option value="nocost">${L('بدون تكلفة','No cost')}</option><option value="nosup">${L('بدون مورد','No supplier')}</option>${S.categories.map(c => `<option value="${c.id}">${esc(catName(c))}</option>`).join('')}</select>
     <button class="btn" id="ipAdd">+ ${itemsTab.kind === 'sup' ? L('بضاعة جديدة','New supply') : L('صنف جديد','New item')}</button>${itemsTab.kind === 'sup' ? '' : `<button class="btn alt" id="ipFam">${L('جمّع أصناف','Group items')}</button><button class="btn alt" id="ipCats">${L('الأقسام','Categories')}</button><button class="btn alt" id="ipImp">${L('استيراد','Import')}</button>`}<button class="btn alt" id="ipExp" title="${L('ينزّل كل الأصناف والبضاعة في ملف إكسل','Downloads every item and supply as an Excel file')}">⬇ ${L('تصدير (نسخة احتياطية)','Export (backup)')}</button></div>
     <div class="scroll" id="ipList"></div>`;
   $('#ipC').value = itemsTab.cat;
   const draw = () => {
     const nq = norm(itemsTab.q);
-    const list = S.products.filter(p => (!nq || norm(p.name_ar).includes(nq) || norm(p.name_en).includes(nq) || norm(p.alt_name).includes(nq) || (p.barcode || '').includes(nq))
+    const supHit = new Set(nq ? S.suppliers.filter(s => norm(s.name).includes(nq)).map(s => s.id) : []);   // typing a supplier's name shows his items
+    const list = S.products.filter(p => (!nq || norm(p.name_ar).includes(nq) || norm(p.name_en).includes(nq) || norm(p.alt_name).includes(nq) || (p.barcode || '').includes(nq) || supHit.has(p.supplier_id))
       && (itemsTab.kind === 'sup' ? p.is_ingredient : !p.is_ingredient)
       && (itemsTab.kind === 'sup' || itemsTab.cat === 'all' || (itemsTab.cat === 'nocost' ? !(+p.cost) && !p.is_cafe : itemsTab.cat === 'nosup' ? !p.supplier_id && p.track_stock : p.category_id === itemsTab.cat))).sort(byName);
     if (itemsTab.kind === 'sup'){
@@ -680,7 +681,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '48';
+const APP_VERSION = '49';
 
 function viewSettings(el){
   el.className = 'view';
