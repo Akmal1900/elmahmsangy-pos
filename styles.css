@@ -210,7 +210,12 @@ tr.click{cursor:pointer} tr.click:hover{background:var(--hover)}
   body{overflow:visible;background:#fff}
   #app,#modalRoot,#toast{display:none!important}
   .receipt{display:block}
-  .receipt .rcpt{box-shadow:none}
+  html,body{margin:0;padding:0;height:auto}
+  /* pinned to the left edge of the paper: a receipt printer set to A4 only prints the left 72 mm, and Arabic pages start from the right */
+  html,body,#receipt{direction:ltr!important}
+  #receipt{margin:0;padding:0;text-align:left}
+  .receipt .rcpt{box-shadow:none;margin:0;padding:3mm 2mm 6mm 5mm;text-align:start}
+  .receipt .rcpt.paper58{padding:3mm 1mm 6mm 5mm}
 }
 
 @media (max-width:860px){
