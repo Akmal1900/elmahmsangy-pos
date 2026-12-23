@@ -681,7 +681,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '50';
+const APP_VERSION = '51';
 
 function viewSettings(el){
   el.className = 'view';
@@ -697,7 +697,7 @@ function viewSettings(el){
       + setRow(L('ترتيب الأصناف','Sort items'), '', segP('sortItems', [['default', L('زي ما هي','As set')], ['name', L('بالاسم','Name')], ['priceUp', L('الأرخص','Cheapest')], ['priceDown', L('الأغلى','Priciest')]])) : ''}
   </div>`);
   cards.push(`<div class="card"><h3>${setIcon('clock')}${L('التاريخ والوقت','Date & time')}</h3>
-    ${setRow(L('ساعة فوق','Clock on top'), '', swP('clock'))}
+    ${till ? '' : setRow(L('ساعة فوق','Clock on top'), '', swP('clock'))}
     ${setRow(L('نظام الساعة','Clock style'), fmtTime(new Date()), segP('h24', [[false, L('12 ساعة','12-hour')], [true, L('24 ساعة','24-hour')]]))}
     ${setRow(L('شكل التاريخ','Date style'), fmtDate(new Date()), segP('dateStyle', [['long', L('طويل','Long')], ['short', L('أرقام','Numbers')]]))}
   </div>`);

@@ -58,12 +58,13 @@ function renderShell(name = current){
   $('#app').innerHTML = `<div class="shell"><div class="topbar">
     ${allowed.map(k => `<button class="tool ${k === name ? 'on' : ''}" data-v="${k}">${svgIcon(k)}<span>${t(k)}</span></button>`).join('')}
     <button class="tool" id="syncBtn" title="${L('مزامنة','Sync')}">${svgIcon('sync')}<span>${L('مزامنة','Sync')}</span></button>
-    <span class="sp"></span>${MODE === 'till' ? quickBar() : ''}<span class="sp"></span><div class="status">${P.clock ? `<b id="clock" class="num" style="color:var(--ink);font-size:13px"></b>` : ''}<b style="color:var(--ink)">${MODE === 'till' ? L('الكاشير','Till') : L('الإدارة','Manager')}</b><span id="netPill"></span><span>${esc(S.user.name)}${S.device ? ' · ' + esc(S.device) : ''}</span></div>
-    <button class="tool end" id="lockBtn">${svgIcon('lock')}<span>${t('lock')}</span></button></div>
+    ${MODE === 'till' ? `<div id="qkSlot">${quickBar()}</div><div class="status till" id="netPill"></div>`   /* the till keeps the bar for selling: a note appears here only when something is wrong; sign out is in Settings */
+      : `<span class="sp"></span><div class="status">${P.clock ? `<b id="clock" class="num" style="color:var(--ink);font-size:13px"></b>` : ''}<b style="color:var(--ink)">${MODE === 'till' ? L('الكاشير','Till') : L('الإدارة','Manager')}</b><span id="netPill"></span><span>${esc(S.user.name)}${S.device ? ' · ' + esc(S.device) : ''}</span></div>
+    <button class="tool end" id="lockBtn">${svgIcon('lock')}<span>${t('lock')}</span></button>`}</div>
     <div id="view" class="view"></div></div>`;
   $$('.tool[data-v]').forEach(b => b.onclick = () => go(b.dataset.v));
   $$('[data-quick]').forEach(b => b.onclick = () => { if (current !== 'sell') go('sell'); const p = prodById(b.dataset.quick); if (p){ sound('tap'); pickProduct(p); } });
-  $('#lockBtn').onclick = signOutNow;
+  if ($('#lockBtn')) $('#lockBtn').onclick = signOutNow;
   $('#syncBtn').onclick = e => syncNow(e.currentTarget);
   updateNetPill(); tickClock();
   VIEWS[name].fn($('#view'));

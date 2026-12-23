@@ -236,8 +236,7 @@ function redrawAfterSync(){
   if (typeof current === 'undefined' || !S.user) return;
   const v = $('#view'); if (!v) return;
   if (MODE === 'till' && typeof quickBar === 'function'){ // quick buttons may have changed in the manager
-    const old = $('.quickbar'), html = quickBar();
-    if (old) old.outerHTML = html || ''; else if (html) $('.topbar .sp')?.insertAdjacentHTML('afterend', html + '<span class="sp"></span>');
+    const slot = $('#qkSlot'); if (slot) slot.innerHTML = quickBar();
     $$('[data-quick]').forEach(b => b.onclick = () => { if (current !== 'sell') go('sell'); const p = prodById(b.dataset.quick); if (p){ sound('tap'); pickProduct(p); } });
   }
   if (['sell', 'returns', 'exchange'].includes(current)){
@@ -331,7 +330,8 @@ window.addEventListener('offline', () => { S.online = false; updateNetPill(); })
 function updateNetPill(){
   const el = $('#netPill'); if (!el) return;
   const n = outbox.length, on = S.online && navigator.onLine, bad = store.get('failed', []).length;
-  el.innerHTML = `<span><span class="dot ${on ? '' : 'off'}"></span>${on ? t('online') : t('offline')}${n ? ` · ${n} ${t('pending')}` : ''}</span>`
+  const quiet = MODE === 'till' && on && !(outbox[0] && outbox[0].tries);   // the till shows the connection only when it is off or a sale is waiting
+  el.innerHTML = (quiet ? '' : `<span><span class="dot ${on ? '' : 'off'}"></span>${on ? t('online') : t('offline')}${n ? ` · ${n} ${t('pending')}` : ''}</span>`)
     + (S.needLogin ? `<button class="net-bad" data-relogin>${L('سجّل دخول تاني عشان المبيعات تتبعت','Sign in again to send the sales')}</button>` : '')
     + (bad ? `<button class="net-bad" data-failed>${bad} ${L('ما اتحفظتش — دوس هنا','not saved — tap here')}</button>` : '');
 }
