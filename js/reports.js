@@ -27,6 +27,7 @@ async function firstSaleDay(){
   return firstSaleDay.v = localDate(new Date(data[0].created_at));
 }
 async function realDiffs(from, to){ const d0 = await firstSaleDay(); return (await diffsRange(from, to)).filter(x => x.day >= d0); }
+const hour12 = h => `${h % 12 || 12} ${h < 12 ? L('ص','am') : L('م','pm')}`;
 const signed = v => `<span class="num ${v > 0 ? 'up' : v < 0 ? 'down' : ''}">${v > 0 ? '+' : ''}${money(v)}</span>`;
 
 async function itemsRange(from, to){
@@ -300,7 +301,7 @@ async function repTime(from, to, box){
   const nDays = {}; for (let d = new Date(from); d < to; d = addDays(d, 1)) nDays[d.getDay()] = (nDays[d.getDay()] || 0) + 1;
   const totalDays = Math.max(1, Math.round((to - from) / 864e5));
   const byDay = names.map((k, i) => ({ k, v: r2(sum(sales.filter(s => new Date(s.created_at).getDay() === i), s => s.total) / (nDays[i] || 1)), n: sales.filter(s => new Date(s.created_at).getDay() === i).length }));
-  const byHour = Array.from({ length: 24 }, (_, h) => ({ k: `${h}:00`, v: r2(sum(sales.filter(s => new Date(s.created_at).getHours() === h), s => s.total) / totalDays), n: sales.filter(s => new Date(s.created_at).getHours() === h).length })).filter(r => r.n);
+  const byHour = Array.from({ length: 24 }, (_, h) => ({ k: hour12(h), v: r2(sum(sales.filter(s => new Date(s.created_at).getHours() === h), s => s.total) / totalDays), n: sales.filter(s => new Date(s.created_at).getHours() === h).length })).filter(r => r.n);
   const bd = [...byDay].sort((a, b) => b.v - a.v)[0], bh = [...byHour].sort((a, b) => b.v - a.v)[0];
   box.innerHTML = kpiRow([[L('أحسن يوم','Best day'), bd && bd.v ? bd.k : '—', 'main'], [L('أحسن ساعة','Best hour'), bh ? bh.k : '—']])
     + `<div class="grid2"><div class="section"><h3>${L('متوسط المبيعات لكل يوم','Average sales per weekday')}</h3>${bars(byDay)}</div><div class="section"><h3>${L('متوسط المبيعات لكل ساعة','Average sales per hour')}</h3>${bars(byHour)}</div></div>`;
@@ -533,7 +534,7 @@ async function salesReceipts(box){
       return salesTab.kind === 'all' ? q : q.eq('kind', salesTab.kind);
     });
     $('#sdList').innerHTML = rows.length ? `<table><thead><tr><th>#</th><th>${L('الوقت','Time')}</th><th>${L('النوع','Type')}</th><th>${L('الكاشير','Cashier')}</th><th>${L('الجهاز','Till')}</th><th>${L('الدفع','Payment')}</th><th>${t('discount')}</th><th>${t('total')}</th><th></th></tr></thead><tbody>
-      ${rows.map(s => `<tr class="click" data-s="${s.id}"><td class="num">${s.bill_no}</td><td>${new Date(s.created_at).toLocaleTimeString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { hour:'2-digit', minute:'2-digit' })}</td>
+      ${rows.map(s => `<tr class="click" data-s="${s.id}"><td class="num">${s.bill_no}</td><td>${fmtTime(s.created_at)}</td>
         <td>${kindTag(s.kind)}</td><td>${esc(staffName(s.staff_id))}</td><td>${esc(s.device || '')}</td><td>${s.payment === 'instapay' ? t('instapay') : t('cash')}</td>
         <td class="num">${+s.discount ? money(s.discount) : ''}</td><td class="num ${+s.total < 0 ? 'down' : ''}"><b>${money(s.total)}</b></td>
         <td>${isOwner() ? `<button class="btn alt sm" data-sdel="${s.id}" title="${L('مسح الفاتورة','Delete receipt')}">✕</button>` : ''}</td></tr>`).join('')}</tbody></table>`
@@ -574,8 +575,9 @@ async function showReceipt(s, after){
   const del = m.el.querySelector('[data-del]'); if (del) del.onclick = async () => { if (await deleteSale(s, after)) m.close(); };
   $$('#rcPay button', m.el).forEach(b => b.onclick = async () => {
     if (b.dataset.p === s.payment) return;
-    const { error } = await sb.from('sales').update({ payment: b.dataset.p }).eq('id', s.id); if (error) return toast(error.message, true);
+    let total; try { total = await switchPayment(s.id, b.dataset.p); } catch (e) { return toast(e.message, true); }
     logAct('sale_payment', { bill_no: s.bill_no, from: s.payment, to: b.dataset.p }); s.payment = b.dataset.p;
+    if (total !== +s.total){ s.total = total; m.el.querySelector('.tot.big .num').textContent = money(total); }
     $$('#rcPay button', m.el).forEach(x => x.classList.toggle('on', x === b)); toast(t('saved')); if (after) after();
   });
 }

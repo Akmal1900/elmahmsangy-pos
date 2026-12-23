@@ -340,6 +340,32 @@ document.addEventListener('click', e => {
   if (e.target.closest?.('[data-failed]')) showFailed();
 });
 /* The list of what the server refused, with the reason, and a button to try again. */
+/* InstaPay is always paid in whole pounds: the piasters are dropped (75.63 → 75). Under 1 pound stays as it is. */
+const instaWhole = v => Math.abs(+v) < 1 ? r2(v) : Math.trunc(r2(v));
+const roundItem = diff => ({ product_id: null, name: L(...ROUND_NAMES), qty: 1, unit_price: diff, unit_cost: 0, discount: 0, line_total: diff });
+/* Owner switches a saved sale between cash and InstaPay. Returns the sale's new total. */
+async function switchPayment(id, pay){
+  const { data: s, error } = await sb.from('sales').select('id,total').eq('id', id).single(); if (error) throw error;
+  const total = pay === 'instapay' ? instaWhole(s.total) : +s.total, diff = r2(total - s.total);
+  let line = null;
+  if (diff){ const r = await sb.from('sale_items').insert({ sale_id: id, ...roundItem(diff) }).select('id').single(); if (r.error) throw r.error; line = r.data.id; }
+  const u = await sb.from('sales').update(diff ? { payment: pay, total } : { payment: pay }).eq('id', id);
+  if (u.error){ if (line) await sb.from('sale_items').delete().eq('id', line); throw u.error; }
+  return total;
+}
+/* Drop a saved sale's piasters, or put them back. Returns the sale's new total. */
+const ROUND_NAMES = ['تقريب إنستاباي', 'InstaPay rounding'], isRoundItem = i => !i.product_id && ROUND_NAMES.includes(i.name);
+async function setRounding(id, on){
+  const [s, it] = await Promise.all([sb.from('sales').select('id,total').eq('id', id).single(), sb.from('sale_items').select('id,product_id,name,line_total').eq('sale_id', id)]);
+  if (s.error || it.error) throw s.error || it.error;
+  const old = it.data.filter(isRoundItem), exact = r2(s.data.total - old.reduce((a, i) => a + +i.line_total, 0));
+  const total = on ? instaWhole(exact) : exact, diff = r2(total - exact);
+  if (total === +s.data.total) return total;
+  const u = await sb.from('sales').update({ total }).eq('id', id); if (u.error) throw u.error;
+  if (old.length){ const d = await sb.from('sale_items').delete().in('id', old.map(i => i.id)); if (d.error) throw d.error; }
+  if (diff){ const n = await sb.from('sale_items').insert({ sale_id: id, ...roundItem(diff) }); if (n.error) throw n.error; }
+  return total;
+}
 function showFailed(){
   const bad = store.get('failed', []);
   const what = op => op.name === 'record_sale' ? `${op.args.p.kind === 'return' ? L('مرتجع','Return') : op.args.p.kind === 'exchange' ? L('استبدال','Exchange') : L('بيع','Sale')} · ${money(op.args.p.total)}` : op.table === 'cash_entries' ? `${t(op.row.kind)} · ${money(op.row.amount)}` : (op.table || op.name);
