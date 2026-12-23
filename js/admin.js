@@ -202,7 +202,8 @@ function groupItems(name, after){
 function editProduct(p, after){
   p = p || { name_ar:'', unit:'piece', price:0, cost:0, pieces_per_carton:1, min_stock:0, track_stock:true, active:true };
   const opts = p.id ? S.options.filter(o => o.product_id === p.id).map(o => ({ ...o, rec: S.recipes.filter(r => r.option_id === o.id).map(r => ({ ...r })) })) : [];
-  let rec = p.id ? S.recipes.filter(r => r.product_id === p.id && !r.option_id).map(r => ({ ...r })) : [];
+  let rec = p.id ? S.recipes.filter(r => r.product_id === p.id && !r.option_id && !r.once).map(r => ({ ...r })) : [];
+  const bags = p.id ? S.recipes.filter(r => r.product_id === p.id && r.once).map(r => ({ ...r })) : [];   // bags chosen by the price of the sale
   // with sizes, each size carries its whole recipe: an old "shared" recipe becomes the normal size
   if (opts.length && rec.length && new Set(opts.map(o => o.group_name)).size === 1){
     opts.unshift({ group_name: opts[0].group_name, name: L('عادي','Normal'), price_delta: 0, color: null, rec }); rec = [];
@@ -228,6 +229,9 @@ function editProduct(p, after){
       <div class="row"><input id="pRecAdd" placeholder="${L('أضف بضاعة','Add supply')}" class="grow"></div>
       <div class="muted" id="pRecCost"></div>
       <p class="muted" style="margin:6px 0 0" id="pQtyHint">${L('لو الصنف ملوش كمية لوحده (زي الإسبريسو: كوباية + بن)، شيل علامة "ليه كمية في المخزون" — البضاعة بس هي اللي بتنقص. لو ليه كمية كمان (زي شاي فتلة: 50 فتلة + كوباية وسكر)، سيب العلامة — هينقص هو والبضاعة مع بعض.','If the item has no quantity of its own (espresso = cup + beans), untick "Has its own quantity" — only the supplies go down. If it has one too (tea bags + cup and sugar), keep it ticked — both go down.')}</p></div>
+    <div class="card" style="padding:12px" id="pBagBox"><b>${L('الأكياس حسب السعر','Bags by price')}</b>
+      <p class="muted" style="margin:4px 0">${L('كيس واحد بس بينقص مع كل بيعة، مهما كان الوزن. اكتب كل كيس بيتستخدم لحد كام جنيه، وسيب آخر واحد فاضي (أي سعر أكتر).','Each sale uses one bag, whatever the weight. Write up to what price each bag is used, and leave the last one empty (any higher price).')}</p>
+      <div id="pBags"></div><div class="row"><input id="pBagAdd" placeholder="${L('أضف كيس','Add bag')}" class="grow"></div></div>
     <div class="card" style="padding:12px" id="pVarBox"><b>${L('الأحجام والأنواع (اختياري)','Sizes & types (optional)')}</b>
       <p class="muted" style="margin:4px 0">${L('لو الصنف ليه أكتر من حجم أو نوع (عادي / دبل، صغير / كبير / شاي عمال): كل واحد ليه اسم وسعر ولون ووصفة كاملة لوحده. الكاشير بيختار واحد بس، واللي بينقص من البضاعة هو وصفة اللي اختاره بس.','If the item comes in more than one size or type (normal / double, small / large): each one has its own name, price, colour and full recipe. The cashier picks one, and only that one\'s recipe comes out of supplies.')}</p>
       <div id="pOpts"></div><button class="btn alt sm" id="pOptAdd">+ ${L('حجم / نوع','Size / type')}</button></div>
@@ -281,6 +285,22 @@ function editProduct(p, after){
     $$('[data-ridn]', E('#pRec')).forEach(b => b.onclick = () => { swap(rec, +b.dataset.ridn, 1); drawRec(); });
     drawOpts();
   };
+  const lim = b => b.price_to == null ? Infinity : +b.price_to;
+  const drawBags = () => {
+    bags.sort((a, b) => lim(a) - lim(b));
+    E('#pBags').innerHTML = bags.map((b, i) => { const ing = prodById(b.ingredient_id), kg = ing && (ing.unit === 'kg' || ing.unit === 'l');
+      const lower = Math.max(0, ...bags.map(lim).filter(x => x < lim(b)));
+      return `<div class="row" style="margin:4px 0;align-items:center"><span class="muted" style="min-width:104px">${lower ? `${L('أكتر من','Over')} ${lower} ` : ''}${L('لحد','up to')}</span>
+        <input type="number" step="any" min="0" data-bto="${i}" value="${b.price_to ?? ''}" placeholder="${L('أي سعر','any price')}" style="width:100px"><span class="muted">${L('ج','EGP')}</span>
+        <b class="grow">${esc(pName(ing))}</b>
+        <input type="number" step="any" min="0" data-bq="${i}" value="${kg ? Math.round(+b.qty * 1e5) / 100 : +b.qty}" style="width:80px"><span class="muted" style="min-width:86px">${kg ? L('جرام للكيس','g per bag') : esc(unitLbl(ing?.unit))}</span>
+        <button class="btn alt sm" data-bd="${i}">✕</button></div>`; }).join('');
+    $$('[data-bto]', E('#pBags')).forEach(x => x.onchange = () => { bags[+x.dataset.bto].price_to = x.value === '' ? null : +x.value; drawBags(); });
+    $$('[data-bq]', E('#pBags')).forEach(x => x.onchange = () => { const b = bags[+x.dataset.bq], u = prodById(b.ingredient_id)?.unit; b.qty = u === 'kg' || u === 'l' ? +x.value / 1000 : +x.value; });
+    $$('[data-bd]', E('#pBags')).forEach(x => x.onclick = () => { bags.splice(+x.dataset.bd, 1); drawBags(); });
+  };
+  itemPicker(E('#pBagAdd'), { filter: x => x.id !== p.id && x.is_ingredient, onPick: ing => { bags.push({ ingredient_id: ing.id, qty: ing.unit === 'kg' || ing.unit === 'l' ? 0.001 : 1, price_to: null }); drawBags(); } });
+  drawBags();
   let tTouched = !!p.id; E('#pT').addEventListener('change', () => tTouched = true);
   // no own quantity (e.g. espresso): stock, cartons and minimum don't apply
   const qtyFields = () => { const on = E('#pT').checked;
@@ -288,7 +308,7 @@ function editProduct(p, after){
     E('#pStkU').textContent = `(${unitLbl(E('#pU').value)})`; };
   E('#pT').addEventListener('change', qtyFields); E('#pU').addEventListener('change', qtyFields); qtyFields();
   const firstRec = () => { if (!tTouched && !rec.length && !opts.some(o => o.rec.length)){ E('#pT').checked = false; qtyFields(); } };
-  const showBoxes = () => { const ing = E('#pIng').checked; E('#pVarBox').style.display = ing ? 'none' : ''; E('#pRecBox').style.display = ing || opts.length ? 'none' : '';
+  const showBoxes = () => { const ing = E('#pIng').checked; E('#pVarBox').style.display = E('#pBagBox').style.display = ing ? 'none' : ''; E('#pRecBox').style.display = ing || opts.length ? 'none' : '';
     // with sizes, each size has its own price: the main price box is not used
     const pp = E('#pP'); pp.disabled = !!opts.length; pp.closest('label').style.opacity = opts.length ? '.45' : '';
     const pc = E('#pCo'); pc.disabled = !!opts.length; pc.closest('label').style.opacity = opts.length ? '.45' : ''; pc.title = opts.length ? L('كل حجم ليه تكلفته من وصفته','Each size has its own cost from its recipe') : '';
@@ -358,11 +378,12 @@ function editProduct(p, after){
     const goodO = opts.filter(o => o.name.trim());
     if (opts.length && goodO.length < opts.length) return toast(L('اكتب اسم كل حجم','Give every size a name'), true);
     const anyRec = rec.length || goodO.some(o => o.rec.length);
-    if (anyRec){ // cost = shared recipe + the first choice of each group (the default one)
+    if (anyRec && !row.track_stock){ // made only from supplies: cost = shared recipe + the first choice of each group (the default one)
       const firsts = [...new Set(goodO.map(o => o.group_name))].map(g => goodO.find(o => o.group_name === g));
       row.cost = Math.round((recCost(rec) + firsts.reduce((a, o) => a + recCost(o.rec), 0)) * 10000) / 10000;
-      row.is_cafe = true;
+      if (!isLoose(row.unit)) row.is_cafe = true;
     }
+    // an item with its own quantity keeps the cost typed above; its supplies and bags are added by the database on each sale
     const res = id ? await sb.from('products').update(row).eq('id', id).select().single() : await sb.from('products').insert(row).select().single();
     if (res.error) return toast(res.error.message, true);
     id = res.data.id;
@@ -385,8 +406,8 @@ function editProduct(p, after){
     await sb.from('product_options').delete().eq('product_id', id);
     const optRows = goodO.map((o, i) => ({ id: uuid(), product_id: id, group_name: o.group_name, name: o.name, price_delta: +o.price_delta || 0, color: o.color || null, sort: i }));
     if (optRows.length){ const r = await sb.from('product_options').insert(optRows); if (r.error) toast(r.error.message, true); }
-    const recRowsOut = rec.map((r, k) => ({ product_id: id, ingredient_id: r.ingredient_id, qty: +r.qty, option_id: null, sort: k }))
-      .concat(goodO.flatMap((o, i) => o.rec.map((r, k) => ({ product_id: id, ingredient_id: r.ingredient_id, qty: +r.qty, option_id: optRows[i].id, sort: k }))));
+    const recRowsOut = bags.filter(b => +b.qty > 0).map((b, k) => ({ product_id: id, ingredient_id: b.ingredient_id, qty: +b.qty, option_id: null, sort: 100 + k, once: true, price_to: b.price_to })).concat(rec.map((r, k) => ({ product_id: id, ingredient_id: r.ingredient_id, qty: +r.qty, option_id: null, sort: k, once: false, price_to: null })))
+      .concat(goodO.flatMap((o, i) => o.rec.map((r, k) => ({ product_id: id, ingredient_id: r.ingredient_id, qty: +r.qty, option_id: optRows[i].id, sort: k, once: false, price_to: null }))));
     if (recRowsOut.length){ const r = await sb.from('recipes').insert(recRowsOut); if (r.error) toast(r.error.message, true); }
     logAct(p.id ? 'item_edit' : 'item_add', { name: row.name_ar, price: row.price, cost: row.cost });
     await refreshData(); m.close(); toast(t('saved')); after && after();
@@ -453,7 +474,7 @@ async function exportItems(){
     family: p.family || '', alt_name: p.alt_name || '', note: p.note || '', image_url: p.image_url || '' }));
   const strip = (o, drop) => Object.fromEntries(Object.entries(o).filter(([k]) => !drop.includes(k)));
   const sizes = S.options.map(o => ({ item: nm(o.product_id), ...strip(o, ['id', 'product_id']) }));
-  const recipes = S.recipes.map(r => ({ item: nm(r.product_id), size: optName(r.option_id), uses: nm(r.ingredient_id), qty: +r.qty, unit: prodById(r.ingredient_id)?.unit || '' }));
+  const recipes = S.recipes.map(r => ({ item: nm(r.product_id), size: optName(r.option_id), uses: nm(r.ingredient_id), qty: +r.qty, unit: prodById(r.ingredient_id)?.unit || '', once_per_sale: r.once ? 'yes' : '', up_to_price: r.price_to ?? '' }));
   const cats = S.categories.map(c => strip(c, ['id'])), sups = S.suppliers.map(s => strip(s, ['id']));
   const wb = X.utils.book_new();
   const add = (rows, name) => { const ws = X.utils.json_to_sheet(rows.length ? rows : [{}]);
@@ -681,7 +702,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '52';
+const APP_VERSION = '53';
 
 function viewSettings(el){
   el.className = 'view';

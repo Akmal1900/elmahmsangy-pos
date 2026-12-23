@@ -184,7 +184,7 @@ function askWeight(p){
 }
 // cost of one drink: base recipe (shared by all choices) + the chosen choices' own recipes
 function recipeCost(pid, optIds){
-  const rows = S.recipes.filter(r => r.product_id === pid && (!r.option_id || (optIds || []).includes(r.option_id)));
+  const rows = S.recipes.filter(r => r.product_id === pid && !r.once && (!r.option_id || (optIds || []).includes(r.option_id)));
   return rows.reduce((a, r) => a + +r.qty * +(prodById(r.ingredient_id)?.cost || 0), 0);
 }
 function askOptions(p, opts){
@@ -202,7 +202,7 @@ function askOptions(p, opts){
     const price = () => +p.price + Object.values(chosen).reduce((a, o) => a + (+o.price_delta || 0), 0);
     const paint = () => { m.el.querySelectorAll('[data-o]').forEach(b => b.classList.toggle('on', Object.values(chosen).some(o => o.id === b.dataset.o))); m.el.querySelector('#opTot').textContent = money(price()); };
     const done = () => { const ids = Object.values(chosen).map(o => o.id);
-      const hasRec = S.recipes.some(r => r.product_id === p.id);
+      const hasRec = S.recipes.some(r => r.product_id === p.id && !r.once);
       res({ price: price(), ids, cost: hasRec ? Math.round(recipeCost(p.id, ids) * 10000) / 10000 : +p.cost,
         chosen: Object.fromEntries(Object.entries(chosen).map(([g, o]) => [g, o.name])) }); m.close(); };
     m.el.querySelectorAll('[data-o]').forEach(b => b.onclick = () => { const o = opts.find(x => x.id === b.dataset.o); chosen[o.group_name] = o; paint();

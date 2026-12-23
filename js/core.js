@@ -247,6 +247,13 @@ function redrawAfterSync(){
   if (current === 'settings' || $('.modal-bg')) return;
   if (typeof VIEWS !== 'undefined' && VIEWS[current]) VIEWS[current].fn(v);
 }
+/* What one sold line takes out of supplies. Normal recipe lines go with the amount; "once" lines (bags) are used once
+   per line, and price_to says up to which line price that bag is used (same rule as record_sale in the database). */
+function bagTier(pid, amount){
+  const bags = S.recipes.filter(r => r.product_id === pid && r.once), lim = r => r.price_to == null ? Infinity : +r.price_to;
+  const tier = Math.min(...bags.filter(r => lim(r) >= amount).map(lim));
+  return bags.filter(r => lim(r) >= amount && lim(r) === tier);
+}
 const isOwner = () => S.user && S.user.role === 'owner';
 const prodById = id => S.products.find(p => p.id === id);
 const catName = c => c ? (LANG === 'ar' ? c.name_ar : (c.name_en || c.name_ar)) : '';

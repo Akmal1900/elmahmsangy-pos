@@ -98,17 +98,18 @@ function stockWaste(box){
 // new-till sales + the Nexchar sales history that was copied over
 async function salesQtyByProduct(days){
   const since = addDays(startOfDay(new Date()), -days);
-  const rows = await fetchAll('sale_items', 'product_id,qty,options,sales!inner(created_at)', q => q.gte('sales.created_at', since.toISOString()).not('product_id','is',null));
+  const rows = await fetchAll('sale_items', 'product_id,qty,unit_price,options,sales!inner(created_at)', q => q.gte('sales.created_at', since.toISOString()).not('product_id','is',null));
   const nx = await fetchAll('nexchar_item_sales', 'product_id,qty', q => q.gte('day', localDate(since)).not('product_id','is',null)).catch(() => []);
   const byP = {};
-  const use = (pid, qty, optIds) => {
+  const use = (pid, qty, optIds, price) => {
     byP[pid] = (byP[pid] || 0) + qty;
-    for (const r of S.recipes) if (r.product_id === pid && (!r.option_id || optIds.includes(r.option_id)))
+    if (price != null) for (const r of bagTier(pid, Math.round(Math.abs(qty * price) * 100) / 100)) byP[r.ingredient_id] = (byP[r.ingredient_id] || 0) + Math.sign(qty) * +r.qty;
+    for (const r of S.recipes) if (r.product_id === pid && !r.once && (!r.option_id || optIds.includes(r.option_id)))
       byP[r.ingredient_id] = (byP[r.ingredient_id] || 0) + qty * +r.qty;
   };
   for (const r of rows){
     const optIds = r.options ? Object.entries(r.options).map(([g, n]) => S.options.find(o => o.product_id === r.product_id && o.group_name === g && o.name === n)?.id).filter(Boolean) : [];
-    use(r.product_id, +r.qty, optIds);
+    use(r.product_id, +r.qty, optIds, +r.unit_price);
   }
   for (const r of nx) use(r.product_id, +r.qty, []);
   return byP;
