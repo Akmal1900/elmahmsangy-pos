@@ -400,3 +400,11 @@ input.tpick{cursor:pointer;direction:ltr;text-align:center;min-width:90px}
 @media (min-width:1300px) and (min-height:760px){html[dir=ltr] .now-boxes{position:fixed;right:14px;bottom:14px;margin:0;z-index:5}}
 .now-box{display:grid;gap:1px;text-align:start;min-width:150px;padding:8px 12px;background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.18);color:inherit;cursor:pointer;font:inherit}
 .now-box span{font-size:12px;color:var(--muted)}.now-box b{font-size:18px}.now-box small{font-size:11px;color:var(--muted)}
+.status.till:empty{display:none}
+/* quick buttons share all the free space of the till's top bar, with room for two lines of the name */
+#qkSlot{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;padding:0 6px}
+#qkSlot .quickbar{width:100%;max-width:none;justify-content:center;overflow:hidden}
+#qkSlot .qk{flex:1 1 0;min-width:0;max-width:170px}
+#qkSlot .qk-n{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
+#qkSlot .qk.has-img .qk-n{align-self:end}#qkSlot .qk.has-img .qk-p{align-self:start}
+@media (max-height:700px), (max-width:1300px){#qkSlot .qk{height:48px;padding:3px 6px;column-gap:5px}#qkSlot .qk-n{font-size:11px;line-height:1.15}#qkSlot .qk-p{font-size:11px}}
