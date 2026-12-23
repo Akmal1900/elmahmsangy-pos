@@ -444,7 +444,9 @@ async function printReceipt(sale){
   const box = $('#receipt');
   box.innerHTML = Array.from({ length: Math.max(1, +P.copies || 1) }, () => one).join('<div style="break-after:page"></div>');
   let ps = $('#pageSize'); if (!ps){ ps = document.createElement('style'); ps.id = 'pageSize'; document.head.appendChild(ps); }
-  ps.textContent = `@media print{@page{size:${P.paper == 58 ? 58 : 80}mm auto;margin:0}}`;
+  // No page size here: the printer's own paper size is used, and the receipt is pinned to the left edge (see styles.css),
+  // so it is on the paper even when Windows has the receipt printer set to A4.
+  ps.textContent = `@media print{@page{margin:0}}`;
   await Promise.all([...box.querySelectorAll('img')].map(i => i.decode ? i.decode().catch(() => {}) : null));
   if (window.posNative && window.posNative.print){
     // desktop app: print straight to the chosen receipt printer, no print window
