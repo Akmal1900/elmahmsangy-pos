@@ -128,7 +128,7 @@ async function pickProduct(p){
   let qty = 1, options = null, unitPrice = +p.price;
   let extra = null;
   // an item with a tap price (10 EGP of seeds) goes straight in; ⚖ on its line changes the weight. Not for returns or what an owner takes
-  if (tapPrice(p) && targetList() === Till.lines && Till.mode !== 'owner') qty = Math.round(tapPrice(p) / +p.price * 1e6) / 1e6;   // kept finer than a gram, so the line is exactly that price
+  if (tapPrice(p) && targetList() === Till.lines && Till.mode !== 'owner') qty = Math.round(tapPrice(p) / +p.price * 1e9) / 1e9;   // kept finer than a gram, so the line is exactly that price
   else if (p.unit === 'kg'){
     const r = await askWeight(p); if (!r) return; qty = r;
   } else if (isLoose(p.unit)){
@@ -150,8 +150,8 @@ function addLine(p, qty, unitPrice, options, extra){
   // items coming back are refunded at today's shelf price, including any running offer
   if (list === Till.outLines && !options) unitPrice = unitOfferPrice(p);
   const key = p.id + '|' + JSON.stringify(options || {}) + '|' + unitPrice;
-  const ex = list.find(l => l.key === key && !isLoose(p.unit));
-  if (ex) ex.qty = r2(ex.qty + qty);
+  const ex = list.find(l => l.key === key);   // the same item again joins its line: pieces add up, and so does weight
+  if (ex) ex.qty = isLoose(p.unit) ? Math.round((ex.qty + qty) * 1e9) / 1e9 : r2(ex.qty + qty);
   else list.push({ key, product_id: p.id, name: pName(p), name_ar: p.name_ar, qty, unit: p.unit, unit_price: unitPrice,
     unit_cost: extra?.unit_cost ?? +p.cost, options, option_ids: extra?.option_ids || null });
   Till.paid = null; drawCart();
