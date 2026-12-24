@@ -434,3 +434,4 @@ td.adj{white-space:nowrap}td.adj input{width:74px;min-height:30px;padding:3px 6p
 .own-cols>.card{padding:14px;display:grid;gap:10px}
 .cart-head .own-pick{justify-content:center}
 .grid2:has(.nm-show){align-items:end}.nm-show{display:flex;gap:6px;margin-bottom:5px!important;align-items:center;margin:0;color:var(--ink2,inherit);font-weight:500}.nm-show input{width:auto;min-height:0;margin:0}
+.pk-row{display:grid;grid-template-columns:1.3fr 1fr 1fr 36px;gap:4px 10px;align-items:end;margin:8px 0}.pk-row .pk-note{grid-column:1/-1;font-size:13px;min-height:0}.pk-size{gap:4px;flex-wrap:nowrap}.pk-size input{flex:1;min-width:60px}@media(max-width:560px){.pk-row{grid-template-columns:1fr 1fr}}
