@@ -413,3 +413,23 @@ input.tpick{cursor:pointer;direction:ltr;text-align:center;min-width:90px}
 #qkSlot .qk-n{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
 #qkSlot .qk.has-img .qk-n{align-self:end}#qkSlot .qk.has-img .qk-p{align-self:start}
 @media (max-height:700px), (max-width:1300px){#qkSlot .qk{height:48px;padding:3px 6px;column-gap:5px}#qkSlot .qk-n{font-size:11px;line-height:1.15}#qkSlot .qk-p{font-size:11px}}
+/* items: small import/export, filter panel, stock typed in the list, several barcodes */
+.kind-row{display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap}.kind-row .grow{flex:1}
+#ipFil.on{border-color:var(--blue);color:var(--blue)}
+.fbox{padding:12px;margin-bottom:10px;display:grid;gap:12px}
+.fgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;align-items:start}
+.rng .row{display:flex;gap:6px;flex-wrap:nowrap}.rng .row input{min-width:0;flex:1}
+.fl{display:grid;gap:6px}.fl b{font-size:13px}
+.chips,.own-pick{display:flex;flex-wrap:wrap;gap:6px}
+.chips button,.own-pick button{border:1px solid var(--line3);background:var(--card);color:var(--ink);border-radius:16px;padding:5px 12px;font:inherit;font-size:13px;cursor:pointer}
+.own-pick button{padding:9px 16px;font-weight:600;font-size:15px}
+.chips button.on,.own-pick button.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.stk{display:inline-flex;align-items:center;gap:4px}
+.stk input{width:88px;min-height:30px;padding:3px 6px;text-align:center;font-variant-numeric:tabular-nums}
+.stk input.down{color:var(--red);font-weight:700}.stk input.busy{opacity:.5}
+td.adj{white-space:nowrap}td.adj input{width:74px;min-height:30px;padding:3px 6px;text-align:center;margin:0 4px}
+.codes{display:grid;gap:6px;justify-items:start}.codes>label,.codes #pBx{width:100%}.codes #pBx{display:grid;gap:6px}.codes #pBx:empty{display:none}.codes #pBx .row{flex-wrap:nowrap}
+.own-card{text-align:start;font:inherit;color:inherit;cursor:pointer}.own-card.on{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue)}
+.own-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-bottom:14px;align-items:start}
+.own-cols>.card{padding:14px;display:grid;gap:10px}
+.cart-head .own-pick{justify-content:center}
