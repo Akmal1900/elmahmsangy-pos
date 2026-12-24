@@ -41,7 +41,7 @@ async function viewOwners(el){
   const oops = e => e && (toast(e.message, true), true);
   $('#owNewB').onclick = async () => { const n = $('#owNew').value.trim(); if (!n) return;
     const { error } = await sb.from('owners').insert({ name: n, sort: all.length }); if (oops(error)) return; dropOldReloads(); await refreshData(); redraw(); };
-  $('#owNew').onkeydown = e => e.key === 'Enter' && $('#owNewB').click();
+  $('#owNew').onkeydown = e => { if (e.key === 'Enter') $('#owNewB').click(); };
   $$('[data-on]', body).forEach(i => i.onchange = async () => { const n = i.value.trim(); if (!n) return redraw(); const { error } = await sb.from('owners').update({ name: n }).eq('id', i.dataset.on); if (oops(error)) return; dropOldReloads(); await refreshData(); toast(t('saved')); redraw(); });
   $$('[data-oh]', body).forEach(b => b.onclick = async () => { const o = all.find(x => x.id === b.dataset.oh); const { error } = await sb.from('owners').update({ active: !o.active }).eq('id', o.id); if (oops(error)) return; dropOldReloads(); await refreshData(); redraw(); });
   $$('[data-del]', body).forEach(b => b.onclick = async () => { const r = rows.find(x => x.id === b.dataset.del);

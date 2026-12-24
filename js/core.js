@@ -216,7 +216,7 @@ function itemPicker(input, { filter = () => true, onPick, keep = false }){
   input.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown'){ idx = Math.min(idx + 1, items.length - 1); render(); e.preventDefault(); }
     else if (e.key === 'ArrowUp'){ idx = Math.max(idx - 1, 0); render(); e.preventDefault(); }
-    else if (e.key === 'Enter'){ e.preventDefault(); const raw = input.value.trim(); const exact = S.products.find(p => filter(p) && (hasCode(p, raw) || p.name_ar === raw)); if (!exact && !items.length) show(); pick(exact || items[idx]); }
+    else if (e.key === 'Enter'){ const raw = input.value.trim(); if (!raw) return; e.preventDefault(); const exact = S.products.find(p => filter(p) && (hasCode(p, raw) || p.name_ar === raw)); if (!exact && !items.length) show(); pick(exact || items[idx]); }
     else if (e.key === 'Escape') list.hidden = true;
   });
   input.addEventListener('blur', () => setTimeout(() => list.hidden = true, 150));
@@ -271,7 +271,26 @@ document.addEventListener('wheel', e => {
 const isOwner = () => S.user && S.user.role === 'owner';
 const prodById = id => S.products.find(p => p.id === id);
 const catName = c => c ? (LANG === 'ar' ? c.name_ar : (c.name_en || c.name_ar)) : '';
-const pName = p => p ? (LANG === 'ar' ? p.name_ar : (p.name_en || p.name_ar)) : '';
+// the name chosen on the item screen shows everywhere; with no choice it follows the language
+const pName = p => p ? ((p.show_name ? p.show_name === 'en' : LANG !== 'ar') ? (p.name_en || p.name_ar) : p.name_ar) : '';
+/* Piece / box / carton. pieces_per_carton is always the total pieces in a carton. */
+const ppbOf = p => p && !isLoose(p.unit) && +p.pieces_per_box > 1 ? +p.pieces_per_box : 0;
+const ppcOf = p => +p?.pieces_per_carton > 1 ? +p.pieces_per_carton : 0;
+const unitSize = (p, u) => u === 'carton' ? ppcOf(p) || 1 : u === 'box' ? ppbOf(p) || 1 : 1;
+const packName = (p, u) => u === 'carton' ? L('كرتونة','carton') : u === 'box' ? L('علبة','box') : isLoose(p?.unit) ? unitLbl(p.unit) : L('قطعة','pc');
+const packNote = p => { const b = ppbOf(p), c = ppcOf(p), a = [];
+  if (b) a.push(L(`العلبة ${b}`, `box ${b}`));
+  if (c) a.push(b ? L(`الكرتونة ${r2(c / b)} علبة`, `carton ${r2(c / b)} boxes`) : `${c} ${L('في الكرتونة','per carton')}`);
+  return a.join(' · '); };
+// what is in stock, read as cartons + boxes + pieces
+const packQty = p => { const b = ppbOf(p), c = ppcOf(p); let n = +p.stock; if (n <= 0 || (!b && !c)) return ''; if (!b) return r2(n / c);
+  const out = []; if (c){ const k = Math.floor(n / c + 1e-9); if (k){ out.push(`${k} ${packName(p, 'carton')}`); n = r3(n - k * c); } }
+  const k = Math.floor(n / b + 1e-9); if (k){ out.push(`${k} ${packName(p, 'box')}`); n = r3(n - k * b); }
+  if (n > 0) out.push(`${n} ${packName(p, 'piece')}`); return out.join(' + '); };
+// how it is bought: what was chosen in the last delivery, else a carton when the need is close to one, else a box
+const buyUnit = (p, need) => { const b = ppbOf(p), c = ppcOf(p);
+  if (p.buy_unit === 'carton' && c) return 'carton'; if (p.buy_unit === 'box' && b) return 'box';
+  return b && c ? (need != null && need < c * .75 ? 'box' : 'carton') : c ? 'carton' : b ? 'box' : 'piece'; };
 
 async function fetchAll(table, select = '*', build){
   let out = [], from = 0; const size = 1000;

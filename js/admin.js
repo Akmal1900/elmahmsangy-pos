@@ -204,7 +204,7 @@ function viewProducts(el){
     $$('[data-fam]').forEach(r => r.onclick = e => { if (e.target.closest('[data-famadd]')) return; const f = r.dataset.fam; itemsTab.open.has(f) ? itemsTab.open.delete(f) : itemsTab.open.add(f); draw(); });
     $$('[data-famadd]').forEach(b => b.onclick = () => { const k = list.find(p => p.family === b.dataset.famadd) || S.products.find(p => p.family === b.dataset.famadd);
       itemsTab.open.add(b.dataset.famadd); draw();
-      editProduct({ name_ar: '', family: k.family, category_id: k.category_id, supplier_id: k.supplier_id, unit: k.unit, price: k.price, cost: k.cost, pieces_per_carton: k.pieces_per_carton, min_stock: k.min_stock, track_stock: k.track_stock, active: true }, draw); });
+      editProduct({ name_ar: '', family: k.family, category_id: k.category_id, supplier_id: k.supplier_id, unit: k.unit, price: k.price, cost: k.cost, pieces_per_carton: k.pieces_per_carton, pieces_per_box: k.pieces_per_box, min_stock: k.min_stock, track_stock: k.track_stock, active: true }, draw); });
     $$('[data-p]').forEach(r => r.onclick = e => { if (!e.target.closest('.stk')) editProduct(prodById(r.dataset.p), draw); });
     wireStock($('#ipList'));
   };
@@ -281,17 +281,20 @@ function editProduct(p, after){
   if (opts.length && rec.length && new Set(opts.map(o => o.group_name)).size === 1){
     opts.unshift({ group_name: opts[0].group_name, name: L('عادي','Normal'), price_delta: 0, color: null, rec }); rec = [];
   }
+  const shown0 = p.show_name || (LANG !== 'ar' && p.name_en ? 'en' : 'ar'); // which of the two names shows now
   const m = modal(`<h3>${p.id ? t('edit') : t('add')}</h3>
-    <div class="grid2"><label>${L('الاسم بالعربي','Arabic name')}<input id="pA" value="${esc(p.name_ar)}"></label><label>${L('الاسم بالإنجليزي','English name')}<input id="pE" value="${esc(p.name_en || '')}"></label>
+    <div class="grid2">${[['ar', 'pA', L('الاسم بالعربي','Arabic name'), p.name_ar], ['en', 'pE', L('الاسم بالإنجليزي','English name'), p.name_en]].map(([k, id, n, v]) =>
+      `<div><label class="row nm-show"><input type="radio" name="pShow" value="${k}" ${shown0 === k ? 'checked' : ''}>${L('ده الاسم اللي يظهر','Show this name')}</label><label>${n}<input id="${id}" value="${esc(v || '')}"></label></div>`).join('')}
     <label title="${L('أصناف ليها أنواع كتير (جامي موز، جامي كولا…): حطهم في مجموعة واحدة عشان قايمة الأصناف تبقى أقصر. الكاشير بيشوف كل واحد لوحده.','Items with many kinds (gummy banana, gummy cola…): put them in one group so the items list stays short. The till still shows each one.')}">${L('المجموعة (لو ليه أنواع)','Group (if it has kinds)')}<input id="pFam" list="pFamDl" value="${esc(p.family || '')}" placeholder="${L('مثلاً: جامي','e.g. Gummy')}"><datalist id="pFamDl">${[...new Set(S.products.map(x => x.family).filter(Boolean))].map(f => `<option value="${esc(f)}">`).join('')}</datalist></label>
     <label title="${L('الاسم اللي المورد بيسمي بيه الصنف — بيظهر في البحث','The name the supplier uses for it — found by search')}">${L('اسمه عند المورد','Supplier\'s name for it')}<input id="pAlt" value="${esc(p.alt_name || '')}" placeholder="${L('مثلاً: مصاصه مروحيه','e.g. مصاصه مروحيه')}"></label>
     <div class="codes"><label>${t('barcode')}<input id="pB" value="${esc(p.barcode || '')}"></label><div id="pBx"></div><button type="button" class="btn alt sm" id="pBadd">+ ${L('باركود تاني','Another barcode')}</button></div><label>SKU<input id="pS" value="${esc(p.sku || '')}"></label>
     <label>${t('category')}<select id="pC"><option value="">—</option>${S.categories.map(c => `<option value="${c.id}">${esc(catName(c))}</option>`).join('')}</select></label>
     <label>${t('supplier')}<select id="pSu"><option value="">—</option>${S.suppliers.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>
     <label>${t('unit')}<select id="pU">${Object.keys(UNITS).map(u => `<option value="${u}">${esc(unitLbl(u))}${u === 'kg' ? L(' (بالوزن / الميزان)',' (by weight / scale)') : ''}</option>`).join('')}</select></label>
-    <label>${t('price')}<input id="pP" type="number" step="any" value="${+p.price}"></label><label>${t('cost')} <span class="muted" id="pCoN"></span><input id="pCo" type="number" step="any" value="${+p.cost}"></label>
-    <label>${t('ppc')}<input id="pPc" type="number" step="any" value="${+p.pieces_per_carton || 1}"></label><label>${t('minStock')}<input id="pMin" type="number" step="any" value="${+p.min_stock || 0}"></label>
-    <label>${L('الكمية الحالية في المخزون','Stock now')} <span class="muted" id="pStkU"></span><input id="pStk" type="number" step="any" value="${Math.round((+p.stock || 0) * 1000) / 1000}"></label></div>
+    <label>${t('price')}<input id="pP" type="number" step="any" value="${+p.price}"></label><label><span>${t('cost')} <span class="muted" id="pCoN"></span></span><input id="pCo" type="number" step="any" value="${+p.cost}"></label>
+    <label id="pPbL">${L('العلبة فيها كام قطعة','Pieces in a box')}<input id="pPb" type="number" step="any" min="0" value="${ppbOf(p) || ''}" placeholder="${L('لو مفيش علب سيبها فاضية','empty if no boxes')}"></label>
+    <label><span><span id="pPcT"></span> <span class="muted" id="pPcN"></span></span><input id="pPc" type="number" step="any" min="0" value="${ppcOf(p) ? r3(ppcOf(p) / (ppbOf(p) || 1)) : ''}"></label><label>${t('minStock')}<input id="pMin" type="number" step="any" value="${+p.min_stock || 0}"></label>
+    <label><span>${L('الكمية الحالية في المخزون','Stock now')} <span class="muted" id="pStkU"></span></span><input id="pStk" type="number" step="any" value="${Math.round((+p.stock || 0) * 1000) / 1000}"></label></div>
     <div class="row"><label class="row" title="${L('شيلها لو الصنف ملوش كمية لوحده وبيتعمل من البضاعة (زي الإسبريسو)','Untick if the item has no quantity of its own and is made from supplies (like espresso)')}"><input type="checkbox" id="pT" ${p.track_stock ? 'checked' : ''} style="width:auto;min-height:0">${L('ليه كمية في المخزون','Has its own quantity')}</label>
       <label class="row"><input type="checkbox" id="pCf" ${p.is_cafe ? 'checked' : ''} style="width:auto;min-height:0">${L('مشروب كافيه','Café drink')}</label>
       <label class="row"><input type="checkbox" id="pIng" ${p.is_ingredient ? 'checked' : ''} style="width:auto;min-height:0">${L('بضاعة (مش بتتباع)','Supply (not sold)')}</label>
@@ -313,14 +316,16 @@ function editProduct(p, after){
   E('#pC').value = p.category_id || ''; E('#pSu').value = p.supplier_id || ''; E('#pU').value = p.unit;
   // more barcodes: type or scan one after the other (Enter opens the next box)
   const extra = [...(p.extra_barcodes || [])];
+  // a scanner types very fast and ends with Enter: that opens the next box. Enter pressed by hand saves the item
+  const scanned = (i, e) => { const gap = e.timeStamp - (i._at || 0); i._at = e.timeStamp; i._run = gap < 60 ? (i._run || 0) + 1 : 0; return i._run >= 5; };
   const drawCodes = foc => {
     E('#pBx').innerHTML = extra.map((c, i) => `<div class="row"><input data-bx="${i}" value="${esc(c)}" class="grow"><button type="button" class="btn alt sm" data-bxd="${i}" title="${t('delete')}">✕</button></div>`).join('');
-    $$('[data-bx]', E('#pBx')).forEach(i => { i.oninput = () => extra[+i.dataset.bx] = i.value; i.onkeydown = e => { if (e.key === 'Enter'){ e.preventDefault(); addCode(); } }; });
+    $$('[data-bx]', E('#pBx')).forEach(i => { i.oninput = () => extra[+i.dataset.bx] = i.value; i.onkeydown = e => { if (e.key === 'Enter'){ if (i.value.trim() && scanned(i, e)){ e.preventDefault(); addCode(); } } else scanned(i, e); }; });
     $$('[data-bxd]', E('#pBx')).forEach(b => b.onclick = () => { extra.splice(+b.dataset.bxd, 1); drawCodes(); });
     if (foc) E('#pBx').querySelector('.row:last-child input')?.focus();
   };
   const addCode = () => { if (!E('#pB').value.trim()){ E('#pB').focus(); return; } if (!extra.length || extra.at(-1).trim()) extra.push(''); drawCodes(true); };
-  E('#pBadd').onclick = addCode; E('#pB').onkeydown = e => { if (e.key === 'Enter'){ e.preventDefault(); addCode(); } }; drawCodes();
+  E('#pBadd').onclick = addCode; E('#pB').onkeydown = e => { const i = E('#pB'); if (e.key === 'Enter'){ if (i.value.trim() && scanned(i, e)){ e.preventDefault(); addCode(); } } else scanned(i, e); }; drawCodes();
   const swap = (arr, i, d) => { const j = i + d; if (j < 0 || j >= arr.length) return; [arr[i], arr[j]] = [arr[j], arr[i]]; };
   E('#pImg').onchange = () => { const f = E('#pImg').files[0], im = E('#pImgPrev'); if (f){ im.src = URL.createObjectURL(f); im.style.display = ''; } };
   const defQty = u => u === 'kg' ? 0.01 : u === 'l' ? 0.1 : u === 'g' ? 10 : u === 'ml' ? 100 : 1;
@@ -385,10 +390,20 @@ function editProduct(p, after){
   itemPicker(E('#pBagAdd'), { filter: x => x.id !== p.id && x.is_ingredient, onPick: ing => { bags.push({ ingredient_id: ing.id, qty: ing.unit === 'kg' || ing.unit === 'l' ? 0.001 : 1, price_to: null }); drawBags(); } });
   drawBags();
   let tTouched = !!p.id; E('#pT').addEventListener('change', () => tTouched = true);
+  // piece / box / carton: with boxes the carton is counted in boxes, without them in pieces
+  let tot0 = ppcOf(p), pcTouched = false;
+  const boxN = () => isLoose(E('#pU').value) ? 0 : +E('#pPb').value > 1 ? +E('#pPb').value : 0;
+  const cartonN = () => { const v = +E('#pPc').value; return v > 0 ? r3(v * (boxN() || 1)) : 1; };
+  const packs = () => { const loose = isLoose(E('#pU').value), b = boxN(), n = cartonN(); E('#pPbL').style.display = loose ? 'none' : '';
+    E('#pPcT').textContent = b ? L('الكرتونة فيها كام علبة','Boxes in a carton') : loose ? L(`الكرتونة فيها كام ${unitLbl(E('#pU').value)}`, `${unitLbl(E('#pU').value)} in a carton`) : L('الكرتونة فيها كام قطعة','Pieces in a carton');
+    E('#pPcN').textContent = b && n > 1 ? L(`(= ${n} قطعة)`, `(= ${n} pieces)`) : ''; };
+  E('#pPc').oninput = () => { pcTouched = true; packs(); };
+  E('#pPb').oninput = () => { const b = boxN();   // the carton's total stays the same until he types a new number; when it was really the box, the carton is left empty
+    if (!pcTouched){ const k = tot0 / (b || 1); E('#pPc').value = !tot0 || (b && (k <= 1 || k % 1)) ? '' : k; } packs(); };
   // no own quantity (e.g. espresso): stock, cartons and minimum don't apply
   const qtyFields = () => { const on = E('#pT').checked;
-    ['#pPc', '#pMin', '#pStk'].forEach(sel => { const i = E(sel); i.disabled = !on; i.closest('label').style.opacity = on ? '' : '.45'; });
-    E('#pStkU').textContent = `(${unitLbl(E('#pU').value)})`; };
+    ['#pPb', '#pPc', '#pMin', '#pStk'].forEach(sel => { const i = E(sel); i.disabled = !on; i.closest('label').style.opacity = on ? '' : '.45'; });
+    E('#pStkU').textContent = `(${unitLbl(E('#pU').value)})`; packs(); };
   E('#pT').addEventListener('change', qtyFields); E('#pU').addEventListener('change', qtyFields); qtyFields();
   const firstRec = () => { if (!tTouched && !rec.length && !opts.some(o => o.rec.length)){ E('#pT').checked = false; if (!isLoose(E('#pU').value)) E('#pCf').checked = true; qtyFields(); } };
   // made only from supplies: the cost comes from the recipe, so the box shows it and can't be typed in
@@ -462,6 +477,15 @@ function editProduct(p, after){
   const sig = () => JSON.stringify([opts.map(o => [o.group_name, o.name, +o.price_delta || 0, o.color || null, o.rec.map(r => [r.ingredient_id, +r.qty])]), rec.map(r => [r.ingredient_id, +r.qty]), bags.map(b => [b.ingredient_id, +b.qty, b.price_to == null ? null : +b.price_to])]);
   let sig0 = p.id ? sig() : null, savedId = p.id || null; const stk0 = E('#pStk').value;
   let saving = false;
+  const showNow = () => m.el.querySelector('[name=pShow]:checked')?.value || shown0;
+  // Enter anywhere in the window saves, except in the note (new line) and while picking a supply from the list
+  const onEnter = e => {
+    if (!m.el.isConnected) return document.removeEventListener('keydown', onEnter);
+    if (e.key !== 'Enter' || e.defaultPrevented || e.isComposing || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const a = e.target; if ([...document.querySelectorAll('.modal-bg')].pop() !== m.el.parentNode || (a !== document.body && !m.el.contains(a)) || a.closest('button, textarea, a')) return;
+    e.preventDefault(); if (a !== document.body) a.blur(); E('[data-ok]').click();
+  };
+  document.addEventListener('keydown', onEnter);
   E('[data-ok]').onclick = async e => {   // one save at a time: a second click while it is saving does nothing
     if (saving) return; saving = true; const b = e.currentTarget, txt = b.textContent; b.disabled = true; b.textContent = L('بيحفظ…','Saving…');
     try { await saveItem(); } catch (err) { toast(L('ما اتحفظش: ','Not saved: ') + (err.message || err), true); }
@@ -471,8 +495,9 @@ function editProduct(p, after){
     const codes = [...new Set([E('#pB').value, ...extra].map(c => c.trim()).filter(Boolean))];
     const row = { name_ar: E('#pA').value.trim(), name_en: E('#pE').value.trim() || null, alt_name: E('#pAlt').value.trim() || null, note: E('#pNote').value.trim() || null, family: E('#pFam').value.trim() || null, barcode: codes[0] || null, extra_barcodes: codes.slice(1), sku: E('#pS').value.trim() || null,
       category_id: E('#pC').value || null, supplier_id: E('#pSu').value || null, unit: E('#pU').value, price: +E('#pP').value || 0, cost: +E('#pCo').value || 0,
-      pieces_per_carton: +E('#pPc').value || 1, min_stock: +E('#pMin').value || 0, track_stock: E('#pT').checked, is_cafe: E('#pCf').checked, is_ingredient: E('#pIng').checked, active: E('#pAc').checked, updated_at: new Date().toISOString() };
+      pieces_per_carton: cartonN(), pieces_per_box: boxN() || null, show_name: showNow() === shown0 ? p.show_name || null : showNow(), min_stock: +E('#pMin').value || 0, track_stock: E('#pT').checked, is_cafe: E('#pCf').checked, is_ingredient: E('#pIng').checked, active: E('#pAc').checked, updated_at: new Date().toISOString() };
     if (!row.name_ar) return toast(L('اكتب الاسم','Enter a name'), true);
+    if (row.show_name === 'en' && !row.name_en) return toast(L('اكتب الاسم الإنجليزي، أو اختار إن العربي هو اللي يظهر','Enter the English name, or choose to show the Arabic one'), true);
     const clash = codes.filter(c => !codesOf(p).includes(c)).map(c => [c, S.products.find(x => x.id !== savedId && hasCode(x, c))]).find(x => x[1]);
     if (clash) return toast(L(`الباركود ${clash[0]} متسجل على "${pName(clash[1])}"`, `Barcode ${clash[0]} is already on "${pName(clash[1])}"`), true);
     const file = E('#pImg').files[0];
@@ -578,7 +603,7 @@ async function exportItems(){
   const nm = id => prodById(id)?.name_ar || '', optName = id => S.options.find(o => o.id === id)?.name || '';
   const items = [...S.products].sort((a, b) => (!!a.is_ingredient - !!b.is_ingredient) || byName(a, b)).map(p => ({
     name_ar: p.name_ar, name_en: p.name_en || '', barcode: p.barcode || '', extra_barcodes: (p.extra_barcodes || []).join(' '), sku: p.sku || '', category: cat(p.category_id), supplier: sup(p.supplier_id),
-    price: +p.price, cost: +p.cost, stock: +p.stock, unit: p.unit, pieces_per_carton: +p.pieces_per_carton || '', min_stock: +p.min_stock || 0,
+    price: +p.price, cost: +p.cost, stock: +p.stock, unit: p.unit, pieces_per_box: +p.pieces_per_box || '', pieces_per_carton: +p.pieces_per_carton || '', min_stock: +p.min_stock || 0,
     track_stock: p.track_stock ? 'yes' : 'no', is_cafe: p.is_cafe ? 'yes' : 'no', is_supply: p.is_ingredient ? 'yes' : 'no', active: p.active ? 'yes' : 'no',
     family: p.family || '', alt_name: p.alt_name || '', note: p.note || '', image_url: p.image_url || '' }));
   const strip = (o, drop) => Object.fromEntries(Object.entries(o).filter(([k]) => !drop.includes(k)));
@@ -612,14 +637,14 @@ function importCSV(){
     const head = data[0].map(h => h.trim().toLowerCase());
     const col = (...names) => head.findIndex(h => names.includes(h));
     const ix = { name: col('name_ar','name','item name','item','الاسم'), en: col('name_en','english'), bc: col('barcode','الباركود'), sku: col('sku'), cat: col('category','القسم'),
-      price: col('price','retail price','السعر'), cost: col('cost','cost price','التكلفة'), stock: col('stock','quantity','qty'), unit: col('unit','sold by'), ppc: col('pieces_per_carton','carton'), img: col('image_url','image'),
+      price: col('price','retail price','السعر'), cost: col('cost','cost price','التكلفة'), stock: col('stock','quantity','qty'), unit: col('unit','sold by'), ppc: col('pieces_per_carton','carton'), ppb: col('pieces_per_box'), img: col('image_url','image'),
       sup: col('supplier','المورد'), min: col('min_stock','low stock'), track: col('track_stock'), cafe: col('is_cafe'),
       fam: col('family','group'), alt: col('alt_name','supplier name'), note: col('note'), ing: col('is_supply','is_ingredient'), act: col('active') };
     const yes = v => v === '1' || /true|yes|نعم/i.test(v || '');
     rows = data.slice(1).map(r => ({ name_ar: r[ix.name]?.trim(), name_en: ix.en >= 0 ? r[ix.en] : null, barcode: ix.bc >= 0 ? r[ix.bc]?.trim() || null : null, sku: ix.sku >= 0 ? r[ix.sku] : null,
       cat: ix.cat >= 0 ? r[ix.cat]?.trim() : '', price: ix.price >= 0 ? parseFloat(r[ix.price]) || 0 : 0, cost: ix.cost >= 0 ? parseFloat(r[ix.cost]) || 0 : 0,
       stock: ix.stock >= 0 ? parseFloat(r[ix.stock]) : null, unit: ix.unit >= 0 && /kg|weight|وزن|كيلو/i.test(r[ix.unit]) ? 'kg' : 'piece',
-      ppc: ix.ppc >= 0 ? parseFloat(r[ix.ppc]) || 1 : null, img: ix.img >= 0 ? r[ix.img] || null : null,
+      ppc: ix.ppc >= 0 ? parseFloat(r[ix.ppc]) || 1 : null, ppb: ix.ppb >= 0 ? parseFloat(r[ix.ppb]) || null : null, img: ix.img >= 0 ? r[ix.img] || null : null,
       sup: ix.sup >= 0 ? r[ix.sup]?.trim() : '', min: ix.min >= 0 ? parseFloat(r[ix.min]) || 0 : null,
       track: ix.track >= 0 ? yes(r[ix.track]) : null, cafe: ix.cafe >= 0 ? yes(r[ix.cafe]) : null,
       fam: ix.fam >= 0 ? r[ix.fam]?.trim() || null : undefined, alt: ix.alt >= 0 ? r[ix.alt]?.trim() || null : undefined, note: ix.note >= 0 ? r[ix.note]?.trim() || null : undefined,
@@ -638,7 +663,7 @@ function importCSV(){
     for (const r of rows){
       const ex = S.products.find(p => (r.barcode && hasCode(p, r.barcode)) || p.name_ar === r.name_ar);
       const row = { name_ar: r.name_ar, name_en: r.name_en || null, barcode: r.barcode, sku: r.sku || null, category_id: cats[r.cat] || null, price: r.price, cost: r.cost, unit: r.unit };
-      if (r.ppc) row.pieces_per_carton = r.ppc; if (r.img) row.image_url = r.img;
+      if (r.ppc) row.pieces_per_carton = r.ppc; if (r.ppb) row.pieces_per_box = r.ppb; if (r.img) row.image_url = r.img;
       if (r.sup && sups[r.sup]) row.supplier_id = sups[r.sup]; if (r.min != null) row.min_stock = r.min;
       if (r.track != null) row.track_stock = r.track; if (r.cafe != null) row.is_cafe = r.cafe;
       if (r.fam !== undefined) row.family = r.fam; if (r.alt !== undefined) row.alt_name = r.alt; if (r.note !== undefined) row.note = r.note;
@@ -811,7 +836,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '55';
+const APP_VERSION = '56';
 
 function viewSettings(el){
   el.className = 'view';

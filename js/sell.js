@@ -160,7 +160,7 @@ function askAmount(p){
     const am = m.el.querySelector('#am');
     am.oninput = () => m.el.querySelector('#amInfo').textContent = +am.value ? money(+am.value * p.price) : '';
     const ok = () => { const v = +am.value; if (v > 0){ res(Math.round(v * 1000) / 1000); m.close(); } };
-    m.el.querySelector('[data-ok]').onclick = ok; am.onkeydown = e => e.key === 'Enter' && ok();
+    m.el.querySelector('[data-ok]').onclick = ok; am.onkeydown = e => { if (e.key === 'Enter') ok(); };
     m.el.querySelector('[data-x]').onclick = () => m.close();
   });
 }
@@ -178,7 +178,7 @@ function askWeight(p){
     wg.oninput = () => { wp.value = ''; upd(); }; wp.oninput = () => { wg.value = ''; upd(); };
     m.el.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { res(+b.dataset.g / 1000); m.close(); });
     const ok = () => { const k = r2(kg() * 1000) / 1000; if (k > 0){ res(Math.round(k * 1000) / 1000); m.close(); } };
-    m.el.querySelector('[data-ok]').onclick = ok; [wg, wp].forEach(i => i.onkeydown = e => e.key === 'Enter' && ok());
+    m.el.querySelector('[data-ok]').onclick = ok; [wg, wp].forEach(i => i.onkeydown = e => { if (e.key === 'Enter') ok(); });
     m.el.querySelector('[data-x]').onclick = () => m.close();
   });
 }
@@ -349,7 +349,7 @@ async function pickCustomer(){
     Till.customer = c; Till.usePoints = false; m.close(); drawCart();
   };
   m.el.querySelector('[data-ok]').onclick = go;
-  m.el.querySelector('#cPhone').onkeydown = e => e.key === 'Enter' && go();
+  m.el.querySelector('#cPhone').onkeydown = e => { if (e.key === 'Enter') go(); };
 }
 
 // Things an owner takes: leaves the stock like a sale, but it is not a sale and no money comes in
