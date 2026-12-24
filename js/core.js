@@ -50,6 +50,8 @@ const money = n => { const v = r2(n); return (Number.isInteger(v) ? v.toString()
 const UNITS = { piece: ['قطعة','Piece'], kg: ['كيلو','Kg'], g: ['جرام','Gram'], l: ['لتر','Litre'], ml: ['مللي','ml'], pack: ['علبة / باكو','Pack'] };
 const unitLbl = u => L(...(UNITS[u] || UNITS.piece));
 const unitMany = u => LANG === 'ar' ? unitLbl(u) : ({ l: 'Litres', g: 'Grams' })[u] || unitLbl(u);
+// weight items can have a price for one tap on the till
+const tapPrice = p => isLoose(p?.unit) && +p.price > 0 && +p.tap_price > 0 ? +p.tap_price : 0;
 const isLoose = u => u === 'kg' || u === 'g' || u === 'l' || u === 'ml';
 const qtyFmt = (q, unit) => {
   const n = r2(q);
@@ -241,7 +243,7 @@ function redrawAfterSync(){
     $$('[data-quick]').forEach(b => b.onclick = () => { if (!['sell', 'owners'].includes(current)) go('sell'); const p = prodById(b.dataset.quick); if (p){ sound('tap'); pickProduct(p); } });
   }
   if (MODE === 'till' && ['sell', 'returns', 'exchange', 'owners'].includes(current)){
-    if ($('#tiles') && typeof drawTiles === 'function') drawTiles();
+    if ($('#tiles') && typeof drawTiles === 'function'){ drawCats(); drawTiles(); }
     if (typeof drawCart === 'function' && $('#cart')) drawCart();
     return;
   }

@@ -291,7 +291,7 @@ function editProduct(p, after){
     <label>${t('category')}<select id="pC"><option value="">—</option>${S.categories.map(c => `<option value="${c.id}">${esc(catName(c))}</option>`).join('')}</select></label>
     <label>${t('supplier')}<select id="pSu"><option value="">—</option>${S.suppliers.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>
     <label>${t('unit')}<select id="pU">${Object.keys(UNITS).map(u => `<option value="${u}">${esc(unitLbl(u))}${u === 'kg' ? L(' (بالوزن / الميزان)',' (by weight / scale)') : ''}</option>`).join('')}</select></label>
-    <label>${t('price')}<input id="pP" type="number" step="any" value="${+p.price}"></label><label><span>${t('cost')} <span class="muted" id="pCoN"></span></span><input id="pCo" type="number" step="any" value="${+p.cost}"></label>
+    <label>${t('price')}<input id="pP" type="number" step="any" value="${+p.price}"></label><label id="pTapL"><span>${L('الضغطة على الكاشير بكام','One tap on the till')} <span class="muted">(${L('ج','EGP')})</span></span><input id="pTap" type="number" step="any" min="0" value="${+p.tap_price || ''}" placeholder="${L('فاضية = يسأل على الوزن','empty = asks the weight')}"></label><label><span>${t('cost')} <span class="muted" id="pCoN"></span></span><input id="pCo" type="number" step="any" value="${+p.cost}"></label>
     <label><span id="pPbT"></span><input id="pPb" type="number" step="any" min="0" value="${ppbOf(p) || ''}" placeholder="${L('لو مفيش علب سيبها فاضية','empty if no boxes')}"></label>
     <label><span><span id="pPcT"></span> <span class="muted" id="pPcN"></span></span><input id="pPc" type="number" step="any" min="0" value="${ppcOf(p) ? r3(ppcOf(p) / (ppbOf(p) || 1)) : ''}"></label><label>${t('minStock')}<input id="pMin" type="number" step="any" value="${+p.min_stock || 0}"></label>
     <label><span>${L('الكمية الحالية في المخزون','Stock now')} <span class="muted" id="pStkU"></span></span><input id="pStk" type="number" step="any" value="${Math.round((+p.stock || 0) * 1000) / 1000}"></label></div>
@@ -417,6 +417,7 @@ function editProduct(p, after){
   const boxN = () => Math.max(0, +E('#pPb').value || 0);
   const cartonN = () => { const v = +E('#pPc').value; return v > 0 ? r3(v * (boxN() || 1)) : null; };
   const packs = () => { const loose = isLoose(E('#pU').value), u = loose ? unitMany(E('#pU').value) : L('قطعة','Pieces'), b = boxN(), n = cartonN();
+    E('#pTapL').style.display = isLoose(E('#pU').value) && !E('#pIng').checked ? '' : 'none';
     const liq = isLiquid(E('#pU').value); E('#pPkBox').style.display = liq && E('#pT').checked ? '' : 'none'; ['#pPb', '#pPc'].forEach(s => E(s).closest('label').style.display = liq ? 'none' : ''); if (liq) drawPk();
     E('#pPbT').textContent = L(`العلبة فيها كام ${u}`, `${u} in a box`);
     E('#pPcT').textContent = b ? L('الكرتونة فيها كام علبة','Boxes in a carton') : L(`الكرتونة فيها كام ${u}`, `${u} in a carton`);
@@ -438,7 +439,7 @@ function editProduct(p, after){
     pc.disabled = made || !!opts.length; pc.closest('label').style.opacity = pc.disabled ? '.45' : '';
     E('#pCoN').textContent = made ? L('(من الوصفة)','(from the recipe)') : ''; };
   E('#pT').addEventListener('change', costBox);
-  const showBoxes = () => { const ing = E('#pIng').checked; E('#pVarBox').style.display = E('#pBagBox').style.display = ing ? 'none' : ''; E('#pRecBox').style.display = ing || opts.length ? 'none' : '';
+  const showBoxes = () => { const ing = E('#pIng').checked; E('#pTapL').style.display = isLoose(E('#pU').value) && !ing ? '' : 'none'; E('#pVarBox').style.display = E('#pBagBox').style.display = ing ? 'none' : ''; E('#pRecBox').style.display = ing || opts.length ? 'none' : '';
     // with sizes, each size has its own price: the main price box is not used
     const pp = E('#pP'); pp.disabled = !!opts.length; pp.closest('label').style.opacity = opts.length ? '.45' : '';
     costBox(); const pc = E('#pCo'); pc.title = opts.length ? L('كل حجم ليه تكلفته من وصفته','Each size has its own cost from its recipe') : '';
@@ -518,7 +519,7 @@ function editProduct(p, after){
   const saveItem = async () => {
     const codes = [...new Set([E('#pB').value, ...extra].map(c => c.trim()).filter(Boolean))];
     const row = { name_ar: E('#pA').value.trim(), name_en: E('#pE').value.trim() || null, alt_name: E('#pAlt').value.trim() || null, note: E('#pNote').value.trim() || null, family: E('#pFam').value.trim() || null, barcode: codes[0] || null, extra_barcodes: codes.slice(1), sku: E('#pS').value.trim() || null,
-      category_id: E('#pC').value || null, supplier_id: E('#pSu').value || null, unit: E('#pU').value, price: +E('#pP').value || 0, cost: +E('#pCo').value || 0,
+      category_id: E('#pC').value || null, supplier_id: E('#pSu').value || null, unit: E('#pU').value, price: +E('#pP').value || 0, tap_price: isLoose(E('#pU').value) && +E('#pTap').value > 0 ? r2(+E('#pTap').value) : null, cost: +E('#pCo').value || 0,
       pieces_per_carton: cartonN(), pieces_per_box: boxN() || null, show_name: showNow(), min_stock: +E('#pMin').value || 0, track_stock: E('#pT').checked, is_cafe: E('#pCf').checked, is_ingredient: E('#pIng').checked, active: E('#pAc').checked, updated_at: new Date().toISOString() };
     if (!row.name_ar) return toast(L('اكتب الاسم','Enter a name'), true);
     if (row.show_name === 'en' && !row.name_en) return toast(L('اكتب الاسم الإنجليزي، أو اختار إن العربي هو اللي يظهر','Enter the English name, or choose to show the Arabic one'), true);
@@ -578,10 +579,12 @@ function editProduct(p, after){
 }
 
 function editCategories(){
-  const m = modal(`<h3>${L('الأقسام','Categories')}</h3><div id="ctList"></div><div class="row"><input id="ctNew" placeholder="${L('قسم جديد','New category')}" class="grow"><button class="btn" id="ctAdd">${t('add')}</button></div>`);
+  const m = modal(`<h3>${L('الأقسام','Categories')}</h3><div id="ctList"></div><div class="row"><input id="ctNew" placeholder="${L('قسم جديد','New category')}" class="grow"><button class="btn" id="ctAdd">${t('add')}</button></div>
+    <p class="muted">${L('شيل علامة "على الكاشير" عشان تخفي القسم من عند الكاشير. أصنافه بتفضل في "الكل"، وبالباركود، ولما يكتب الاسم.','Untick "On the till" to hide a category from the cashier. Its items still show in All, by barcode and by typing the name.')}</p>`, { wide: true });
   const draw = () => {
     m.el.querySelector('#ctList').innerHTML = S.categories.map(c => `<div class="row" style="margin:4px 0"><input data-c="${c.id}" data-k="name_ar" value="${esc(c.name_ar)}" class="grow">
       <input data-c="${c.id}" data-k="name_en" value="${esc(c.name_en || '')}" placeholder="English" class="grow"><input data-c="${c.id}" data-k="sort" type="number" value="${c.sort}" style="width:70px">
+      <label class="row" style="gap:5px;margin:0" title="${L('لو شلت العلامة: القسم مش هيظهر على الكاشير، بس أصنافه تفضل في "الكل" وبالباركود وبالاسم','Unticked: the tab is hidden on the till, but its items stay in All, by barcode and by name')}"><input type="checkbox" data-ctill="${c.id}" ${c.on_till !== false ? 'checked' : ''} style="width:auto;min-height:0">${L('على الكاشير','On the till')}</label>
       <span class="muted" style="min-width:60px">${S.products.filter(p => p.category_id === c.id).length} ${L('صنف','items')}</span>
       <button class="btn alt sm" data-cdel="${c.id}" title="${t('delete')}">✕</button></div>`).join('');
     $$('[data-cdel]', m.el).forEach(b => b.onclick = async () => {
@@ -590,6 +593,8 @@ function editCategories(){
       const { error } = await sb.from('categories').delete().eq('id', c.id); if (error) return toast(error.message, true);
       logAct('category_delete', { name: c.name_ar }); await refreshData(); draw();
     });
+    $$('[data-ctill]', m.el).forEach(x => x.onchange = async () => { const c = S.categories.find(y => y.id === x.dataset.ctill); const { error } = await sb.from('categories').update({ on_till: x.checked }).eq('id', c.id); if (error){ x.checked = !x.checked; return toast(error.message, true); }
+      logAct('category_till', { name: c.name_ar, shown: x.checked }); toast(t('saved')); await refreshData(); });
     $$('[data-c]', m.el).forEach(i => i.onchange = async () => { await sb.from('categories').update({ [i.dataset.k]: i.dataset.k === 'sort' ? +i.value : i.value }).eq('id', i.dataset.c); await refreshData(); });
   };
   m.el.querySelector('#ctAdd').onclick = async () => { const n = m.el.querySelector('#ctNew').value.trim(); if (!n) return; await sb.from('categories').insert({ name_ar: n, sort: S.categories.length }); await refreshData(); m.el.querySelector('#ctNew').value = ''; draw(); };
@@ -865,7 +870,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '63';
+const APP_VERSION = '64';
 
 function viewSettings(el){
   el.className = 'view';

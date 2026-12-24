@@ -10,14 +10,12 @@ const Till = {
 function viewSell(el, mode){
   if (mode && mode !== Till.mode){ Till.mode = mode; Till.lines = []; Till.outLines = []; Till.paid = null; Till.exchSide = 'in'; }
   el.className = 'view sell'; el.style.padding = '10px';
-  const cats = S.categories.filter(c => S.products.some(p => p.category_id === c.id && p.active && !p.is_ingredient)); // only tabs that have something to sell
   el.innerHTML = `
   <div class="left">
     <div class="search"><span class="lbl">${L('اكتب اسم الصنف / امسح الباركود','Type product name / scan barcode')}</span>
       <div class="box"><input id="q" placeholder="${t('search')}" autocomplete="off" value="${esc(Till.q)}">
       <button class="btn alt" id="clearQ" title="Esc">✕</button></div></div>
-    <div class="cats"><button data-c="all" class="${Till.cat==='all'?'on':''}">${t('all')}</button>
-      ${cats.map(c => `<button data-c="${c.id}" class="${Till.cat===c.id?'on':''}">${esc(catName(c))}</button>`).join('')}</div>
+    <div class="cats"></div>
     <div class="tiles" id="tiles"></div>
   </div>
   <div class="cart" id="cart"></div>`;
@@ -25,15 +23,22 @@ function viewSell(el, mode){
   q.oninput = () => { Till.q = q.value; drawTiles(); };
   q.onkeydown = e => { if (e.key === 'Enter'){ e.preventDefault(); scanOrSearch(q.value); } if (e.key === 'Escape'){ q.value=''; Till.q=''; Till.fam = null; drawTiles(); } };
   $('#clearQ').onclick = () => { q.value=''; Till.q=''; drawTiles(); q.focus(); };
-  $$('.cats button').forEach(b => b.onclick = () => { Till.cat = b.dataset.c; Till.fam = null; $$('.cats button').forEach(x => x.classList.toggle('on', x === b)); drawTiles(); });
-  drawTiles(); drawCart();
+  drawCats(); drawTiles(); drawCart();
   setTimeout(() => q.focus(), 50);
 }
 
+// the category tabs: only ones with something to sell, and not hidden by the manager (their items still show in All, by barcode and by name)
+function drawCats(){
+  const box = $('.sell .cats'); if (!box) return;
+  const cats = S.categories.filter(c => c.on_till !== false && S.products.some(p => p.category_id === c.id && p.active && !p.is_ingredient));
+  if (Till.cat !== 'all' && !cats.some(c => c.id === Till.cat)) Till.cat = 'all';
+  box.innerHTML = [['all', t('all')], ...cats.map(c => [c.id, catName(c)])].map(([id, n]) => `<button data-c="${id}" class="${Till.cat === id ? 'on' : ''}">${esc(n)}</button>`).join('');
+  $$('button', box).forEach(b => b.onclick = () => { Till.cat = b.dataset.c; Till.fam = null; $$('button', box).forEach(x => x.classList.toggle('on', x === b)); drawTiles(); });
+}
 function visibleProducts(){
   const nq = norm(Till.q);
   const list = S.products.filter(p => p.active && !p.is_ingredient &&
-    (Till.cat === 'all' || p.category_id === Till.cat) &&
+    (nq || Till.cat === 'all' || p.category_id === Till.cat) &&   // typing a name looks in every category
     (!nq || norm(p.name_ar).includes(nq) || norm(p.name_en).includes(nq) || norm(p.alt_name).includes(nq) || codeLike(p, nq) || norm(p.sku).includes(nq)));
   if (P.sortItems === 'priceUp') list.sort((a, b) => a.price - b.price);
   else if (P.sortItems === 'priceDown') list.sort((a, b) => b.price - a.price);
@@ -64,7 +69,7 @@ function tileHtml(p){
   const off = tileOffer(p); const low = P.lowBadge && p.track_stock && !p.is_cafe && +p.min_stock > 0 && +p.stock <= +p.min_stock;
   const ph = P.photos ? `<div class="ph">${p.image_url ? `<img loading="lazy" decoding="async" draggable="false" alt="" src="${esc(p.image_url)}" onload="this.classList.add('ok')" onerror="this.remove()">` : esc(pName(p).slice(0,1))}</div>` : '';
   return `<button class="tile" data-p="${p.id}">${off ? `<span class="badge">${esc(off)}</span>` : ''}${low ? `<span class="low">${L('قليل','low')}</span>` : ''}
-    ${ph}<div class="pr num">${S.options.some(o => o.product_id === p.id) ? '&nbsp;' : money(p.price) + (isLoose(p.unit) ? ' / ' + unitLbl(p.unit) : '')}</div><div class="nm">${esc(pName(p))}</div></button>`;
+    ${ph}<div class="pr num">${S.options.some(o => o.product_id === p.id) ? '&nbsp;' : (tapPrice(p) ? `<b class="tap">${money(tapPrice(p))}</b> · ` : '') + money(p.price) + (isLoose(p.unit) ? ' / ' + unitLbl(p.unit) : '')}</div><div class="nm">${esc(pName(p))}</div></button>`;
 }
 function drawTiles(){
   const box = $('#tiles'); if (!box) return;
@@ -122,7 +127,9 @@ async function pickProduct(p){
   if (!p) return;
   let qty = 1, options = null, unitPrice = +p.price;
   let extra = null;
-  if (p.unit === 'kg'){
+  // an item with a tap price (10 EGP of seeds) goes straight in; ⚖ on its line changes the weight. Not for returns or what an owner takes
+  if (tapPrice(p) && targetList() === Till.lines && Till.mode !== 'owner') qty = Math.round(tapPrice(p) / +p.price * 1e6) / 1e6;   // kept finer than a gram, so the line is exactly that price
+  else if (p.unit === 'kg'){
     const r = await askWeight(p); if (!r) return; qty = r;
   } else if (isLoose(p.unit)){
     const r = await askAmount(p); if (!r) return; qty = r;
@@ -216,7 +223,7 @@ function askOptions(p, opts){
 function lineHtml(l, idx, side){
   const opt = l.options ? Object.values(l.options).join('، ') : '';
   const qty = isLoose(l.unit)
-    ? `<button data-side="${side}" data-i="${idx}" data-a="w" title="${t('weightTitle')}">⚖</button><span>${qtyFmt(l.qty,l.unit)}</span><button data-side="${side}" data-i="${idx}" data-a="x">×</button>`
+    ? `<button data-side="${side}" data-i="${idx}" data-a="x" title="${t('delete')}">×</button><span>${qtyFmt(l.qty,l.unit)}</span><button data-side="${side}" data-i="${idx}" data-a="w" title="${t('weightTitle')}">⚖</button>`
     : `<button data-side="${side}" data-i="${idx}" data-a="-">−</button><span>${l.qty}</span><button data-side="${side}" data-i="${idx}" data-a="+">+</button>`;
   return `<div class="line"><div><div class="t">${esc(l.name)}</div>${opt ? `<div class="sub">${esc(opt)}</div>` : ''}
       ${l.discount ? `<div class="disc">−${money(l.discount)} ${esc(l.offer || '')}</div>` : ''}</div>
