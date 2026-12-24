@@ -275,9 +275,9 @@ const catName = c => c ? (LANG === 'ar' ? c.name_ar : (c.name_en || c.name_ar)) 
 // the name chosen on the item screen shows everywhere; with no choice it follows the language
 const pName = p => p ? ((p.show_name ? p.show_name === 'en' : LANG !== 'ar') ? (p.name_en || p.name_ar) : p.name_ar) : '';
 /* Piece / box / carton. pieces_per_carton is always the total pieces in a carton. */
-// in litres or kilos a box can hold 1, or less (a 1 L or half-litre milk box); in pieces it is more than 1
-const ppbOf = p => { const n = +p?.pieces_per_box || 0; return n > (isLoose(p?.unit) ? 0 : 1) ? n : 0; };
-const ppcOf = p => +p?.pieces_per_carton > 1 ? +p.pieces_per_carton : 0;
+// empty = not known. Any number typed counts, 1 or less too (a 1 kg pack, a half-litre box)
+const ppbOf = p => Math.max(0, +p?.pieces_per_box || 0);
+const ppcOf = p => Math.max(0, +p?.pieces_per_carton || 0);
 const unitSize = (p, u) => u === 'carton' ? ppcOf(p) || 1 : u === 'box' ? ppbOf(p) || 1 : 1;
 const packName = (p, u) => u === 'carton' ? L('كرتونة','carton') : u === 'box' ? L('علبة','box') : isLoose(p?.unit) ? unitLbl(p.unit) : L('قطعة','pc');
 const packNote = p => { const b = ppbOf(p), c = ppcOf(p), a = [];

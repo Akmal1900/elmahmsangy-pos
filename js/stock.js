@@ -264,9 +264,7 @@ function purNew(box){
   let d = store.get('purDraft', null);
   if (!d || d.v !== 2) d = { v: 2, date: '', items: [], paid: {}, paidEdit: {}, lastSup: '' };
   const save = () => store.set('purDraft', d);
-  const modesOf = p => { const liquid = p?.unit === 'l' || p?.unit === 'ml';   // litres always offer carton and box; kilos only when the size is on the item
-    return isLoose(p?.unit) ? [...(liquid || ppcOf(p) ? [['carton', L('كرتونة','Carton')]] : []), ...(liquid || ppbOf(p) ? [['box', L('علبة','Box')]] : []), ['kg', unitLbl(p.unit)]]
-    : [['carton', L('كرتونة','Carton')], ['box', L('علبة','Box')], ['piece', L('قطعة','Piece')]]; };
+  const modesOf = p => [['carton', L('كرتونة','Carton')], ['box', L('علبة','Box')], isLoose(p?.unit) ? ['kg', unitLbl(p.unit)] : ['piece', L('قطعة','Piece')]];
   const startMode = p => { const u = buyUnit(p); return u === 'piece' && isLoose(p.unit) ? 'kg' : u; };
   const unitCost = (p, mode) => { const n = unitSize(p, mode); return (n !== 1 ? r2(+p.cost * n) : +p.cost) || null; };
   // a box or carton whose size isn't known yet: ask once, and keep it on the item
@@ -274,7 +272,7 @@ function purNew(box){
     if (mode === 'box' ? ppbOf(p) : mode === 'carton' ? ppcOf(p) : true) return true;
     const b = ppbOf(p), loose = isLoose(p.unit), u = loose ? unitMany(p.unit) : L('قطعة','pieces');
     const n = await askNumber(`${pName(p)} — ${mode === 'box' ? L(`العلبة فيها كام ${u}؟`, `How many ${u} in a box?`) : b ? L('الكرتونة فيها كام علبة؟','How many boxes in a carton?') : L(`الكرتونة فيها كام ${u}؟`, `How many ${u} in a carton?`)}`);
-    if (!(n > 0)) return false; if (n === 1 && mode === 'box' && !loose) return false;
+    if (!(n > 0)) return false;
     const patch = mode === 'box' ? { pieces_per_box: n } : { pieces_per_carton: r3(n * (b || 1)) };
     const { error } = await sb.from('products').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', p.id); if (error){ toast(error.message, true); return false; }
     Object.assign(prodById(p.id) || p, patch); dropOldReloads(); store.set('products', S.products); logAct('item_edit', { name: p.name_ar, ...patch }); return true;

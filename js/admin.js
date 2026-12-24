@@ -234,7 +234,7 @@ function viewProducts(el){
   $('#ipQ').oninput = e => { itemsTab.q = e.target.value; draw(); };
   $('#ipC').onchange = e => { itemsTab.cat = e.target.value; draw(); };
   $$('#ipKind [data-k]').forEach(b => b.onclick = () => { if (itemsTab.kind !== b.dataset.k) itemsTab.f = F0(); itemsTab.kind = b.dataset.k; viewProducts(el); });
-  $('#ipAdd').onclick = () => editProduct(itemsTab.kind === 'sup' ? { name_ar:'', unit:'piece', price:0, cost:0, pieces_per_carton:1, min_stock:0, track_stock:true, active:true, is_ingredient:true } : null, draw);
+  $('#ipAdd').onclick = () => editProduct(itemsTab.kind === 'sup' ? { name_ar:'', unit:'piece', price:0, cost:0, pieces_per_carton:null, min_stock:0, track_stock:true, active:true, is_ingredient:true } : null, draw);
   if ($('#ipCats')) $('#ipCats').onclick = editCategories;
   if ($('#ipFam')) $('#ipFam').onclick = () => groupItems(null, draw);
   if ($('#ipImp')) $('#ipImp').onclick = importCSV;
@@ -273,7 +273,7 @@ function groupItems(name, after){
 }
 
 function editProduct(p, after){
-  p = p || { name_ar:'', unit:'piece', price:0, cost:0, pieces_per_carton:1, min_stock:0, track_stock:true, active:true };
+  p = p || { name_ar:'', unit:'piece', price:0, cost:0, pieces_per_carton:null, min_stock:0, track_stock:true, active:true };
   const opts = p.id ? S.options.filter(o => o.product_id === p.id).map(o => ({ ...o, rec: S.recipes.filter(r => r.option_id === o.id).map(r => ({ ...r })) })) : [];
   let rec = p.id ? S.recipes.filter(r => r.product_id === p.id && !r.option_id && !r.once).map(r => ({ ...r })) : [];
   const bags = p.id ? S.recipes.filter(r => r.product_id === p.id && r.once).map(r => ({ ...r })) : [];   // bags chosen by the price of the sale
@@ -392,8 +392,8 @@ function editProduct(p, after){
   let tTouched = !!p.id; E('#pT').addEventListener('change', () => tTouched = true);
   // piece / box / carton: with boxes the carton is counted in boxes, without them in pieces
   let tot0 = ppcOf(p), pcTouched = false;
-  const boxN = () => { const v = +E('#pPb').value || 0; return v > (isLoose(E('#pU').value) ? 0 : 1) ? v : 0; };
-  const cartonN = () => { const v = +E('#pPc').value; return v > 0 ? r3(v * (boxN() || 1)) : 1; };
+  const boxN = () => Math.max(0, +E('#pPb').value || 0);
+  const cartonN = () => { const v = +E('#pPc').value; return v > 0 ? r3(v * (boxN() || 1)) : null; };
   const packs = () => { const loose = isLoose(E('#pU').value), u = loose ? unitMany(E('#pU').value) : L('قطعة','Pieces'), b = boxN(), n = cartonN();
     E('#pPbT').textContent = L(`العلبة فيها كام ${u}`, `${u} in a box`);
     E('#pPcT').textContent = b ? L('الكرتونة فيها كام علبة','Boxes in a carton') : L(`الكرتونة فيها كام ${u}`, `${u} in a carton`);
@@ -645,7 +645,7 @@ function importCSV(){
     rows = data.slice(1).map(r => ({ name_ar: r[ix.name]?.trim(), name_en: ix.en >= 0 ? r[ix.en] : null, barcode: ix.bc >= 0 ? r[ix.bc]?.trim() || null : null, sku: ix.sku >= 0 ? r[ix.sku] : null,
       cat: ix.cat >= 0 ? r[ix.cat]?.trim() : '', price: ix.price >= 0 ? parseFloat(r[ix.price]) || 0 : 0, cost: ix.cost >= 0 ? parseFloat(r[ix.cost]) || 0 : 0,
       stock: ix.stock >= 0 ? parseFloat(r[ix.stock]) : null, unit: ix.unit >= 0 && /kg|weight|وزن|كيلو/i.test(r[ix.unit]) ? 'kg' : 'piece',
-      ppc: ix.ppc >= 0 ? parseFloat(r[ix.ppc]) || 1 : null, ppb: ix.ppb >= 0 ? parseFloat(r[ix.ppb]) || null : null, img: ix.img >= 0 ? r[ix.img] || null : null,
+      ppc: ix.ppc >= 0 ? parseFloat(r[ix.ppc]) || null : null, ppb: ix.ppb >= 0 ? parseFloat(r[ix.ppb]) || null : null, img: ix.img >= 0 ? r[ix.img] || null : null,
       sup: ix.sup >= 0 ? r[ix.sup]?.trim() : '', min: ix.min >= 0 ? parseFloat(r[ix.min]) || 0 : null,
       track: ix.track >= 0 ? yes(r[ix.track]) : null, cafe: ix.cafe >= 0 ? yes(r[ix.cafe]) : null,
       fam: ix.fam >= 0 ? r[ix.fam]?.trim() || null : undefined, alt: ix.alt >= 0 ? r[ix.alt]?.trim() || null : undefined, note: ix.note >= 0 ? r[ix.note]?.trim() || null : undefined,
@@ -837,7 +837,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '58';
+const APP_VERSION = '59';
 
 function viewSettings(el){
   el.className = 'view';
