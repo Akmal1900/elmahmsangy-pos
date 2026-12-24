@@ -178,7 +178,7 @@ async function restockList(box){
       return `<div class="section"><div class="row" style="align-items:center;gap:8px"><h3 class="grow" style="margin:0">${esc(sup ? sup.name : L('بدون مورد','No supplier'))} · ${money(list.reduce((a, r) => a + r.cost, 0))}</h3>
         <button class="btn sm" data-osheet="${esc(sid)}">${L('ورقة الطلب','Order sheet')}</button></div>
       <table><thead><tr><th>${t('name')}</th><th>${L('اشتري','Buy')}</th><th>${L('اتباع','Sold')}</th><th>${t('stockQty')}</th><th>${L('تكلفة تقريبية','Approx. cost')}</th></tr></thead><tbody>
-      ${list.sort((a, b) => b.n - a.n).map(r => `<tr><td>${esc(pName(r.p))}${basis(r)}</td><td><b>${r.n} ${packName(r.p, r.unit)}</b>${r.unit !== 'piece' ? ` <span class="muted">(${r3(r.n * r.size)} ${packName(r.p, 'piece')})</span>` : ''}</td>
+      ${list.sort((a, b) => b.n - a.n).map(r => `<tr><td>${esc(pName(r.p))}${basis(r)}</td><td><b>${r.n} ${packFull(r.p, r.unit)}</b>${r.unit !== 'piece' ? ` <span class="muted">(${r3(r.n * r.size)} ${packName(r.p, 'piece')})</span>` : ''}</td>
         <td class="num">${r2(r.sold)}</td><td class="num">${r2(r.p.stock)}</td><td class="num">${+r.p.cost ? money(r.cost) : '—'}</td></tr>`).join('')}</tbody></table></div>`;
     }).join('') : `<p>${L('مفيش حاجة محتاجة تتشتري دلوقتي.','Nothing needs buying right now.')}</p>`;
   };
@@ -193,7 +193,7 @@ async function restockList(box){
 function orderSheet(sid, rows){
   const sup = S.suppliers.find(s => s.id === sid), st = S.settings.store || {};
   const lines = rows.sort((a, b) => pName(a.p).localeCompare(pName(b.p), 'ar')).map(r => ({ p: r.p, on: true, unit: r.unit, qty: r.n, need: r.need,
-    units: [ppcOf(r.p) && 'carton', ppbOf(r.p) && 'box', 'piece'].filter(Boolean) }));
+    units: [ppcOf(r.p) && 'carton', ppbOf(r.p) && 'box', packsOf(r.p).length ? 'pack' : 'piece'].filter(Boolean) }));
   const m = modal(`<h3>${L('ورقة الطلب','Order sheet')} — ${esc(sup ? sup.name : L('بدون مورد','No supplier'))}</h3>
     <p class="muted">${L('غيّر الكميات لو حابب، وشيل علامة اللي مش عايزه.','Change the amounts if you like, and untick anything you don\'t want.')}</p>
     <table><thead><tr><th></th><th>${t('name')}</th><th>${L('الكمية','Qty')}</th><th>${L('تكلفة تقريبية','Approx. cost')}</th></tr></thead><tbody id="osB"></tbody>
@@ -201,11 +201,11 @@ function orderSheet(sid, rows){
     <label>${L('ملاحظة للمورد','Note to the supplier')}<input id="osN" placeholder="${L('مثلاً: التوصيل بكرة الصبح','e.g. deliver tomorrow morning')}"></label>
     <div class="foot"><button class="btn alt" data-x>${L('قفل','Close')}</button><button class="btn alt" id="osPrint">${L('طباعة','Print')}</button><button class="btn" id="osWa">${L('ابعت واتساب','Send on WhatsApp')}</button></div>`, { wide: true });
   const E = s => m.el.querySelector(s);
-  const unitTxt = l => packName(l.p, l.unit);
+  const unitTxt = l => packFull(l.p, l.unit);
   const cost = l => (+l.qty || 0) * unitSize(l.p, l.unit) * +l.p.cost;
   const tot = () => { E('#osT').textContent = money(r2(lines.filter(l => l.on).reduce((a, l) => a + cost(l), 0))); };
   E('#osB').innerHTML = lines.map((l, i) => `<tr><td><input type="checkbox" data-on="${i}" checked style="width:auto;min-height:0"></td><td>${esc(pName(l.p))}</td>
-    <td><div class="row" style="gap:4px"><input type="number" step="any" min="0" data-q="${i}" value="${l.qty}" style="width:80px">${l.units.length > 1 ? `<select data-u="${i}" style="width:auto">${l.units.map(u => `<option value="${u}" ${u === l.unit ? 'selected' : ''}>${esc(packName(l.p, u))}</option>`).join('')}</select>` : `<span class="muted">${esc(unitTxt(l))}</span>`}</div></td><td class="num" data-c="${i}">${+l.p.cost ? money(r2(cost(l))) : '—'}</td></tr>`).join('');
+    <td><div class="row" style="gap:4px"><input type="number" step="any" min="0" data-q="${i}" value="${l.qty}" style="width:80px">${l.units.length > 1 ? `<select data-u="${i}" style="width:auto">${l.units.map(u => `<option value="${u}" ${u === l.unit ? 'selected' : ''}>${esc(packFull(l.p, u))}</option>`).join('')}</select>` : `<span class="muted">${esc(unitTxt(l))}</span>`}</div></td><td class="num" data-c="${i}">${+l.p.cost ? money(r2(cost(l))) : '—'}</td></tr>`).join('');
   m.el.querySelectorAll('[data-u]').forEach(c => c.onchange = () => { const l = lines[+c.dataset.u]; l.unit = c.value; l.qty = l.unit === 'piece' && isLoose(l.p.unit) ? r2(l.need) : Math.ceil(r3(l.need / unitSize(l.p, l.unit)));
     const q = E(`[data-q="${c.dataset.u}"]`); q.value = l.qty; q.oninput(); });
   m.el.querySelectorAll('[data-on]').forEach(c => c.onchange = () => { lines[+c.dataset.on].on = c.checked; tot(); });
@@ -264,9 +264,23 @@ function purNew(box){
   let d = store.get('purDraft', null);
   if (!d || d.v !== 2) d = { v: 2, date: '', items: [], paid: {}, paidEdit: {}, lastSup: '' };
   const save = () => store.set('purDraft', d);
-  const modesOf = p => [['carton', L('كرتونة','Carton')], ['box', L('علبة','Box')], isLoose(p?.unit) ? ['kg', unitLbl(p.unit)] : ['piece', L('قطعة','Piece')]];
+  // liquids are bought by bottle size: each line keeps its size (r.size)
+  const sizeOf = r => packsOf(prodById(r.product_id)).find(k => +k.size === +r.size);
+  const litres = r => { const p = prodById(r.product_id), k = sizeOf(r); return k && r.mode !== 'kg' ? packLitres(k, r.mode) || 1 : unitSize(p, r.mode); };
+  const lineCost = r => { const p = prodById(r.product_id), n = litres(r); return (n !== 1 ? r2(+p.cost * n) : +p.cost) || null; };
+  const savePacks = async (p, list, quiet) => { const patch = { packs: list, ...packTotals(list[0]) };
+    const { error } = await sb.from('products').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', p.id); if (error){ toast(error.message, true); return false; }
+    Object.assign(prodById(p.id) || p, patch); dropOldReloads(); store.set('products', S.products); if (!quiet) logAct('item_edit', { name: p.name_ar, packs: list }); return true; };
+  // asks only for what isn't known yet (size, pieces in a box, boxes in a carton) and keeps it on the item
+  const needPack = async (p, mode, size) => {
+    const list = packsOf(p).map(k => ({ ...k })), u = unitMany(p.unit); let k = list.find(x => +x.size === +size), dirty = false;
+    if (!k){ const n = await askNumber(`${pName(p)} — ${L(`القطعة الواحدة كام ${u}؟`, `How many ${u} in one piece?`)}`); if (!(n > 0)) return null;
+      k = list.find(x => +x.size === n); if (!k){ list.push(k = { size: n, box: null, carton: null }); dirty = true; } }
+    if ((mode === 'box' || mode === 'carton') && !(+k.box > 0) && !(mode === 'carton' && +k.carton > 0)){ const n = await askNumber(`${pName(p)} ${k.size} ${unitLbl(p.unit)} — ${L('العلبة فيها كام قطعة؟','How many pieces in a box?')}`); if (!(n > 0)) return null; k.box = n; dirty = true; }
+    if (mode === 'carton' && !(+k.carton > 0)){ const n = await askNumber(`${pName(p)} ${k.size} ${unitLbl(p.unit)} — ${L('الكرتونة فيها كام علبة؟','How many boxes in a carton?')}`); if (!(n > 0)) return null; k.carton = n; dirty = true; }
+    return dirty && !(await savePacks(p, list)) ? null : k; };
+  const modesOf = p => isLiquid(p?.unit) ? [['carton', L('كرتونة','Carton')], ['box', L('علبة','Box')], ['pack', L('قطعة','Piece')], ...(packsOf(p).length ? [] : [['kg', unitLbl(p.unit)]])] : [['carton', L('كرتونة','Carton')], ['box', L('علبة','Box')], isLoose(p?.unit) ? ['kg', unitLbl(p.unit)] : ['piece', L('قطعة','Piece')]];
   const startMode = p => { const u = buyUnit(p); return u === 'piece' && isLoose(p.unit) ? 'kg' : u; };
-  const unitCost = (p, mode) => { const n = unitSize(p, mode); return (n !== 1 ? r2(+p.cost * n) : +p.cost) || null; };
   // a box or carton whose size isn't known yet: ask once, and keep it on the item
   const needSize = async (p, mode) => {
     if (mode === 'box' ? ppbOf(p) : mode === 'carton' ? ppcOf(p) : true) return true;
@@ -298,6 +312,7 @@ function purNew(box){
     gs.forEach((g, gi) => { const t1 = G.querySelector(`[data-gt="${gi}"]`), pi = G.querySelector(`[data-gp="${gi}"]`), rest = G.querySelector(`[data-gr="${gi}"]`);
       if (t1) t1.textContent = money(groupTot(g)); if (pi && !d.paidEdit[g.sup]) pi.value = groupTot(g);
       if (rest){ const left = r2(groupTot(g) - paidOf(g)); rest.textContent = left > 0 ? L(`يتبقى عليك ${money(left)}`, `${money(left)} left on account`) : ''; } });
+    G.querySelectorAll('[data-ltr]').forEach(c => { const r = d.items[+c.dataset.ltr]; if (r) c.textContent = `= ${r3((+r.qty || 0) * litres(r))} ${unitLbl(prodById(r.product_id)?.unit)}`; });
     G.querySelectorAll('[data-lt]').forEach(c => { const r = d.items[+c.dataset.lt]; if (r) c.textContent = money(lineTot(r)); });
     box.querySelector('#puTot').textContent = money(r2(gs.reduce((a, g) => a + groupTot(g), 0)));
     box.querySelector('#puPaidAll').textContent = gs.length > 1 ? L(`${gs.length} موردين · مدفوع ${money(r2(gs.reduce((a, g) => a + paidOf(g), 0)))}`, `${gs.length} suppliers · paying ${money(r2(gs.reduce((a, g) => a + paidOf(g), 0)))}`) : '';
@@ -310,7 +325,7 @@ function purNew(box){
         <div class="grow"></div><div class="pu-gtot">${L('حساب المورد','Supplier total')} <b class="num" data-gt="${gi}"></b></div></div>
       <table><thead><tr><th>${t('name')}</th><th style="width:200px">${L('الوحدة','Unit')}</th><th style="width:120px">${L('الكمية','Qty')}</th><th style="width:140px">${L('سعر الوحدة','Unit cost')}</th><th style="width:150px">${L('الصلاحية (اختياري)','Expiry (optional)')}</th><th style="width:120px">${t('total')}</th><th style="width:44px"></th></tr></thead><tbody>
       ${g.rows.map(r => { const i = d.items.indexOf(r), p = prodById(r.product_id);
-        return `<tr><td>${esc(pName(p))}${packNote(p) ? ` <span class="muted">(${packNote(p)})</span>` : ''}</td>
+        return `<tr><td>${esc(pName(p))}${packsOf(p).length ? ` <select data-ps="${i}" style="width:auto">${packsOf(p).map(k => `<option value="${k.size}" ${+k.size === +r.size ? 'selected' : ''}>${k.size} ${unitLbl(p.unit)}${+k.box ? ` × ${k.box}` : ''}</option>`).join('')}<option value="new">+ ${L('حجم تاني','Another size')}</option></select> <span class="muted" data-ltr="${i}"></span>` : packNote(p) ? ` <span class="muted">(${packNote(p)})</span>` : ''}</td>
           <td><div class="seg3">${modesOf(p).map(([k, n]) => `<button data-md="${i}" data-mv="${k}" class="${r.mode === k ? 'on' : ''}">${n}</button>`).join('')}</div></td>
           <td><input type="number" step="any" min="0" data-q="${i}" value="${r.qty ?? ''}"></td>
           <td><input type="number" step="any" min="0" data-c="${i}" value="${r.cost ?? ''}"></td>
@@ -321,7 +336,10 @@ function purNew(box){
         ${d.paidEdit[g.sup] ? `<button class="btn alt sm" data-gpa="${gi}">${L('ادفع الحساب كله','Pay it all')}</button>` : ''}<span class="muted" data-gr="${gi}"></span></div>
     </div>`).join('') : `<div class="empty muted">${L('دوّر على صنف فوق عشان تضيفه. لو الأصناف من أكتر من مورد، كل مورد هيظهر في جزء لوحده بحسابه.','Search for an item above to add it. Items from different suppliers show in separate parts, each with its own total.')}</div>`;
     G.querySelectorAll('[data-gs]').forEach(sel => sel.onchange = () => { const g = gs[+sel.dataset.gs]; g.rows.forEach(r => r.sup = sel.value); d.lastSup = sel.value || d.lastSup; draw(); });
-    G.querySelectorAll('[data-md]').forEach(b => b.onclick = async () => { const r = d.items[+b.dataset.md]; let p = prodById(r.product_id); if (r.mode === b.dataset.mv || !(await needSize(p, b.dataset.mv))) return; p = prodById(r.product_id); r.mode = b.dataset.mv; r.cost = unitCost(p, r.mode); draw(); });
+    G.querySelectorAll('[data-md]').forEach(b => b.onclick = async () => { const r = d.items[+b.dataset.md]; const p = prodById(r.product_id), mv = b.dataset.mv; if (r.mode === mv) return;
+      if (isLiquid(p.unit) && mv !== 'kg'){ const k = await needPack(p, mv, r.size); if (!k) return; r.size = +k.size; } else if (!(await needSize(p, mv))) return;
+      r.mode = mv; r.cost = lineCost(r); draw(); });
+    G.querySelectorAll('[data-ps]').forEach(s => s.onchange = async () => { const r = d.items[+s.dataset.ps], k = await needPack(prodById(r.product_id), r.mode, s.value === 'new' ? null : +s.value); if (k){ r.size = +k.size; r.cost = lineCost(r); } draw(); });
     G.querySelectorAll('[data-q]').forEach(inp => inp.oninput = () => { d.items[+inp.dataset.q].qty = inp.value === '' ? null : +inp.value; totals(); });
     G.querySelectorAll('[data-ex]').forEach(inp => inp.onchange = () => { d.items[+inp.dataset.ex].exp = inp.value || null; save(); });
     G.querySelectorAll('[data-c]').forEach(inp => inp.oninput = () => { d.items[+inp.dataset.c].cost = inp.value === '' ? null : +inp.value; totals(); });
@@ -335,9 +353,11 @@ function purNew(box){
   box.querySelector('#puDate').onchange = e => { d.date = e.target.value; save(); };
   itemPicker(box.querySelector('#puAdd'), { filter: p => p.track_stock || p.is_ingredient, onPick: p => {
     const sup = p.supplier_id || d.lastSup || '';
-    const ex = d.items.find(r => r.product_id === p.id);
-    if (ex) ex.qty = (+ex.qty || 0) + 1;
-    else { const mode = startMode(p); d.items.push({ product_id: p.id, sup, mode, qty: 1, cost: unitCost(p, mode) }); }
+    // a liquid picked again takes its next size, so 1 L and 1.5 L can come in the same delivery
+    const mine = d.items.filter(r => r.product_id === p.id), ks = packsOf(p), free = ks.find(k => !mine.some(r => +r.size === +k.size));
+    if (mine.length && !free) mine.at(-1).qty = (+mine.at(-1).qty || 0) + 1;
+    else { let mode = startMode(p); if (free && !packLitres(free, mode === 'kg' ? 'pack' : mode)) mode = packLitres(free, 'box') ? 'box' : 'pack';
+      const r = { product_id: p.id, sup, mode, qty: 1, ...(free ? { size: +free.size } : {}) }; r.cost = lineCost(r); d.items.push(r); }
     draw(); } });
   box.querySelector('#puSave').onclick = async () => {
     const gs = groups();
@@ -348,11 +368,12 @@ function purNew(box){
     const at = d.date && d.date !== localDate() ? new Date(d.date + 'T12:00:00').toISOString() : new Date().toISOString();
     let grand = 0;
     for (const g of gs){
-      const items = g.rows.map(r => { const p = prodById(r.product_id), q = +r.qty || 0, c = +r.cost || 0, one = c / unitSize(p, r.mode);
+      const items = g.rows.map(r => { const p = prodById(r.product_id), q = +r.qty || 0, c = +r.cost || 0, n = litres(r), one = c / n, k = sizeOf(r);
         return { product_id: r.product_id, unit: r.mode, cartons: r.mode === 'carton' ? q : 0, boxes: r.mode === 'box' ? q : 0, pieces: ['carton', 'box'].includes(r.mode) ? 0 : q,
-          unit_cost: one, carton_cost: r2(one * (ppcOf(p) || 1)), line_total: r2(q * c), ...(r.exp ? { expires_on: r.exp } : {}) }; });
+          unit_cost: one, carton_cost: r2(one * (ppcOf(p) || 1)), line_total: r2(q * c), ...(k && r.mode !== 'kg' ? { total: r3(q * n), pack_size: +k.size } : {}), ...(r.exp ? { expires_on: r.exp } : {}) }; });
       const { data, error } = await sb.rpc('record_purchase', { p: { id: uuid(), supplier_id: g.sup, items, paid: paidOf(g), paid_method: d.meth?.[g.sup] || 'cash', staff_id: S.user.id, created_at: at } });
       if (error){ btn.disabled = false; d.items = d.items.filter(r => !gs.slice(0, gs.indexOf(g)).some(x => x.sup === r.sup)); save(); draw(); return toast(error.message, true); }
+      for (const r of g.rows){ const p = prodById(r.product_id), l = packsOf(p); if (l.length > 1 && +l[0].size !== +r.size && sizeOf(r)) await savePacks(p, [sizeOf(r), ...l.filter(k => +k.size !== +r.size)], true); }   // the size bought last is the one the buy list uses
       grand += +data.total; logAct('purchase', { supplier: supName(g.sup), total: data.total, paid: paidOf(g), method: d.meth?.[g.sup] || 'cash' });
     }
     store.set('purDraft', { v: 2, date: '', items: [], paid: {}, paidEdit: {}, meth: {}, lastSup: d.lastSup });
@@ -363,11 +384,11 @@ function purNew(box){
 
 async function purList(box){
   box.innerHTML = '…';
-  const { data, error } = await sb.from('purchases').select('*, purchase_items(product_id,cartons,boxes,pieces,line_total)').order('created_at', { ascending:false }).limit(200);
+  const { data, error } = await sb.from('purchases').select('*, purchase_items(product_id,cartons,boxes,pieces,pack_size,line_total)').order('created_at', { ascending:false }).limit(200);
   if (error) return box.textContent = t('offline');
   box.innerHTML = `<table><thead><tr><th>${L('التاريخ','Date')}</th><th>${t('supplier')}</th><th>${L('الأصناف','Items')}</th><th>${t('total')}</th><th>${L('الحالة','Status')}</th><th></th></tr></thead><tbody>
     ${data.map(p => `<tr><td>${timeFmt(p.created_at)}</td><td>${esc(S.suppliers.find(s => s.id === p.supplier_id)?.name || '')}</td>
-      <td style="font-size:13px">${p.purchase_items.map(i => `${esc(pName(prodById(i.product_id)))}: ${[[i.cartons, 'carton'], [i.boxes, 'box'], [i.pieces, 'piece']].filter(x => +x[0]).map(x => `${+x[0]} ${packName(prodById(i.product_id), x[1])}`).join(' + ')}`).join('، ')}</td>
+      <td style="font-size:13px">${p.purchase_items.map(i => `${esc(pName(prodById(i.product_id)))}: ${[[i.cartons, 'carton'], [i.boxes, 'box'], [i.pieces, +i.pack_size ? 'pack' : 'piece']].filter(x => +x[0]).map(x => `${+x[0]} ${+i.pack_size ? packFull(prodById(i.product_id), x[1], i.pack_size) : packName(prodById(i.product_id), x[1])}`).join(' + ')}`).join('، ')}</td>
       <td class="num">${money(p.total)}${p.paid_method === 'instapay' ? ' <span class="tag blue">InstaPay</span>' : ''}</td><td>${p.status === 'cancelled' ? `<span class="tag red">${L('ملغي','Cancelled')}</span>` : `<span class="tag green">${L('مستلم','Received')}</span>`}</td>
       <td>${p.status !== 'cancelled' ? `<button class="btn alt sm" data-cx="${p.id}">${L('إلغاء','Cancel')}</button>` : ''}</td></tr>`).join('')}</tbody></table>`;
   $$('[data-cx]', box).forEach(b => b.onclick = async () => {

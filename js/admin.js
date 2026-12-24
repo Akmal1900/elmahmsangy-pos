@@ -204,7 +204,7 @@ function viewProducts(el){
     $$('[data-fam]').forEach(r => r.onclick = e => { if (e.target.closest('[data-famadd]')) return; const f = r.dataset.fam; itemsTab.open.has(f) ? itemsTab.open.delete(f) : itemsTab.open.add(f); draw(); });
     $$('[data-famadd]').forEach(b => b.onclick = () => { const k = list.find(p => p.family === b.dataset.famadd) || S.products.find(p => p.family === b.dataset.famadd);
       itemsTab.open.add(b.dataset.famadd); draw();
-      editProduct({ name_ar: '', family: k.family, category_id: k.category_id, supplier_id: k.supplier_id, unit: k.unit, price: k.price, cost: k.cost, pieces_per_carton: k.pieces_per_carton, pieces_per_box: k.pieces_per_box, min_stock: k.min_stock, track_stock: k.track_stock, active: true }, draw); });
+      editProduct({ name_ar: '', family: k.family, category_id: k.category_id, supplier_id: k.supplier_id, unit: k.unit, price: k.price, cost: k.cost, pieces_per_carton: k.pieces_per_carton, pieces_per_box: k.pieces_per_box, packs: k.packs, min_stock: k.min_stock, track_stock: k.track_stock, active: true }, draw); });
     $$('[data-p]').forEach(r => r.onclick = e => { if (!e.target.closest('.stk')) editProduct(prodById(r.dataset.p), draw); });
     wireStock($('#ipList'));
   };
@@ -295,6 +295,9 @@ function editProduct(p, after){
     <label><span id="pPbT"></span><input id="pPb" type="number" step="any" min="0" value="${ppbOf(p) || ''}" placeholder="${L('لو مفيش علب سيبها فاضية','empty if no boxes')}"></label>
     <label><span><span id="pPcT"></span> <span class="muted" id="pPcN"></span></span><input id="pPc" type="number" step="any" min="0" value="${ppcOf(p) ? r3(ppcOf(p) / (ppbOf(p) || 1)) : ''}"></label><label>${t('minStock')}<input id="pMin" type="number" step="any" value="${+p.min_stock || 0}"></label>
     <label><span>${L('الكمية الحالية في المخزون','Stock now')} <span class="muted" id="pStkU"></span></span><input id="pStk" type="number" step="any" value="${Math.round((+p.stock || 0) * 1000) / 1000}"></label></div>
+    <div class="card" style="padding:12px" id="pPkBox"><b>${L('الأحجام اللي بتشتريها','The sizes you buy')}</b>
+      <p class="muted" style="margin:4px 0">${L('اكتب القطعة الواحدة كام لتر، والعلبة فيها كام قطعة، والسيستم يحسب اللترات.','Type how much one piece holds and how many pieces are in a box. The system works out the litres.')}</p>
+      <div id="pPk"></div><button type="button" class="btn alt sm" id="pPkAdd">+ ${L('حجم تاني','Another size')}</button></div>
     <div class="row"><label class="row" title="${L('شيلها لو الصنف ملوش كمية لوحده وبيتعمل من البضاعة (زي الإسبريسو)','Untick if the item has no quantity of its own and is made from supplies (like espresso)')}"><input type="checkbox" id="pT" ${p.track_stock ? 'checked' : ''} style="width:auto;min-height:0">${L('ليه كمية في المخزون','Has its own quantity')}</label>
       <label class="row"><input type="checkbox" id="pCf" ${p.is_cafe ? 'checked' : ''} style="width:auto;min-height:0">${L('مشروب كافيه','Café drink')}</label>
       <label class="row"><input type="checkbox" id="pIng" ${p.is_ingredient ? 'checked' : ''} style="width:auto;min-height:0">${L('بضاعة (مش بتتباع)','Supply (not sold)')}</label>
@@ -390,11 +393,31 @@ function editProduct(p, after){
   itemPicker(E('#pBagAdd'), { filter: x => x.id !== p.id && x.is_ingredient, onPick: ing => { bags.push({ ingredient_id: ing.id, qty: ing.unit === 'kg' || ing.unit === 'l' ? 0.001 : 1, price_to: null }); drawBags(); } });
   drawBags();
   let tTouched = !!p.id; E('#pT').addEventListener('change', () => tTouched = true);
+  // liquids: one line for each bottle size. Numbers from before are offered to him, but nothing is written until the size is there
+  const old = +p.pieces_per_box || 0, oldC = +p.pieces_per_carton || 0;
+  const pk = packsOf(p).length ? packsOf(p).map(k => ({ ...k })) : [{ size: old || '', box: old ? (oldC ? r3(oldC / old) : '') : oldC || '', carton: '' }]; let pkTouched = false;
+  const goodPk = () => pk.filter(k => +k.size > 0).map(k => ({ size: +k.size, box: +k.box > 0 ? +k.box : null, carton: +k.carton > 0 ? +k.carton : null }));
+  const pkNote = k => { const u = unitLbl(E('#pU').value), b = +k.size > 0 ? packLitres(k, 'box') : 0, c = +k.size > 0 && +k.box > 0 ? packLitres(k, 'carton') : 0;
+    return [b ? `${L('العلبة','Box')} = ${b} ${u}` : '', c ? `${L('الكرتونة','Carton')} = ${c} ${u}` : ''].filter(Boolean).join(' · '); };
+  const drawPk = foc => {
+    const l = E('#pU').value === 'l', u = unitMany(E('#pU').value);
+    E('#pPk').innerHTML = pk.map((k, i) => `<div class="pk-row"><label>${L(`القطعة كام ${u}`, `${u} in one piece`)}<span class="row pk-size"><input type="number" step="any" min="0" data-pk="${i}" data-k="size" value="${k.size ?? ''}">${(l ? [1, 1.5] : [1000, 1500]).map(n => `<button type="button" class="btn alt sm" data-pkq="${i}" data-n="${n}">${n}</button>`).join('')}</span></label>
+      <label>${L('العلبة فيها كام قطعة','Pieces in a box')}<input type="number" step="any" min="0" data-pk="${i}" data-k="box" value="${k.box ?? ''}"></label>
+      <label>${L('الكرتونة فيها كام علبة','Boxes in a carton')}<input type="number" step="any" min="0" data-pk="${i}" data-k="carton" value="${k.carton ?? ''}" placeholder="${L('لو مفيش سيبها فاضية','empty if none')}"></label>
+      ${pk.length > 1 ? `<button type="button" class="btn alt sm" data-pkd="${i}" title="${t('delete')}">✕</button>` : '<span></span>'}<div class="muted pk-note" data-pkn="${i}">${pkNote(k)}</div></div>`).join('');
+    const note = i => E(`[data-pkn="${i}"]`).textContent = pkNote(pk[i]);
+    $$('[data-pk]', E('#pPk')).forEach(x => x.oninput = () => { pkTouched = true; pk[+x.dataset.pk][x.dataset.k] = x.value; note(+x.dataset.pk); });
+    $$('[data-pkq]', E('#pPk')).forEach(x => x.onclick = () => { pkTouched = true; const i = +x.dataset.pkq; pk[i].size = +x.dataset.n; E(`[data-pk="${i}"][data-k="size"]`).value = x.dataset.n; note(i); });
+    $$('[data-pkd]', E('#pPk')).forEach(x => x.onclick = () => { pkTouched = true; pk.splice(+x.dataset.pkd, 1); drawPk(); });
+    if (foc) E('#pPk').querySelector('.pk-row:last-child input')?.focus();
+  };
+  E('#pPkAdd').onclick = () => { pk.push({ size: '', box: '', carton: '' }); drawPk(true); };
   // piece / box / carton: with boxes the carton is counted in boxes, without them in pieces
   let tot0 = ppcOf(p), pcTouched = false;
   const boxN = () => Math.max(0, +E('#pPb').value || 0);
   const cartonN = () => { const v = +E('#pPc').value; return v > 0 ? r3(v * (boxN() || 1)) : null; };
   const packs = () => { const loose = isLoose(E('#pU').value), u = loose ? unitMany(E('#pU').value) : L('قطعة','Pieces'), b = boxN(), n = cartonN();
+    const liq = isLiquid(E('#pU').value); E('#pPkBox').style.display = liq && E('#pT').checked ? '' : 'none'; ['#pPb', '#pPc'].forEach(s => E(s).closest('label').style.display = liq ? 'none' : ''); if (liq) drawPk();
     E('#pPbT').textContent = L(`العلبة فيها كام ${u}`, `${u} in a box`);
     E('#pPcT').textContent = b ? L('الكرتونة فيها كام علبة','Boxes in a carton') : L(`الكرتونة فيها كام ${u}`, `${u} in a carton`);
     E('#pPcN').textContent = b && +E('#pPc').value > 0 ? `(= ${n} ${loose ? u : L('قطعة','pieces')})` : ''; };
@@ -501,6 +524,11 @@ function editProduct(p, after){
     if (row.show_name === 'en' && !row.name_en) return toast(L('اكتب الاسم الإنجليزي، أو اختار إن العربي هو اللي يظهر','Enter the English name, or choose to show the Arabic one'), true);
     const clash = codes.filter(c => !codesOf(p).includes(c)).map(c => [c, S.products.find(x => x.id !== savedId && hasCode(x, c))]).find(x => x[1]);
     if (clash) return toast(L(`الباركود ${clash[0]} متسجل على "${pName(clash[1])}"`, `Barcode ${clash[0]} is already on "${pName(clash[1])}"`), true);
+    if (isLiquid(row.unit)){ const g = goodPk();
+      if (pkTouched && pk.some(k => !(+k.size > 0) && (+k.box > 0 || +k.carton > 0))) return toast(L(`اكتب القطعة الواحدة كام ${unitLbl(row.unit)}`, `Type how many ${unitMany(row.unit)} one piece holds`), true);
+      if (new Set(g.map(k => k.size)).size < g.length) return toast(L('في حجم مكتوب مرتين','The same size is there twice'), true);
+      row.packs = g.length ? g : null; Object.assign(row, g.length ? packTotals(g[0]) : { pieces_per_box: p.pieces_per_box ?? null, pieces_per_carton: p.pieces_per_carton ?? null });
+    } else row.packs = null;
     const file = E('#pImg').files[0];
     let id = savedId;
     opts.forEach(o => o.group_name = o.group_name || L('الحجم','Size'));
@@ -604,7 +632,7 @@ async function exportItems(){
   const nm = id => prodById(id)?.name_ar || '', optName = id => S.options.find(o => o.id === id)?.name || '';
   const items = [...S.products].sort((a, b) => (!!a.is_ingredient - !!b.is_ingredient) || byName(a, b)).map(p => ({
     name_ar: p.name_ar, name_en: p.name_en || '', barcode: p.barcode || '', extra_barcodes: (p.extra_barcodes || []).join(' '), sku: p.sku || '', category: cat(p.category_id), supplier: sup(p.supplier_id),
-    price: +p.price, cost: +p.cost, stock: +p.stock, unit: p.unit, pieces_per_box: +p.pieces_per_box || '', pieces_per_carton: +p.pieces_per_carton || '', min_stock: +p.min_stock || 0,
+    price: +p.price, cost: +p.cost, stock: +p.stock, unit: p.unit, sizes: packsOf(p).map(k => [k.size, k.box, k.carton].filter(Boolean).join('x')).join(' , '), pieces_per_box: +p.pieces_per_box || '', pieces_per_carton: +p.pieces_per_carton || '', min_stock: +p.min_stock || 0,
     track_stock: p.track_stock ? 'yes' : 'no', is_cafe: p.is_cafe ? 'yes' : 'no', is_supply: p.is_ingredient ? 'yes' : 'no', active: p.active ? 'yes' : 'no',
     family: p.family || '', alt_name: p.alt_name || '', note: p.note || '', image_url: p.image_url || '' }));
   const strip = (o, drop) => Object.fromEntries(Object.entries(o).filter(([k]) => !drop.includes(k)));
@@ -837,7 +865,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '59';
+const APP_VERSION = '60';
 
 function viewSettings(el){
   el.className = 'view';

@@ -276,23 +276,33 @@ const catName = c => c ? (LANG === 'ar' ? c.name_ar : (c.name_en || c.name_ar)) 
 const pName = p => p ? ((p.show_name ? p.show_name === 'en' : LANG !== 'ar') ? (p.name_en || p.name_ar) : p.name_ar) : '';
 /* Piece / box / carton. pieces_per_carton is always the total pieces in a carton. */
 // empty = not known. Any number typed counts, 1 or less too (a 1 kg pack, a half-litre box)
-const ppbOf = p => Math.max(0, +p?.pieces_per_box || 0);
-const ppcOf = p => Math.max(0, +p?.pieces_per_carton || 0);
-const unitSize = (p, u) => u === 'carton' ? ppcOf(p) || 1 : u === 'box' ? ppbOf(p) || 1 : 1;
-const packName = (p, u) => u === 'carton' ? L('كرتونة','carton') : u === 'box' ? L('علبة','box') : isLoose(p?.unit) ? unitLbl(p.unit) : L('قطعة','pc');
+const ppbOf = p => isLiquid(p?.unit) && !packsOf(p).length ? 0 : Math.max(0, +p?.pieces_per_box || 0);
+const ppcOf = p => isLiquid(p?.unit) && !packsOf(p).length ? 0 : Math.max(0, +p?.pieces_per_carton || 0);
+/* Milk and other liquids: stock is in litres, but they are bought in bottles of a size (1 L, 1.5 L). One item can come in several sizes:
+   packs = [{ size: litres in one piece, box: pieces in a box, carton: boxes in a carton }], the one bought last is first. */
+const isLiquid = u => u === 'l' || u === 'ml';
+const packsOf = p => isLiquid(p?.unit) && Array.isArray(p.packs) ? p.packs.filter(k => +k.size > 0) : [];
+// litres in a carton / box / piece of that size; 0 = that number isn't known yet
+const packLitres = (k, u) => r3(+k.size * (u === 'pack' ? 1 : u === 'box' ? +k.box || 0 : (+k.box || 1) * (+k.carton || 0)));
+const packTotals = k => ({ pieces_per_box: packLitres(k, 'box') || null, pieces_per_carton: packLitres(k, 'carton') || null });
+const unitSize = (p, u) => u === 'carton' ? ppcOf(p) || 1 : u === 'box' ? ppbOf(p) || 1 : u === 'pack' ? +packsOf(p)[0]?.size || 1 : 1;
+// "box 1.5 Litre": the name with the bottle size, for buying
+const packFull = (p, u, size) => { const s = +size || +packsOf(p)[0]?.size || 0; return packName(p, u) + (s && u !== 'piece' ? ` ${s} ${unitLbl(p.unit)}` : ''); };
+const packName = (p, u) => u === 'pack' ? L('قطعة','pc') : u === 'carton' ? L('كرتونة','carton') : u === 'box' ? L('علبة','box') : isLoose(p?.unit) ? unitLbl(p.unit) : L('قطعة','pc');
 const packNote = p => { const b = ppbOf(p), c = ppcOf(p), a = [];
   const u = isLoose(p?.unit) ? ' ' + unitLbl(p.unit) : ''; if (b) a.push(L(`العلبة ${b}${u}`, `box ${b}${u}`));
   if (c) a.push(b ? L(`الكرتونة ${r2(c / b)} علبة`, `carton ${r2(c / b)} boxes`) : `${c}${u} ${L('في الكرتونة','per carton')}`);
   return a.join(' · '); };
 // what is in stock, read as cartons + boxes + pieces
-const packQty = p => { const b = ppbOf(p), c = ppcOf(p); let n = +p.stock; if (n <= 0 || (!b && !c)) return ''; if (!b) return r2(n / c);
+const packQty = p => { const b = ppbOf(p), c = ppcOf(p); let n = +p.stock; if (n <= 0 || (!b && !c && !packsOf(p).length)) return ''; if (!b && !packsOf(p).length) return r2(n / c);
   const out = []; if (c){ const k = Math.floor(n / c + 1e-9); if (k){ out.push(`${k} ${packName(p, 'carton')}`); n = r3(n - k * c); } }
-  const k = Math.floor(n / b + 1e-9); if (k){ out.push(`${k} ${packName(p, 'box')}`); n = r3(n - k * b); }
+  const k = b ? Math.floor(n / b + 1e-9) : 0; if (k){ out.push(`${k} ${packName(p, 'box')}`); n = r3(n - k * b); }
+  const z = +packsOf(p)[0]?.size; if (z){ const j = Math.floor(n / z + 1e-9); if (j){ out.push(`${j} ${packName(p, 'pack')}`); n = r3(n - j * z); } }
   if (n > 0) out.push(`${n} ${packName(p, 'piece')}`); return out.join(' + '); };
 // how it is bought: what was chosen in the last delivery, else a carton when the need is close to one, else a box
 const buyUnit = (p, need) => { const b = ppbOf(p), c = ppcOf(p);
   if (p.buy_unit === 'carton' && c) return 'carton'; if (p.buy_unit === 'box' && b) return 'box';
-  return b && c ? (need != null && need < c * .75 ? 'box' : 'carton') : c ? 'carton' : b ? 'box' : 'piece'; };
+  return b && c ? (need != null && need < c * .75 ? 'box' : 'carton') : c ? 'carton' : b ? 'box' : packsOf(p).length ? 'pack' : 'piece'; };
 
 async function fetchAll(table, select = '*', build){
   let out = [], from = 0; const size = 1000;
