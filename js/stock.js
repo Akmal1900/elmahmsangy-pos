@@ -317,7 +317,8 @@ function purNew(box){
     G.querySelectorAll('[data-ltr]').forEach(c => { const r = d.items[+c.dataset.ltr]; if (!r) return; const p = prodById(r.product_id), n = litres(r), u = packName(p, 'piece'); c.textContent = n !== 1 && +r.qty > 0 ? `= ${r3(+r.qty * n)} ${u}${+r.cost ? ` · ${u} ${L('بـ','at')} ${money(r2(+r.cost / n))}` : ''}` : ''; });
     G.querySelectorAll('[data-lt]').forEach(c => { const r = d.items[+c.dataset.lt]; if (r) c.textContent = money(lineTot(r)); });
     box.querySelector('#puTot').textContent = money(r2(gs.reduce((a, g) => a + groupTot(g), 0)));
-    box.querySelector('#puPaidAll').textContent = gs.length > 1 ? L(`${gs.length} موردين · مدفوع ${money(r2(gs.reduce((a, g) => a + paidOf(g), 0)))}`, `${gs.length} suppliers · paying ${money(r2(gs.reduce((a, g) => a + paidOf(g), 0)))}`) : '';
+    const tips = r2(gs.reduce((a, g) => a + (+d.tip?.[g.sup] || 0), 0));
+    box.querySelector('#puPaidAll').textContent = (tips ? L(`+ إكرامية ${money(tips)}`, `+ tip ${money(tips)}`) + (gs.length > 1 ? ' · ' : '') : '') + (gs.length > 1 ? L(`${gs.length} موردين · مدفوع ${money(r2(gs.reduce((a, g) => a + paidOf(g), 0)))}`, `${gs.length} suppliers · paying ${money(r2(gs.reduce((a, g) => a + paidOf(g), 0)))}`) : '');
     save();
   };
   const draw = () => {
@@ -336,6 +337,7 @@ function purNew(box){
           <b class="num pu-t" data-lt="${i}"></b><button class="btn alt sm" data-del="${i}" title="${t('delete')}">✕</button></div>`; }).join('')}
       <div class="pu-gfoot"><div><div class="muted" style="font-size:12px;margin-bottom:3px">${L('اتدفع بـ','Paid by')}</div><div class="seg3">${[['cash', L('كاش','Cash')], ['instapay', 'InstaPay']].map(([k, n]) => `<button data-gm="${gi}" data-mv="${k}" class="${(d.meth?.[g.sup] || 'cash') === k ? 'on' : ''}">${n}</button>`).join('')}</div></div>
         <label style="width:130px">${L('خصم','Discount')}<input type="number" step="any" min="0" data-gd="${gi}" value="${+d.disc?.[g.sup] || ''}" placeholder="0"></label>
+        <label style="width:130px" title="${L('للعامل، مش من حساب المورد','For the worker, not part of the supplier\'s bill')}">${L('إكرامية','Tip')}<input type="number" step="any" min="0" data-gt2="${gi}" value="${+d.tip?.[g.sup] || ''}" placeholder="0"></label>
         <label>${L('اتدفع دلوقتي','Paid now')}<input type="number" step="any" min="0" data-gp="${gi}" value="${paidOf(g)}"></label>
         ${d.paidEdit[g.sup] ? `<button class="btn alt sm" data-gpa="${gi}">${L('ادفع الحساب كله','Pay it all')}</button>` : ''}<span class="muted" data-gr="${gi}"></span></div>
     </div>`).join('') : `<div class="empty muted">${L('دوّر على صنف فوق عشان تضيفه. لو الأصناف من أكتر من مورد، كل مورد هيظهر في جزء لوحده بحسابه.','Search for an item above to add it. Items from different suppliers show in separate parts, each with its own total.')}</div>`;
@@ -355,6 +357,7 @@ function purNew(box){
     G.querySelectorAll('[data-c]').forEach(inp => inp.oninput = () => { d.items[+inp.dataset.c].cost = inp.value === '' ? null : +inp.value; totals(); });
     G.querySelectorAll('[data-gp]').forEach(inp => inp.oninput = () => { const g = gs[+inp.dataset.gp]; d.paidEdit[g.sup] = true; d.paid[g.sup] = +inp.value || 0; totals(); });
     G.querySelectorAll('[data-gd]').forEach(inp => inp.oninput = () => { (d.disc ||= {})[gs[+inp.dataset.gd].sup] = +inp.value || 0; totals(); });
+    G.querySelectorAll('[data-gt2]').forEach(inp => inp.oninput = () => { (d.tip ||= {})[gs[+inp.dataset.gt2].sup] = +inp.value || 0; totals(); });
     G.querySelectorAll('[data-gm]').forEach(b => b.onclick = () => { const g = gs[+b.dataset.gm]; (d.meth ||= {})[g.sup] = b.dataset.mv; draw(); });
     G.querySelectorAll('[data-gpa]').forEach(b => b.onclick = () => { const g = gs[+b.dataset.gpa]; delete d.paidEdit[g.sup]; delete d.paid[g.sup]; draw(); });
     G.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { d.items.splice(+b.dataset.del, 1); draw(); });
@@ -382,12 +385,12 @@ function purNew(box){
       const items = g.rows.map(r => { const p = prodById(r.product_id), q = +r.qty || 0, c = +r.cost || 0, n = litres(r), one = c / n, k = sizeOf(r);
         return { product_id: r.product_id, unit: r.mode, cartons: r.mode === 'carton' ? q : 0, boxes: r.mode === 'box' ? q : 0, pieces: ['carton', 'box'].includes(r.mode) ? 0 : q,
           unit_cost: one, carton_cost: r2(one * (ppcOf(p) || 1)), line_total: r2(q * c), ...(k && r.mode !== 'kg' ? { total: r3(q * n), pack_size: +k.size } : {}), ...(r.exp ? { expires_on: r.exp } : {}) }; });
-      const { data, error } = await sb.rpc('record_purchase', { p: { id: uuid(), supplier_id: g.sup, items, discount: discOf(g), paid: paidOf(g), paid_method: d.meth?.[g.sup] || 'cash', staff_id: S.user.id, created_at: at } });
+      const { data, error } = await sb.rpc('record_purchase', { p: { id: uuid(), supplier_id: g.sup, items, discount: discOf(g), tip: Math.max(0, +d.tip?.[g.sup] || 0), paid: paidOf(g), paid_method: d.meth?.[g.sup] || 'cash', staff_id: S.user.id, created_at: at } });
       if (error){ btn.disabled = false; d.items = d.items.filter(r => !gs.slice(0, gs.indexOf(g)).some(x => x.sup === r.sup)); save(); draw(); return toast(error.message, true); }
       for (const r of g.rows){ const p = prodById(r.product_id), l = packsOf(p); if (l.length > 1 && +l[0].size !== +r.size && sizeOf(r)) await savePacks(p, [sizeOf(r), ...l.filter(k => +k.size !== +r.size)], true); }   // the size bought last is the one the buy list uses
       grand += +data.total; logAct('purchase', { supplier: supName(g.sup), total: data.total, paid: paidOf(g), method: d.meth?.[g.sup] || 'cash' });
     }
-    store.set('purDraft', { v: 2, date: '', items: [], paid: {}, paidEdit: {}, meth: {}, disc: {}, lastSup: d.lastSup });
+    store.set('purDraft', { v: 2, date: '', items: [], paid: {}, paidEdit: {}, meth: {}, disc: {}, tip: {}, lastSup: d.lastSup });
     await refreshData(); toast(`${t('saved')} · ${money(grand)}`); viewPurchases($('#view'));
   };
   draw();
@@ -426,7 +429,7 @@ async function purList(box, openId){
         return `<tr class="${i.removed ? 'pl-off' : ''}"><td>${puPic(x)}</td><td><b>${esc(pName(x) || '?')}</b>${i.expires_on ? `<div class="muted" style="font-size:12px">${L('صلاحية','Expires')} ${esc(i.expires_on)}</div>` : ''}</td><td>${boughtTxt(i)}</td>
           <td class="num">${n ? money(r2(+i.line_total / n)) : ''}${tot && Math.abs(tot - n) > 1e-6 ? `<div class="muted" style="font-size:12px">${packName(x, 'piece')} ${money(r2(+i.line_total / tot))}</div>` : ''}</td>
           <td class="num">${tot ? `${r3(tot)} ${packName(x, 'piece')}` : ''}</td><td class="num"><b>${money(i.line_total)}</b></td>${dead(p) ? '' : `<td>${i.removed ? `<button class="btn sm" data-on="${i.id}">${L('رجّعه','Put back')}</button>` : items.length > 1 ? `<button class="btn alt sm" data-off="${i.id}" title="${L('شيل الصنف ده من الاستلام','Take this item off the delivery')}">✕</button>` : ''}</td>`}</tr>`; }).join('')}</tbody></table></div>
-      <div class="pl-sum">${+p.discount || !dead(p) ? `<div><span class="muted">${L('الأصناف','Items')}</span><b class="num">${money(sumIt)}</b></div><div><span class="muted">${L('خصم','Discount')}</span>${dead(p) ? `<b class="num">${money(p.discount)}</b>` : `<button class="pl-disc num" data-disc>${money(+p.discount || 0)} ✎</button>`}</div>` : ''}<div><span class="muted">${t('total')}</span><b class="num">${money(p.total)}</b></div>${p.supplier_payments && !dead(p) ? `<div><span class="muted">${L('اتدفع','Paid')}</span><b class="num">${money(paid(p))}</b></div><div><span class="muted">${L('باقي','Left')}</span><b class="num ${left(p) > 0 ? 'down' : ''}">${money(Math.max(0, left(p)))}</b></div>` : ''}</div>
+      <div class="pl-sum">${+p.discount || !dead(p) ? `<div><span class="muted">${L('الأصناف','Items')}</span><b class="num">${money(sumIt)}</b></div><div><span class="muted">${L('خصم','Discount')}</span>${dead(p) ? `<b class="num">${money(p.discount)}</b>` : `<button class="pl-disc num" data-disc>${money(+p.discount || 0)} ✎</button>`}</div>` : ''}<div><span class="muted">${t('total')}</span><b class="num">${money(p.total)}</b></div>${p.supplier_payments && !dead(p) ? `<div><span class="muted">${L('اتدفع','Paid')}</span><b class="num">${money(paid(p))}</b></div><div><span class="muted">${L('باقي','Left')}</span><b class="num ${left(p) > 0 ? 'down' : ''}">${money(Math.max(0, left(p)))}</b></div>` : ''}${+p.tip || !dead(p) ? `<div><span class="muted">${L('إكرامية','Tip')}</span>${dead(p) ? `<b class="num">${money(p.tip)}</b>` : `<button class="pl-disc num" data-tip>${money(+p.tip || 0)} ✎</button>`}</div>` : ''}</div>
       ${p.note ? `<p class="muted">${esc(p.note)}</p>` : ''}
       <div class="foot">${dead(p) ? `<button class="btn danger" data-wipe style="margin-inline-end:auto">${L('امسحه خالص','Delete for good')}</button><button class="btn alt" data-back>${L('رجّع الاستلام','Bring it back')}</button>` : `<button class="btn alt" data-cx style="margin-inline-end:auto">${L('إلغاء الاستلام','Cancel delivery')}</button>`}<button class="btn" data-x>${L('قفل','Close')}</button></div>`, { wide: true });
     m.el.querySelector('[data-x]').onclick = () => m.close();
@@ -436,6 +439,9 @@ async function purList(box, openId){
     if (bk) bk.onclick = () => act(bk, 'restore_purchase', { pid: p.id }, 'purchase_restore');
     if (dc) dc.onclick = async () => { const n = await askNumber(L('الخصم على الفاتورة كام؟','How much is the discount on the invoice?'), { value: +p.discount || '' }); if (n == null) return;
       if (n < 0 || n > sumIt) return toast(L('الخصم أكبر من الفاتورة','The discount is more than the invoice'), true); act(dc, 'set_purchase_discount', { pid: p.id, amount: r2(n) }, 'purchase_discount'); };
+    const tp = m.el.querySelector('[data-tip]');
+    if (tp) tp.onclick = async () => { const n = await askNumber(L('الإكرامية كام؟','How much was the tip?'), { value: +p.tip || '' }); if (n == null || n < 0) return;
+      const { error } = await sb.from('purchases').update({ tip: r2(n) }).eq('id', p.id); if (error) return toast(error.message, true); logAct('purchase_tip', { supplier: sup(p), amount: r2(n) }); toast(t('saved')); m.close(); redo(p.id); };
     const cx = m.el.querySelector('[data-cx]'), wp = m.el.querySelector('[data-wipe]');
     if (cx) cx.onclick = async () => {
       if (!(await confirmBox(L('إلغاء الاستلام ده؟ البضاعة هتطلع من المخزون ومش هتتحسب دين. تقدر ترجّعه بعدين.','Cancel this delivery? Its stock comes out and it no longer counts as debt. You can bring it back later.'), L('إلغاء الاستلام','Cancel delivery')))) return;

@@ -345,7 +345,7 @@ async function monthSummary(box){
   box.innerHTML = `<h3 style="margin-top:0">${L('حساب الشهر','The month')} — ${ymName(MON.ym)}${partial ? ` <span class="tag">${L('لحد النهارده','so far')}</span>` : ''}</h3>
     ${kpiRowM([[L('صافي الربح','Net profit'), M2(pl.net), 'main'], [L('نصيب الملاك','Owners\' share'), M2(draws)], [L('الباقي في المحل','Left in the business'), M2(left)], [L('المبيعات','Sales'), M2(pl.salesV)]])}
     <div class="pl" style="max-width:560px">
-      ${line(L('مجمل الربح','Gross profit'), pl.gross)}${line(L('المصروفات','Expenses'), -pl.exp)}${line(L('المرتبات','Salaries'), -pl.salaries)}
+      ${line(L('مجمل الربح','Gross profit'), pl.gross)}${line(L('المصروفات','Expenses'), -pl.exp)}${pl.tips ? line(L('إكراميات','Tips'), -pl.tips) : ''}${line(L('المرتبات','Salaries'), -pl.salaries)}
       ${line(L('مصاريف شهرية','Monthly costs'), -pl.fixed)}${pl.wasteV ? line(L('الهالك','Wastage'), -pl.wasteV) : ''}${pl.inc ? line(L('إيرادات أخرى','Other income'), pl.inc) : ''}
       ${pl.dAll ? line(L('فرق الكاشير عن الحقيقي','Till vs actual difference'), pl.dAll) : ''}${line(L('صافي الربح','Net profit'), pl.net, 1)}
       ${line(L('نصيب الملاك','Owners\' share'), -draws)}${line(L('الباقي في المحل','Left in the business'), left, 1)}</div>`;
