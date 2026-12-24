@@ -433,3 +433,4 @@ td.adj{white-space:nowrap}td.adj input{width:74px;min-height:30px;padding:3px 6p
 .own-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-bottom:14px;align-items:start}
 .own-cols>.card{padding:14px;display:grid;gap:10px}
 .cart-head .own-pick{justify-content:center}
+.grid2:has(.nm-show){align-items:end}.nm-show{display:flex;gap:6px;margin-bottom:5px!important;align-items:center;margin:0;color:var(--ink2,inherit);font-weight:500}.nm-show input{width:auto;min-height:0;margin:0}
