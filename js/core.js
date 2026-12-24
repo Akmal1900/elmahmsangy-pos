@@ -8,7 +8,7 @@ const sb = supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: tru
 
 /* ---------- language ---------- */
 const T = {
-  sell:['بيع','Sell'], sales:['المبيعات','Sales'], returns:['مرتجع','Return'], exchange:['استبدال','Exchange'], shift:['الوردية','Shift'],
+  owners:['الملاك','Owners'], sell:['بيع','Sell'], sales:['المبيعات','Sales'], returns:['مرتجع','Return'], exchange:['استبدال','Exchange'], shift:['الوردية','Shift'],
   stock:['المخزون','Stock'], purchases:['المشتريات','Purchases'], offers:['العروض','Offers'], products:['الأصناف','Items'],
   reports:['التقارير','Reports'], customers:['العملاء','Customers'], staff:['الموظفين','Staff'], settings:['الإعدادات','Settings'], workers:['العمال','Workers'], month:['الشهر','Month'], money:['الإنستاباي والكاش','InstaPay & cash'], delete:['مسح','Delete'],
   search:['ابحث بالاسم أو امسح الباركود…','Search by name or scan a barcode…'], all:['الكل','All'],
@@ -139,7 +139,7 @@ const store = {
 const S = {   // app state
   products: store.get('products', []), categories: store.get('categories', []), suppliers: store.get('suppliers', []),
   offers: store.get('offers', []), options: store.get('options', []), recipes: store.get('recipes', []),
-  staff: store.get('staff', []), settings: store.get('settings', {}),
+  owners: store.get('owners', []), staff: store.get('staff', []), settings: store.get('settings', {}),
   user: null,                 // signed-in staff member {id,name,role}
   shift: store.get('shift', null),
   device: store.get('device', ''),
@@ -207,7 +207,7 @@ function itemPicker(input, { filter = () => true, onPick, keep = false }){
   };
   const show = () => {
     const raw = input.value.trim(), q = norm(raw); if (!q){ list.hidden = true; return; }
-    items = S.products.filter(p => filter(p) && (norm(p.name_ar).includes(q) || norm(p.name_en).includes(q) || norm(p.alt_name).includes(q) || (p.barcode || '').includes(raw) || norm(p.sku).includes(q))).slice(0, 12);
+    items = S.products.filter(p => filter(p) && (norm(p.name_ar).includes(q) || norm(p.name_en).includes(q) || norm(p.alt_name).includes(q) || codeLike(p, raw.toLowerCase()) || norm(p.sku).includes(q))).slice(0, 12);
     idx = 0; render();
   };
   const pick = p => { if (!p) return; list.hidden = true; input.value = keep ? p.name_ar : ''; sound('tap'); onPick(p); };
@@ -216,7 +216,7 @@ function itemPicker(input, { filter = () => true, onPick, keep = false }){
   input.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown'){ idx = Math.min(idx + 1, items.length - 1); render(); e.preventDefault(); }
     else if (e.key === 'ArrowUp'){ idx = Math.max(idx - 1, 0); render(); e.preventDefault(); }
-    else if (e.key === 'Enter'){ e.preventDefault(); const raw = input.value.trim(); const exact = S.products.find(p => filter(p) && ((p.barcode && p.barcode === raw) || p.name_ar === raw)); if (!exact && !items.length) show(); pick(exact || items[idx]); }
+    else if (e.key === 'Enter'){ e.preventDefault(); const raw = input.value.trim(); const exact = S.products.find(p => filter(p) && (hasCode(p, raw) || p.name_ar === raw)); if (!exact && !items.length) show(); pick(exact || items[idx]); }
     else if (e.key === 'Escape') list.hidden = true;
   });
   input.addEventListener('blur', () => setTimeout(() => list.hidden = true, 150));
@@ -237,9 +237,9 @@ function redrawAfterSync(){
   const v = $('#view'); if (!v) return;
   if (MODE === 'till' && typeof quickBar === 'function'){ // quick buttons may have changed in the manager
     const slot = $('#qkSlot'); if (slot) slot.innerHTML = quickBar();
-    $$('[data-quick]').forEach(b => b.onclick = () => { if (current !== 'sell') go('sell'); const p = prodById(b.dataset.quick); if (p){ sound('tap'); pickProduct(p); } });
+    $$('[data-quick]').forEach(b => b.onclick = () => { if (!['sell', 'owners'].includes(current)) go('sell'); const p = prodById(b.dataset.quick); if (p){ sound('tap'); pickProduct(p); } });
   }
-  if (['sell', 'returns', 'exchange'].includes(current)){
+  if (MODE === 'till' && ['sell', 'returns', 'exchange', 'owners'].includes(current)){
     if ($('#tiles') && typeof drawTiles === 'function') drawTiles();
     if (typeof drawCart === 'function' && $('#cart')) drawCart();
     return;
@@ -254,6 +254,20 @@ function bagTier(pid, amount){
   const tier = Math.min(...bags.filter(r => lim(r) >= amount).map(lim));
   return bags.filter(r => lim(r) >= amount && lim(r) === tier);
 }
+/* An item can carry several barcodes: the main one + extra_barcodes. */
+const codesOf = p => [p.barcode, ...(p.extra_barcodes || [])].filter(Boolean);
+const hasCode = (p, s) => codesOf(p).includes(s);
+const codeLike = (p, q) => codesOf(p).some(c => String(c).toLowerCase().includes(q));
+const r3 = n => Math.round((+n || 0) * 1000) / 1000;
+/* The mouse wheel never changes a number: over a number box it scrolls the page as usual. */
+document.addEventListener('wheel', e => {
+  const i = document.activeElement; if (!i || i.type !== 'number' || e.target !== i || e.ctrlKey) return;
+  e.preventDefault();
+  for (let el = i.parentElement; el; el = el.parentElement){
+    if (el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)){ el.scrollTop += e.deltaMode ? e.deltaY * 30 : e.deltaY; return; }
+  }
+  window.scrollBy(0, e.deltaMode ? e.deltaY * 30 : e.deltaY);
+}, { passive: false });
 const isOwner = () => S.user && S.user.role === 'owner';
 const prodById = id => S.products.find(p => p.id === id);
 const catName = c => c ? (LANG === 'ar' ? c.name_ar : (c.name_en || c.name_ar)) : '';
@@ -269,14 +283,19 @@ async function fetchAll(table, select = '*', build){
   }
   return out;
 }
+let refreshSeq = 0, refreshDone = 0;
+const dropOldReloads = () => { refreshDone = ++refreshSeq; };   // after a direct edit: a reload that started before it is ignored
 async function refreshData(){
-  const [products, categories, suppliers, offers, options, recipes, staff, settings] = await Promise.all([
+  const my = ++refreshSeq;
+  const [products, categories, suppliers, offers, options, recipes, staff, settings, owners] = await Promise.all([
     fetchAll('products', '*', q => q.order('name_ar')), fetchAll('categories', '*', q => q.order('sort')), fetchAll('suppliers', '*', q => q.order('name')),
     fetchAll('offers'), fetchAll('product_options', '*', q => q.order('sort')), fetchAll('recipes', '*', q => q.order('sort')), fetchAll('staff', 'id,name,role,active,login,auth_id'),
-    fetchAll('settings'),
+    fetchAll('settings'), fetchAll('owners', '*', q => q.order('sort')).catch(() => store.get('owners', [])),
   ]);
-  Object.assign(S, { products, categories, suppliers, offers, options, recipes, staff, settings: Object.fromEntries(settings.map(s => [s.key, s.value])) });
-  for (const k of ['products','categories','suppliers','offers','options','recipes','staff','settings']) store.set(k, S[k]);
+  if (my < refreshDone) return;   // a slower, older reload must not put old values back over a newer one
+  refreshDone = my;
+  Object.assign(S, { products, categories, suppliers, offers, options, recipes, staff, owners, settings: Object.fromEntries(settings.map(s => [s.key, s.value])) });
+  for (const k of ['products','categories','suppliers','offers','options','recipes','staff','owners','settings']) store.set(k, S[k]);
   S.lastRefresh = Date.now();
 }
 

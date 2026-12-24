@@ -103,51 +103,100 @@ async function exportDaySales(day){
 }
 
 /* ---------- Items ---------- */
-const itemsTab = { q: '', cat: 'all', kind: 'sell', open: new Set() };
+const F0 = () => ({ sup: [], price: ['', ''], cost: ['', ''], stock: ['', ''], margin: ['', ''], state: 'all', unit: 'all', active: 'all', miss: [], sort: 'name' });
+const itemsTab = { q: '', cat: 'all', kind: 'sell', open: new Set(), f: F0(), showF: false };
+const filterCount = f => (f.sup.length ? 1 : 0) + ['price', 'cost', 'stock', 'margin'].filter(k => f[k][0] !== '' || f[k][1] !== '').length + ['state', 'unit', 'active'].filter(k => f[k] !== 'all').length + f.miss.length + (f.sort !== 'name' ? 1 : 0);
+const marginOf = p => +p.price ? (p.price - p.cost) / p.price * 100 : 0;
+function passFilter(p, f){
+  const inR = (v, [lo, hi]) => (lo === '' || v >= +lo) && (hi === '' || v <= +hi), st = +p.stock;
+  if (f.sup.length && !f.sup.includes(p.supplier_id || 'none')) return false;
+  if (!inR(+p.price, f.price) || !inR(+p.cost, f.cost) || !inR(marginOf(p), f.margin)) return false;
+  if ((f.stock[0] !== '' || f.stock[1] !== '') && (!p.track_stock || !inR(st, f.stock))) return false;
+  if (f.state !== 'all' && (!p.track_stock || !({ in: st > 0, out: st === 0, neg: st < 0, low: +p.min_stock > 0 && st <= +p.min_stock })[f.state])) return false;
+  if (f.unit !== 'all' && (f.unit === 'loose') !== isLoose(p.unit)) return false;
+  if (f.active !== 'all' && (f.active === 'on') !== !!p.active) return false;
+  const M = { cost: !(+p.cost), sup: !p.supplier_id, code: !codesOf(p).length, photo: !p.image_url, cat: !p.category_id };
+  return f.miss.every(k => M[k]);
+}
+const SORTS = () => [['name', L('الاسم (أ - ي)','Name (A - Z)')], ['priceUp', L('السعر: من الأقل للأعلى','Price: low to high')], ['priceDown', L('السعر: من الأعلى للأقل','Price: high to low')],
+  ['stockUp', L('المخزون: من الأقل للأكتر','Stock: low to high')], ['stockDown', L('المخزون: من الأكتر للأقل','Stock: high to low')], ['costUp', L('التكلفة: من الأقل للأعلى','Cost: low to high')], ['costDown', L('التكلفة: من الأعلى للأقل','Cost: high to low')],
+  ['marginUp', L('الربح %: من الأقل للأعلى','Margin: low to high')], ['marginDown', L('الربح %: من الأعلى للأقل','Margin: high to low')], ['edited', L('آخر تعديل','Last edited')], ['newest', L('الأجدد إضافة','Newest')]];
+function sortItemsBy(list, k){
+  if (k === 'edited' || k === 'newest'){ const c = k === 'edited' ? 'updated_at' : 'created_at'; return list.sort((a, b) => String(b[c] || '').localeCompare(String(a[c] || ''))); }
+  const g = { price: p => +p.price, cost: p => +p.cost, margin: marginOf, stock: p => p.track_stock ? +p.stock : null }[k.replace(/Up|Down/, '')]; if (!g) return list.sort(byName);
+  const d = k.endsWith('Down') ? -1 : 1;
+  return list.sort((a, b) => { const x = g(a), y = g(b); return x == null ? (y == null ? 0 : 1) : y == null ? -1 : (x - y) * d || byName(a, b); });   // items with no stock of their own go last
+}
+/* A stock number that can be typed right in the list. Saved as a stock count, so the history shows it. */
+const stockCell = p => p.track_stock ? `<span class="stk"><input type="number" step="any" inputmode="decimal" class="${+p.stock < 0 ? 'down' : ''}" data-stk="${p.id}" value="${r3(p.stock)}" title="${L('اكتب الكمية ودوس Enter','Type the quantity and press Enter')}">${isLoose(p.unit) ? `<small class="muted">${esc(unitLbl(p.unit))}</small>` : ''}</span>` : '—';
+function wireStock(box){
+  const all = [...box.querySelectorAll('[data-stk]')];
+  all.forEach((i, n) => {
+    i.onfocus = () => i.select();
+    i.onkeydown = e => { if (e.key === 'Enter'){ e.preventDefault(); const nx = all[n + 1]; nx ? nx.focus() : i.blur(); } else if (e.key === 'Escape'){ i.value = r3(prodById(i.dataset.stk).stock); i.blur(); } };
+    i.onchange = async () => {
+      const p = prodById(i.dataset.stk), was = r3(p.stock); if (i.value.trim() === '' || isNaN(+i.value)){ i.value = was; return; }
+      const v = r3(i.value); if (v === was){ i.value = was; return; }
+      i.classList.add('busy');
+      const { error } = await sb.rpc('record_count', { p: { items: [{ product_id: p.id, counted: v }], staff_id: S.user.id, note: L('تعديل من القايمة','Set in the items list') } }).then(r => r, e => ({ error: e }));
+      i.classList.remove('busy');
+      if (error){ i.value = was; return toast(error.message, true); }
+      const now = prodById(p.id); now.stock = v; dropOldReloads(); store.set('products', S.products);
+      i.value = v; i.classList.toggle('down', v < 0);
+      const fam = now.family && [...box.querySelectorAll('[data-famstk]')].find(x => x.dataset.famstk === now.family);
+      if (fam) fam.textContent = r2(sum(S.products.filter(k => k.family === now.family && k.track_stock && !k.is_ingredient), k => +k.stock));
+      logAct('stock_count', { item: now.name_ar, from: was, to: v }); toast(`${pName(now)}: \u2066${was} → ${v}\u2069`);
+    };
+  });
+}
 function viewProducts(el){
   el.className = 'view';
   if (!isOwner()) { el.innerHTML = `<p>${t('notAllowed')}</p>`; return; }
   const nSup = S.products.filter(p => p.is_ingredient).length;
-  el.innerHTML = `<div class="seg" id="ipKind" style="margin-bottom:10px"><button data-k="sell" class="${itemsTab.kind === 'sell' ? 'on' : ''}">${L('أصناف البيع','Items for sale')}</button><button data-k="sup" class="${itemsTab.kind === 'sup' ? 'on' : ''}">${L('بضاعة','Supplies')} (${nSup})</button></div>
+  el.innerHTML = `<div class="kind-row"><div class="seg" id="ipKind"><button data-k="sell" class="${itemsTab.kind === 'sell' ? 'on' : ''}">${L('أصناف البيع','Items for sale')}</button><button data-k="sup" class="${itemsTab.kind === 'sup' ? 'on' : ''}">${L('بضاعة','Supplies')} (${nSup})</button></div><span class="grow"></span>${itemsTab.kind === 'sup' ? '' : `<button class="btn alt sm" id="ipImp">⬆ ${L('استيراد','Import')}</button>`}<button class="btn alt sm" id="ipExp" title="${L('ينزّل كل الأصناف والبضاعة في ملف إكسل','Downloads every item and supply as an Excel file')}">⬇ ${L('تصدير','Export')}</button></div>
     <div class="row" style="margin-bottom:10px"><input id="ipQ" class="grow" placeholder="${L('ابحث بالاسم أو المورد أو امسح الباركود…','Search by name, supplier or barcode…')}" value="${esc(itemsTab.q)}">
     <select id="ipC" style="width:auto;${itemsTab.kind === 'sup' ? 'display:none' : ''}"><option value="all">${t('all')}</option><option value="nocost">${L('بدون تكلفة','No cost')}</option><option value="nosup">${L('بدون مورد','No supplier')}</option>${S.categories.map(c => `<option value="${c.id}">${esc(catName(c))}</option>`).join('')}</select>
-    <button class="btn" id="ipAdd">+ ${itemsTab.kind === 'sup' ? L('بضاعة جديدة','New supply') : L('صنف جديد','New item')}</button>${itemsTab.kind === 'sup' ? '' : `<button class="btn alt" id="ipFam">${L('جمّع أصناف','Group items')}</button><button class="btn alt" id="ipCats">${L('الأقسام','Categories')}</button><button class="btn alt" id="ipImp">${L('استيراد','Import')}</button>`}<button class="btn alt" id="ipExp" title="${L('ينزّل كل الأصناف والبضاعة في ملف إكسل','Downloads every item and supply as an Excel file')}">⬇ ${L('تصدير (نسخة احتياطية)','Export (backup)')}</button></div>
+    <button class="btn" id="ipAdd">+ ${itemsTab.kind === 'sup' ? L('بضاعة جديدة','New supply') : L('صنف جديد','New item')}</button>${itemsTab.kind === 'sup' ? '' : `<button class="btn alt" id="ipFam">${L('جمّع أصناف','Group items')}</button><button class="btn alt" id="ipCats">${L('الأقسام','Categories')}</button>`}<button class="btn alt" id="ipFil">⚙ ${L('فلتر وترتيب','Filter & sort')}<span id="ipFn"></span></button></div>
+    <div id="ipFbox"></div>
     <div class="scroll" id="ipList"></div>`;
   $('#ipC').value = itemsTab.cat;
   const draw = () => {
     const nq = norm(itemsTab.q);
     const supHit = new Set(nq ? S.suppliers.filter(s => norm(s.name).includes(nq)).map(s => s.id) : []);   // typing a supplier's name shows his items
-    const list = S.products.filter(p => (!nq || norm(p.name_ar).includes(nq) || norm(p.name_en).includes(nq) || norm(p.alt_name).includes(nq) || (p.barcode || '').includes(nq) || supHit.has(p.supplier_id))
+    const list = S.products.filter(p => (!nq || norm(p.name_ar).includes(nq) || norm(p.name_en).includes(nq) || norm(p.alt_name).includes(nq) || codeLike(p, nq) || supHit.has(p.supplier_id))
       && (itemsTab.kind === 'sup' ? p.is_ingredient : !p.is_ingredient)
-      && (itemsTab.kind === 'sup' || itemsTab.cat === 'all' || (itemsTab.cat === 'nocost' ? !(+p.cost) && !p.is_cafe : itemsTab.cat === 'nosup' ? !p.supplier_id && p.track_stock : p.category_id === itemsTab.cat))).sort(byName);
+      && (itemsTab.kind === 'sup' || itemsTab.cat === 'all' || (itemsTab.cat === 'nocost' ? !(+p.cost) && !p.is_cafe : itemsTab.cat === 'nosup' ? !p.supplier_id && p.track_stock : p.category_id === itemsTab.cat)) && passFilter(p, itemsTab.f));
+    sortItemsBy(list, itemsTab.f.sort);
+    const nf = filterCount(itemsTab.f); $('#ipFn').textContent = nf ? ` (${nf})` : ''; $('#ipFil').classList.toggle('on', !!nf);
+    if ($('#ipHits')) $('#ipHits').textContent = `${list.length} ${itemsTab.kind === 'sup' ? L('بضاعة','supplies') : L('صنف','items')}`;
     if (itemsTab.kind === 'sup'){
       const usedIn = id => [...new Set(S.recipes.filter(r => r.ingredient_id === id).map(r => r.product_id))].map(x => pName(prodById(x))).filter(Boolean);
       $('#ipList').innerHTML = `<p class="muted">${L('البضاعة دي مش بتظهر في برنامج البيع. بتنقص لوحدها لما المشروب اللي بيستخدمها يتباع.','Supplies never show on the till. They go down by themselves when a drink that uses them is sold.')}</p>
       <table><thead><tr><th>${t('name')}</th><th>${t('unit')}</th><th>${t('cost')}</th><th>${t('stockQty')}</th><th>${L('بيدخل في','Used in')}</th></tr></thead><tbody>
       ${list.map(p => { const u = usedIn(p.id); return `<tr class="click" data-p="${p.id}"><td>${esc(pName(p))}</td><td>${esc(unitLbl(p.unit))}</td>
         <td class="num">${+p.cost ? money(p.cost) + ' / ' + esc(unitLbl(p.unit)) : `<span class="tag red">${t('noCostWarn')}</span>`}</td>
-        <td class="num">${p.track_stock ? `<span class="${+p.stock < 0 ? 'red' : ''}">${qtyFmt(+p.stock, p.unit)}</span>` : '—'}</td>
+        <td class="num">${stockCell(p)}</td>
         <td class="muted">${u.length ? esc(u.slice(0, 4).join('، ')) + (u.length > 4 ? ` +${u.length - 4}` : '') : '—'}</td></tr>`; }).join('')}</tbody></table>`;
-      $$('[data-p]').forEach(r => r.onclick = () => editProduct(prodById(r.dataset.p), draw));
-      return;
+      $$('[data-p]').forEach(r => r.onclick = e => { if (!e.target.closest('.stk')) editProduct(prodById(r.dataset.p), draw); });
+      wireStock($('#ipList')); return;
     }
     // items that share a group (e.g. gummy: banana, cola, dino…) show as one row that opens; the till still shows each one on its own
     const prow = (p, child) => { const m = +p.price ? (p.price - p.cost) / p.price * 100 : 0;
         return `<tr class="click ${child ? 'fam-child' : ''}" data-p="${p.id}"><td>${child ? '<span class="fam-ind">↳</span> ' : ''}${esc(pName(p))} ${p.note ? `<span class="note-ic" title="${esc(p.note)}">📝</span>` : ''} ${p.active ? '' : `<span class="tag">${L('موقوف','inactive')}</span>`} ${p.is_cafe ? `<span class="tag">${L('كافيه','café')}</span>` : ''} ${isLoose(p.unit) ? `<span class="tag">${esc(unitLbl(p.unit))}</span>` : ''} ${S.options.some(o => o.product_id === p.id) ? `<span class="tag">${L('أحجام/أنواع','variants')}</span>` : ''}</td>
         <td>${esc(catName(S.categories.find(c => c.id === p.category_id)))}</td><td class="num">${money(p.price)}</td>
         <td class="num">${+p.cost ? money(p.cost) : `<span class="tag red">${t('noCostWarn')}</span>`}</td><td class="num">${+p.cost ? Math.round(m) + '%' : ''}</td>
-        <td class="num">${esc(p.barcode || '')}</td><td class="num">${p.track_stock ? r2(p.stock) : '—'}</td></tr>`; };
+        <td class="num">${esc(codesOf(p)[0] || '')}${codesOf(p).length > 1 ? ` <span class="tag" title="${esc(codesOf(p).join('  '))}">+${codesOf(p).length - 1}</span>` : ''}</td><td class="num">${stockCell(p)}</td></tr>`; };
     const fams = {}; list.forEach(p => { if (p.family) (fams[p.family] ||= []).push(p); });
     const range = (arr, f) => { const v = arr.map(f).filter(x => x > 0), lo = Math.min(...v), hi = Math.max(...v); return !v.length ? '—' : lo === hi ? money(lo) : `${r2(lo)}–${money(hi)}`; };
     const seen = new Set(), out = [];
     for (const p of list){
-      if (!p.family){ out.push(prow(p)); continue; }
+      if (!p.family || itemsTab.f.sort !== 'name'){ out.push(prow(p)); continue; }   // sorted by a number: every item on its own row
       if (seen.has(p.family)) continue; seen.add(p.family);
       const kids = fams[p.family], open = !!nq || itemsTab.open.has(p.family), cats = [...new Set(kids.map(k => k.category_id))];
       out.push(`<tr class="click fam-row" data-fam="${esc(p.family)}"><td><span class="fam-ar">${open ? '▾' : '▸'}</span> <b>${esc(p.family)}</b> <span class="tag">${kids.length} ${L('نوع','kinds')}</span>
           <button class="btn alt sm" data-famadd="${esc(p.family)}" title="${L('ضيف نوع جديد للمجموعة دي','Add a new kind to this group')}">+ ${L('نوع','kind')}</button></td>
         <td>${cats.length === 1 ? esc(catName(S.categories.find(c => c.id === cats[0]))) : L('متنوع','mixed')}</td><td class="num">${range(kids, k => +k.price)}</td><td class="num">${range(kids, k => +k.cost)}</td><td></td><td></td>
-        <td class="num">${kids.some(k => k.track_stock) ? r2(sum(kids.filter(k => k.track_stock), k => +k.stock)) : '—'}</td></tr>`);
+        <td class="num" data-famstk="${esc(p.family)}">${kids.some(k => k.track_stock) ? r2(sum(kids.filter(k => k.track_stock), k => +k.stock)) : '—'}</td></tr>`);
       if (open) kids.forEach(k => out.push(prow(k, true)));
     }
     $('#ipList').innerHTML = `<table><thead><tr><th>${t('name')}</th><th>${t('category')}</th><th>${t('price')}</th><th>${t('cost')}</th><th>${L('ربح','Margin')}</th><th>${t('barcode')}</th><th>${t('stockQty')}</th></tr></thead><tbody>
@@ -156,17 +205,41 @@ function viewProducts(el){
     $$('[data-famadd]').forEach(b => b.onclick = () => { const k = list.find(p => p.family === b.dataset.famadd) || S.products.find(p => p.family === b.dataset.famadd);
       itemsTab.open.add(b.dataset.famadd); draw();
       editProduct({ name_ar: '', family: k.family, category_id: k.category_id, supplier_id: k.supplier_id, unit: k.unit, price: k.price, cost: k.cost, pieces_per_carton: k.pieces_per_carton, min_stock: k.min_stock, track_stock: k.track_stock, active: true }, draw); });
-    $$('[data-p]').forEach(r => r.onclick = () => editProduct(prodById(r.dataset.p), draw));
+    $$('[data-p]').forEach(r => r.onclick = e => { if (!e.target.closest('.stk')) editProduct(prodById(r.dataset.p), draw); });
+    wireStock($('#ipList'));
   };
+  const drawFilter = () => {
+    const f = itemsTab.f, box = $('#ipFbox'), sup = itemsTab.kind === 'sup'; if (!itemsTab.showF){ box.innerHTML = ''; return; }
+    const range = (k, lbl) => `<label class="rng"><span>${lbl}</span><span class="row"><input type="number" step="any" data-fr="${k}" data-i="0" value="${f[k][0]}" placeholder="${L('من','from')}"><input type="number" step="any" data-fr="${k}" data-i="1" value="${f[k][1]}" placeholder="${L('إلى','to')}"></span></label>`;
+    const pick = (k, lbl, os) => `<label><span>${lbl}</span><select data-fs="${k}">${os.map(([v, n]) => `<option value="${v}" ${f[k] === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`;
+    const chip = (attr, v, n, on) => `<button class="${on ? 'on' : ''}" data-${attr}="${v}">${esc(n)}</button>`;
+    box.innerHTML = `<div class="card fbox"><div class="fgrid">
+      ${pick('sort', L('الترتيب','Sort by'), SORTS())}
+      ${pick('state', L('المخزون','Stock'), [['all', t('all')], ['in', L('موجود','In stock')], ['out', L('خلصان (0)','Out (0)')], ['neg', L('تحت الصفر','Below zero')], ['low', L('قليل (عند الحد الأدنى)','Low (at minimum)')]])}
+      ${pick('unit', L('بيتباع','Sold by'), [['all', t('all')], ['piece', L('بالقطعة','Piece')], ['loose', L('بالوزن / لتر','Weight / litre')]])}
+      ${pick('active', L('الحالة','Status'), [['all', t('all')], ['on', L('شغال','Active')], ['off', L('موقوف','Inactive')]])}
+      ${sup ? '' : range('price', L('السعر','Price'))}${range('cost', L('التكلفة','Cost'))}${range('stock', L('الكمية','Quantity'))}${sup ? '' : range('margin', L('الربح %','Margin %'))}</div>
+      <div class="fl"><b>${L('المورد','Supplier')}</b><div class="chips">${chip('fsup', 'none', L('بدون مورد','No supplier'), f.sup.includes('none'))}${[...S.suppliers].sort((a, b) => a.name.localeCompare(b.name, 'ar')).map(x => chip('fsup', x.id, x.name, f.sup.includes(x.id))).join('')}</div></div>
+      <div class="fl"><b>${L('ناقصها','Missing')}</b><div class="chips">${[['cost', L('التكلفة','Cost')], ['sup', L('المورد','Supplier')], ...(sup ? [] : [['code', L('الباركود','Barcode')], ['photo', L('الصورة','Photo')], ['cat', L('القسم','Category')]])].map(([k, n]) => chip('fmiss', k, n, f.miss.includes(k))).join('')}</div></div>
+      <div class="row"><b id="ipHits"></b><span class="grow"></span><button class="btn alt sm" id="ipFclr">${L('امسح الفلتر','Clear filter')}</button><button class="btn sm" id="ipFx">${L('قفل','Close')}</button></div></div>`;
+    $$('[data-fr]', box).forEach(i => i.oninput = () => { f[i.dataset.fr][+i.dataset.i] = i.value.trim(); draw(); });
+    $$('[data-fs]', box).forEach(i => i.onchange = () => { f[i.dataset.fs] = i.value; draw(); });
+    const tog = (arr, v) => { const k = arr.indexOf(v); k < 0 ? arr.push(v) : arr.splice(k, 1); };
+    $$('[data-fsup]', box).forEach(b => b.onclick = () => { tog(f.sup, b.dataset.fsup); b.classList.toggle('on'); draw(); });
+    $$('[data-fmiss]', box).forEach(b => b.onclick = () => { tog(f.miss, b.dataset.fmiss); b.classList.toggle('on'); draw(); });
+    $('#ipFclr').onclick = () => { itemsTab.f = F0(); drawFilter(); draw(); };
+    $('#ipFx').onclick = () => { itemsTab.showF = false; drawFilter(); };
+  };
+  $('#ipFil').onclick = () => { itemsTab.showF = !itemsTab.showF; drawFilter(); draw(); };
   $('#ipQ').oninput = e => { itemsTab.q = e.target.value; draw(); };
   $('#ipC').onchange = e => { itemsTab.cat = e.target.value; draw(); };
-  $$('#ipKind [data-k]').forEach(b => b.onclick = () => { itemsTab.kind = b.dataset.k; viewProducts(el); });
+  $$('#ipKind [data-k]').forEach(b => b.onclick = () => { if (itemsTab.kind !== b.dataset.k) itemsTab.f = F0(); itemsTab.kind = b.dataset.k; viewProducts(el); });
   $('#ipAdd').onclick = () => editProduct(itemsTab.kind === 'sup' ? { name_ar:'', unit:'piece', price:0, cost:0, pieces_per_carton:1, min_stock:0, track_stock:true, active:true, is_ingredient:true } : null, draw);
   if ($('#ipCats')) $('#ipCats').onclick = editCategories;
   if ($('#ipFam')) $('#ipFam').onclick = () => groupItems(null, draw);
   if ($('#ipImp')) $('#ipImp').onclick = importCSV;
   $('#ipExp').onclick = exportItems;
-  draw();
+  drawFilter(); draw();
 }
 
 // put several items in one group at once
@@ -181,7 +254,7 @@ function groupItems(name, after){
     <div class="foot"><button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`, { wide: true });
   const E = s => m.el.querySelector(s);
   const draw = () => { const q = norm(E('#gfQ').value);
-    const shown = pool.filter(p => picked.has(p.id) || !q || norm(p.name_ar).includes(q) || norm(p.name_en).includes(q) || norm(p.alt_name).includes(q) || (p.barcode || '').includes(q)).slice(0, 200);
+    const shown = pool.filter(p => picked.has(p.id) || !q || norm(p.name_ar).includes(q) || norm(p.name_en).includes(q) || norm(p.alt_name).includes(q) || codeLike(p, q)).slice(0, 200);
     E('#gfList').innerHTML = shown.map(p => `<label class="gf-it"><input type="checkbox" data-id="${p.id}" ${picked.has(p.id) ? 'checked' : ''}> ${esc(pName(p))} <span class="muted num">${money(p.price)}${p.family ? ' · ' + esc(p.family) : ''}</span></label>`).join('');
     E('#gfCount').textContent = `${picked.size} ${L('مختار','picked')}`;
     m.el.querySelectorAll('[data-id]').forEach(c => c.onchange = () => { c.checked ? picked.add(c.dataset.id) : picked.delete(c.dataset.id); E('#gfCount').textContent = `${picked.size} ${L('مختار','picked')}`; }); };
@@ -212,11 +285,11 @@ function editProduct(p, after){
     <div class="grid2"><label>${L('الاسم بالعربي','Arabic name')}<input id="pA" value="${esc(p.name_ar)}"></label><label>${L('الاسم بالإنجليزي','English name')}<input id="pE" value="${esc(p.name_en || '')}"></label>
     <label title="${L('أصناف ليها أنواع كتير (جامي موز، جامي كولا…): حطهم في مجموعة واحدة عشان قايمة الأصناف تبقى أقصر. الكاشير بيشوف كل واحد لوحده.','Items with many kinds (gummy banana, gummy cola…): put them in one group so the items list stays short. The till still shows each one.')}">${L('المجموعة (لو ليه أنواع)','Group (if it has kinds)')}<input id="pFam" list="pFamDl" value="${esc(p.family || '')}" placeholder="${L('مثلاً: جامي','e.g. Gummy')}"><datalist id="pFamDl">${[...new Set(S.products.map(x => x.family).filter(Boolean))].map(f => `<option value="${esc(f)}">`).join('')}</datalist></label>
     <label title="${L('الاسم اللي المورد بيسمي بيه الصنف — بيظهر في البحث','The name the supplier uses for it — found by search')}">${L('اسمه عند المورد','Supplier\'s name for it')}<input id="pAlt" value="${esc(p.alt_name || '')}" placeholder="${L('مثلاً: مصاصه مروحيه','e.g. مصاصه مروحيه')}"></label>
-    <label>${t('barcode')}<input id="pB" value="${esc(p.barcode || '')}"></label><label>SKU<input id="pS" value="${esc(p.sku || '')}"></label>
+    <div class="codes"><label>${t('barcode')}<input id="pB" value="${esc(p.barcode || '')}"></label><div id="pBx"></div><button type="button" class="btn alt sm" id="pBadd">+ ${L('باركود تاني','Another barcode')}</button></div><label>SKU<input id="pS" value="${esc(p.sku || '')}"></label>
     <label>${t('category')}<select id="pC"><option value="">—</option>${S.categories.map(c => `<option value="${c.id}">${esc(catName(c))}</option>`).join('')}</select></label>
     <label>${t('supplier')}<select id="pSu"><option value="">—</option>${S.suppliers.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>
     <label>${t('unit')}<select id="pU">${Object.keys(UNITS).map(u => `<option value="${u}">${esc(unitLbl(u))}${u === 'kg' ? L(' (بالوزن / الميزان)',' (by weight / scale)') : ''}</option>`).join('')}</select></label>
-    <label>${t('price')}<input id="pP" type="number" step="any" value="${+p.price}"></label><label>${t('cost')}<input id="pCo" type="number" step="any" value="${+p.cost}"></label>
+    <label>${t('price')}<input id="pP" type="number" step="any" value="${+p.price}"></label><label>${t('cost')} <span class="muted" id="pCoN"></span><input id="pCo" type="number" step="any" value="${+p.cost}"></label>
     <label>${t('ppc')}<input id="pPc" type="number" step="any" value="${+p.pieces_per_carton || 1}"></label><label>${t('minStock')}<input id="pMin" type="number" step="any" value="${+p.min_stock || 0}"></label>
     <label>${L('الكمية الحالية في المخزون','Stock now')} <span class="muted" id="pStkU"></span><input id="pStk" type="number" step="any" value="${Math.round((+p.stock || 0) * 1000) / 1000}"></label></div>
     <div class="row"><label class="row" title="${L('شيلها لو الصنف ملوش كمية لوحده وبيتعمل من البضاعة (زي الإسبريسو)','Untick if the item has no quantity of its own and is made from supplies (like espresso)')}"><input type="checkbox" id="pT" ${p.track_stock ? 'checked' : ''} style="width:auto;min-height:0">${L('ليه كمية في المخزون','Has its own quantity')}</label>
@@ -238,6 +311,16 @@ function editProduct(p, after){
     <div class="foot">${p.id ? `<button class="btn danger" id="pDel" style="margin-inline-end:auto">${t('delete')}</button><button class="btn alt" id="pDup" title="${L('صنف جديد بنفس البيانات (من غير باركود) في نفس المجموعة','A new item with the same details (no barcode) in the same group')}">${L('نسخة','Copy')}</button><button class="btn alt" id="pHist">${L('تاريخ السعر والتكلفة','Price & cost history')}</button>` : ''}<button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`, { wide: true });
   const E = s => m.el.querySelector(s);
   E('#pC').value = p.category_id || ''; E('#pSu').value = p.supplier_id || ''; E('#pU').value = p.unit;
+  // more barcodes: type or scan one after the other (Enter opens the next box)
+  const extra = [...(p.extra_barcodes || [])];
+  const drawCodes = foc => {
+    E('#pBx').innerHTML = extra.map((c, i) => `<div class="row"><input data-bx="${i}" value="${esc(c)}" class="grow"><button type="button" class="btn alt sm" data-bxd="${i}" title="${t('delete')}">✕</button></div>`).join('');
+    $$('[data-bx]', E('#pBx')).forEach(i => { i.oninput = () => extra[+i.dataset.bx] = i.value; i.onkeydown = e => { if (e.key === 'Enter'){ e.preventDefault(); addCode(); } }; });
+    $$('[data-bxd]', E('#pBx')).forEach(b => b.onclick = () => { extra.splice(+b.dataset.bxd, 1); drawCodes(); });
+    if (foc) E('#pBx').querySelector('.row:last-child input')?.focus();
+  };
+  const addCode = () => { if (!E('#pB').value.trim()){ E('#pB').focus(); return; } if (!extra.length || extra.at(-1).trim()) extra.push(''); drawCodes(true); };
+  E('#pBadd').onclick = addCode; E('#pB').onkeydown = e => { if (e.key === 'Enter'){ e.preventDefault(); addCode(); } }; drawCodes();
   const swap = (arr, i, d) => { const j = i + d; if (j < 0 || j >= arr.length) return; [arr[i], arr[j]] = [arr[j], arr[i]]; };
   E('#pImg').onchange = () => { const f = E('#pImg').files[0], im = E('#pImgPrev'); if (f){ im.src = URL.createObjectURL(f); im.style.display = ''; } };
   const defQty = u => u === 'kg' ? 0.01 : u === 'l' ? 0.1 : u === 'g' ? 10 : u === 'ml' ? 100 : 1;
@@ -283,7 +366,7 @@ function editProduct(p, after){
     $$('[data-rid]', E('#pRec')).forEach(b => b.onclick = () => { rec.splice(+b.dataset.rid, 1); drawRec(); });
     $$('[data-riup]', E('#pRec')).forEach(b => b.onclick = () => { swap(rec, +b.dataset.riup, -1); drawRec(); });
     $$('[data-ridn]', E('#pRec')).forEach(b => b.onclick = () => { swap(rec, +b.dataset.ridn, 1); drawRec(); });
-    drawOpts();
+    costBox(); drawOpts();
   };
   const lim = b => b.price_to == null ? Infinity : +b.price_to;
   const drawBags = () => {
@@ -307,11 +390,19 @@ function editProduct(p, after){
     ['#pPc', '#pMin', '#pStk'].forEach(sel => { const i = E(sel); i.disabled = !on; i.closest('label').style.opacity = on ? '' : '.45'; });
     E('#pStkU').textContent = `(${unitLbl(E('#pU').value)})`; };
   E('#pT').addEventListener('change', qtyFields); E('#pU').addEventListener('change', qtyFields); qtyFields();
-  const firstRec = () => { if (!tTouched && !rec.length && !opts.some(o => o.rec.length)){ E('#pT').checked = false; qtyFields(); } };
+  const firstRec = () => { if (!tTouched && !rec.length && !opts.some(o => o.rec.length)){ E('#pT').checked = false; if (!isLoose(E('#pU').value)) E('#pCf').checked = true; qtyFields(); } };
+  // made only from supplies: the cost comes from the recipe, so the box shows it and can't be typed in
+  let typedCost = null;
+  const costBox = () => { const pc = E('#pCo'), made = !E('#pT').checked && !opts.length && rec.length > 0;
+    if (made){ if (typedCost == null) typedCost = pc.value; pc.value = Math.round(recCost(rec) * 100) / 100; }
+    else if (typedCost != null){ pc.value = typedCost; typedCost = null; }
+    pc.disabled = made || !!opts.length; pc.closest('label').style.opacity = pc.disabled ? '.45' : '';
+    E('#pCoN').textContent = made ? L('(من الوصفة)','(from the recipe)') : ''; };
+  E('#pT').addEventListener('change', costBox);
   const showBoxes = () => { const ing = E('#pIng').checked; E('#pVarBox').style.display = E('#pBagBox').style.display = ing ? 'none' : ''; E('#pRecBox').style.display = ing || opts.length ? 'none' : '';
     // with sizes, each size has its own price: the main price box is not used
     const pp = E('#pP'); pp.disabled = !!opts.length; pp.closest('label').style.opacity = opts.length ? '.45' : '';
-    const pc = E('#pCo'); pc.disabled = !!opts.length; pc.closest('label').style.opacity = opts.length ? '.45' : ''; pc.title = opts.length ? L('كل حجم ليه تكلفته من وصفته','Each size has its own cost from its recipe') : '';
+    costBox(); const pc = E('#pCo'); pc.title = opts.length ? L('كل حجم ليه تكلفته من وصفته','Each size has its own cost from its recipe') : '';
     pp.title = opts.length ? L('كل حجم ليه سعره تحت','Each size has its own price below') : ''; };
   E('#pIng').onchange = showBoxes; showBoxes();
   E('#pP').addEventListener('change', () => { if (opts.length){ // keep each size's own price when the main price changes
@@ -329,7 +420,7 @@ function editProduct(p, after){
   itemPicker(E('#pRecAdd'), { filter: x => x.id !== p.id && x.is_ingredient, onPick: ing => { firstRec(); rec.push({ ingredient_id: ing.id, qty: defQty(ing.unit) }); drawRec(); } });
   drawOpts(); drawRec();
   if (p.id) E('#pDup').onclick = () => {
-    const { id, barcode, sku, stock, image_url, created_at, updated_at, ...rest } = p;
+    const { id, barcode, extra_barcodes, sku, stock, image_url, created_at, updated_at, ...rest } = p;
     m.close(); editProduct({ ...rest, name_ar: p.name_ar + ' ' + L('(نسخة)','(copy)'), barcode: null, sku: null, stock: 0, family: E('#pFam').value.trim() || p.family || null }, after);
   };
   if (p.id) E('#pDel').onclick = async () => {
@@ -367,13 +458,25 @@ function editProduct(p, after){
       <div class="foot"><button class="btn" data-x>${L('قفل','Close')}</button></div>`, { wide: true }).el.querySelector('[data-x]').onclick = e => e.target.closest('.modal-bg')._close();
   };
   E('[data-x]').onclick = () => m.close();
-  E('[data-ok]').onclick = async () => {
-    const row = { name_ar: E('#pA').value.trim(), name_en: E('#pE').value.trim() || null, alt_name: E('#pAlt').value.trim() || null, note: E('#pNote').value.trim() || null, family: E('#pFam').value.trim() || null, barcode: E('#pB').value.trim() || null, sku: E('#pS').value.trim() || null,
+  // what the sizes, recipe and bags looked like when the window opened: they are written again only if they really changed
+  const sig = () => JSON.stringify([opts.map(o => [o.group_name, o.name, +o.price_delta || 0, o.color || null, o.rec.map(r => [r.ingredient_id, +r.qty])]), rec.map(r => [r.ingredient_id, +r.qty]), bags.map(b => [b.ingredient_id, +b.qty, b.price_to == null ? null : +b.price_to])]);
+  let sig0 = p.id ? sig() : null, savedId = p.id || null; const stk0 = E('#pStk').value;
+  let saving = false;
+  E('[data-ok]').onclick = async e => {   // one save at a time: a second click while it is saving does nothing
+    if (saving) return; saving = true; const b = e.currentTarget, txt = b.textContent; b.disabled = true; b.textContent = L('بيحفظ…','Saving…');
+    try { await saveItem(); } catch (err) { toast(L('ما اتحفظش: ','Not saved: ') + (err.message || err), true); }
+    finally { saving = false; b.disabled = false; b.textContent = txt; }
+  };
+  const saveItem = async () => {
+    const codes = [...new Set([E('#pB').value, ...extra].map(c => c.trim()).filter(Boolean))];
+    const row = { name_ar: E('#pA').value.trim(), name_en: E('#pE').value.trim() || null, alt_name: E('#pAlt').value.trim() || null, note: E('#pNote').value.trim() || null, family: E('#pFam').value.trim() || null, barcode: codes[0] || null, extra_barcodes: codes.slice(1), sku: E('#pS').value.trim() || null,
       category_id: E('#pC').value || null, supplier_id: E('#pSu').value || null, unit: E('#pU').value, price: +E('#pP').value || 0, cost: +E('#pCo').value || 0,
       pieces_per_carton: +E('#pPc').value || 1, min_stock: +E('#pMin').value || 0, track_stock: E('#pT').checked, is_cafe: E('#pCf').checked, is_ingredient: E('#pIng').checked, active: E('#pAc').checked, updated_at: new Date().toISOString() };
     if (!row.name_ar) return toast(L('اكتب الاسم','Enter a name'), true);
+    const clash = codes.filter(c => !codesOf(p).includes(c)).map(c => [c, S.products.find(x => x.id !== savedId && hasCode(x, c))]).find(x => x[1]);
+    if (clash) return toast(L(`الباركود ${clash[0]} متسجل على "${pName(clash[1])}"`, `Barcode ${clash[0]} is already on "${pName(clash[1])}"`), true);
     const file = E('#pImg').files[0];
-    let id = p.id;
+    let id = savedId;
     opts.forEach(o => o.group_name = o.group_name || L('الحجم','Size'));
     const goodO = opts.filter(o => o.name.trim());
     if (opts.length && goodO.length < opts.length) return toast(L('اكتب اسم كل حجم','Give every size a name'), true);
@@ -381,15 +484,19 @@ function editProduct(p, after){
     if (anyRec && !row.track_stock){ // made only from supplies: cost = shared recipe + the first choice of each group (the default one)
       const firsts = [...new Set(goodO.map(o => o.group_name))].map(g => goodO.find(o => o.group_name === g));
       row.cost = Math.round((recCost(rec) + firsts.reduce((a, o) => a + recCost(o.rec), 0)) * 10000) / 10000;
-      if (!isLoose(row.unit)) row.is_cafe = true;
     }
     // an item with its own quantity keeps the cost typed above; its supplies and bags are added by the database on each sale
-    const res = id ? await sb.from('products').update(row).eq('id', id).select().single() : await sb.from('products').insert(row).select().single();
-    if (res.error) return toast(res.error.message, true);
-    id = res.data.id;
+    // only what was changed here is written, so an edit never puts an old value back over a newer one
+    const same = (a, b) => (a ?? null) === (b ?? null) || (typeof a === 'number' && b != null && a === +b) || (Array.isArray(a) && JSON.stringify(a) === JSON.stringify(b || []));
+    const patch = id && p.id ? Object.fromEntries(Object.entries(row).filter(([k, v]) => k !== 'updated_at' && !same(v, p[k]))) : row;
+    if (id && Object.keys(patch).length) patch.updated_at = row.updated_at;
+    const res = !id ? await sb.from('products').insert(row).select().single() : Object.keys(patch).length ? await sb.from('products').update(patch).eq('id', id).select().single() : await sb.from('products').select('*').eq('id', id).single();
+    if (res.error) throw res.error;
+    if (!res.data) throw new Error(L('الصنف مش موجود','Item not found'));
+    id = savedId = res.data.id;
     // a typed stock figure is saved as a stock count, so the stock history shows who changed it and by how much
     const stk = E('#pStk').value === '' ? null : +E('#pStk').value, was = +(res.data.stock || 0);
-    if (row.track_stock && stk != null && Math.abs(stk - was) > 1e-9){
+    if (row.track_stock && stk != null && (!p.id || E('#pStk').value !== stk0) && Math.abs(stk - was) > 1e-9){   // only if the number was changed here: what sold meanwhile stays sold
       const mv = await sb.from('stock_moves').insert({ product_id: id, qty_change: Math.round((stk - was) * 1000) / 1000, reason: 'count', note: L('تعديل من شاشة الصنف','Set on the item screen'), unit_cost: row.cost });
       if (mv.error) toast(mv.error.message, true);
     }
@@ -402,15 +509,17 @@ function editProduct(p, after){
       else { const u = await sb.from('products').update({ image_url: sb.storage.from('product-images').getPublicUrl(path).data.publicUrl }).eq('id', id);
         if (u.error) toast(L('الصورة ما اتحفظتش: ','Photo not saved: ') + u.error.message, true); }
     }
-    await sb.from('recipes').delete().eq('product_id', id);
-    await sb.from('product_options').delete().eq('product_id', id);
+    if (sig() !== sig0){
+    sig0 = null;
+    for (const tb of ['recipes', 'product_options']){ const r = await sb.from(tb).delete().eq('product_id', id); if (r.error) throw r.error; }
     const optRows = goodO.map((o, i) => ({ id: uuid(), product_id: id, group_name: o.group_name, name: o.name, price_delta: +o.price_delta || 0, color: o.color || null, sort: i }));
-    if (optRows.length){ const r = await sb.from('product_options').insert(optRows); if (r.error) toast(r.error.message, true); }
+    if (optRows.length){ const r = await sb.from('product_options').insert(optRows); if (r.error) throw r.error; }
     const recRowsOut = bags.filter(b => +b.qty > 0).map((b, k) => ({ product_id: id, ingredient_id: b.ingredient_id, qty: +b.qty, option_id: null, sort: 100 + k, once: true, price_to: b.price_to })).concat(rec.map((r, k) => ({ product_id: id, ingredient_id: r.ingredient_id, qty: +r.qty, option_id: null, sort: k, once: false, price_to: null })))
       .concat(goodO.flatMap((o, i) => o.rec.map((r, k) => ({ product_id: id, ingredient_id: r.ingredient_id, qty: +r.qty, option_id: optRows[i].id, sort: k, once: false, price_to: null }))));
-    if (recRowsOut.length){ const r = await sb.from('recipes').insert(recRowsOut); if (r.error) toast(r.error.message, true); }
+    if (recRowsOut.length){ const r = await sb.from('recipes').insert(recRowsOut); if (r.error) throw r.error; }
+    sig0 = sig(); }
     logAct(p.id ? 'item_edit' : 'item_add', { name: row.name_ar, price: row.price, cost: row.cost });
-    await refreshData(); m.close(); toast(t('saved')); after && after();
+    dropOldReloads(); await refreshData().catch(() => {}); m.close(); toast(t('saved')); after && after();
   };
 }
 
@@ -436,7 +545,7 @@ function editCategories(){
 /* Full backup: every table in the database in one compressed file. Restored with restore-backup.py (see the POS build notes). */
 const BACKUP_TABLES = { settings:'key', categories:'id', suppliers:'id', products:'id', product_options:'id', recipes:'id', price_history:'id', staff:'id', customers:'id', offers:'id', shifts:'id', workers:'id',
   sales:'id', sale_items:'id', stock_moves:'id', cost_layers:'id', purchases:'id', purchase_items:'id', supplier_payments:'id', supplier_returns:'id', supplier_return_items:'id', cash_entries:'id', activity_log:'id',
-  attendance:'id', monthly_costs:'id', owner_draws:'id', money_days:'day', money_moves:'id', nexchar_daily:'day', nexchar_item_sales:'day,name' };
+  attendance:'id', monthly_costs:'id', owner_draws:'id', owners:'id', owner_items:'id', money_days:'day', money_moves:'id', nexchar_daily:'day', nexchar_item_sales:'day,name' };
 async function buildBackup(){
   const tables = {};
   for (const [tb, key] of Object.entries(BACKUP_TABLES)) tables[tb] = await fetchAll(tb, '*', q => key.split(',').reduce((a, k) => a.order(k), q));
@@ -468,7 +577,7 @@ async function exportItems(){
   const cat = id => catName(S.categories.find(c => c.id === id)) || '', sup = id => S.suppliers.find(s => s.id === id)?.name || '';
   const nm = id => prodById(id)?.name_ar || '', optName = id => S.options.find(o => o.id === id)?.name || '';
   const items = [...S.products].sort((a, b) => (!!a.is_ingredient - !!b.is_ingredient) || byName(a, b)).map(p => ({
-    name_ar: p.name_ar, name_en: p.name_en || '', barcode: p.barcode || '', sku: p.sku || '', category: cat(p.category_id), supplier: sup(p.supplier_id),
+    name_ar: p.name_ar, name_en: p.name_en || '', barcode: p.barcode || '', extra_barcodes: (p.extra_barcodes || []).join(' '), sku: p.sku || '', category: cat(p.category_id), supplier: sup(p.supplier_id),
     price: +p.price, cost: +p.cost, stock: +p.stock, unit: p.unit, pieces_per_carton: +p.pieces_per_carton || '', min_stock: +p.min_stock || 0,
     track_stock: p.track_stock ? 'yes' : 'no', is_cafe: p.is_cafe ? 'yes' : 'no', is_supply: p.is_ingredient ? 'yes' : 'no', active: p.active ? 'yes' : 'no',
     family: p.family || '', alt_name: p.alt_name || '', note: p.note || '', image_url: p.image_url || '' }));
@@ -527,7 +636,7 @@ function importCSV(){
     const sups = {}; for (const s of S.suppliers) sups[s.name] = s.id;
     for (const name of [...new Set(rows.map(r => r.sup).filter(Boolean))]) if (!sups[name]){ const { data } = await sb.from('suppliers').insert({ name }).select().single(); if (data) sups[name] = data.id; }
     for (const r of rows){
-      const ex = S.products.find(p => (r.barcode && p.barcode === r.barcode) || p.name_ar === r.name_ar);
+      const ex = S.products.find(p => (r.barcode && hasCode(p, r.barcode)) || p.name_ar === r.name_ar);
       const row = { name_ar: r.name_ar, name_en: r.name_en || null, barcode: r.barcode, sku: r.sku || null, category_id: cats[r.cat] || null, price: r.price, cost: r.cost, unit: r.unit };
       if (r.ppc) row.pieces_per_carton = r.ppc; if (r.img) row.image_url = r.img;
       if (r.sup && sups[r.sup]) row.supplier_id = sups[r.sup]; if (r.min != null) row.min_stock = r.min;
@@ -702,7 +811,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '54';
+const APP_VERSION = '55';
 
 function viewSettings(el){
   el.className = 'view';

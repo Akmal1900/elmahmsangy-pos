@@ -4,6 +4,7 @@ const VIEWS = MODE === 'till' ? {
   sell:      { fn: el => viewSell(el, 'sale') },
   returns:   { fn: el => viewSell(el, 'return') },
   exchange:  { fn: el => viewSell(el, 'exchange') },
+  owners:    { fn: el => viewSell(el, 'owner') },
   settings:  { fn: viewSettings },
 } : {
   reports:   { fn: viewReports },
@@ -14,6 +15,7 @@ const VIEWS = MODE === 'till' ? {
   purchases: { fn: viewPurchases },
   money:     { fn: viewMoney },
   workers:   { fn: viewWorkers },
+  owners:    { fn: viewOwners },
   month:     { fn: viewMonth },
   customers: { fn: viewCustomers },
   staff:     { fn: viewStaff },
@@ -33,6 +35,7 @@ const ICON = {
   customers: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14a6 6 0 0 1 3.5 6"/>',
   staff: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="11" r="2.5"/><path d="M5.5 17a3.5 3.5 0 0 1 7 0"/><path d="M15 10h3M15 14h3"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  owners: '<circle cx="12" cy="7.5" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/><path d="m9 3.2 1.5 1L12 2.6l1.5 1.6 1.5-1"/>',
   money: '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 10v4M18 10v4"/>',
   month: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/><path d="M8 14h3v3H8z"/>',
   workers: '<circle cx="8" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M2.5 19a5.5 5.5 0 0 1 11 0"/><path d="M14 19a4 4 0 0 1 7.5-1.5"/><path d="M15 3.5l1 1 2-2"/>',
@@ -44,7 +47,22 @@ const svgIcon = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</sv
 function tickClock(){ const c = $('#clock'); if (c) c.textContent = `${fmtTime(new Date())} · ${new Date().toLocaleDateString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { day:'numeric', month:'short' })}`; }
 setInterval(tickClock, 20000);
 let current = MODE === 'till' ? 'sell' : 'reports';
-function go(name){ current = name; renderShell(name); }
+try { const tb = sessionStorage.getItem('pos.tab'); if (tb && MODE === 'manager' && VIEWS[tb]) current = tb; sessionStorage.removeItem('pos.tab'); } catch {}
+function go(name){
+  if (S.newVersion && MODE === 'manager' && !$('.modal-bg')){ try { sessionStorage.setItem('pos.tab', name); } catch {} location.reload(); return; }   // move to the new version between screens
+  current = name; renderShell(name); checkVersion();
+}
+/* A page left open for days keeps running old code. The manager looks for a newer version and moves to it the next time a tab is opened. */
+let verAt = Date.now();
+async function checkVersion(force){
+  if (MODE !== 'manager' || S.newVersion || (!force && Date.now() - verAt < 180000)) return; verAt = Date.now();
+  try {
+    const mine = +(document.querySelector('script[src*="core.js"]').src.match(/v=(\d+)/) || [])[1];
+    const live = +((await (await fetch(location.pathname + '?x=' + Date.now(), { cache: 'no-store' })).text()).match(/core\.js\?v=(\d+)/) || [])[1];
+    if (live > mine) S.newVersion = live;
+  } catch {}
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
 // up to 8 favourite items picked in the manager, shown small in the middle of the till's top bar
 function quickBar(){
   const list = (S.settings.quick || []).map(prodById).filter(p => p && p.active).slice(0, 8);
@@ -63,7 +81,7 @@ function renderShell(name = current){
     <button class="tool end" id="lockBtn">${svgIcon('lock')}<span>${t('lock')}</span></button>`}</div>
     <div id="view" class="view"></div></div>`;
   $$('.tool[data-v]').forEach(b => b.onclick = () => go(b.dataset.v));
-  $$('[data-quick]').forEach(b => b.onclick = () => { if (current !== 'sell') go('sell'); const p = prodById(b.dataset.quick); if (p){ sound('tap'); pickProduct(p); } });
+  $$('[data-quick]').forEach(b => b.onclick = () => { if (!['sell', 'owners'].includes(current)) go('sell'); const p = prodById(b.dataset.quick); if (p){ sound('tap'); pickProduct(p); } });
   if ($('#lockBtn')) $('#lockBtn').onclick = signOutNow;
   $('#syncBtn').onclick = e => syncNow(e.currentTarget);
   updateNetPill(); tickClock();

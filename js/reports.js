@@ -354,7 +354,7 @@ async function repLow(from, to, box){
 }
 async function repMoves(from, to, box){
   const moves = await movesRange(from, to);
-  const R = { sale:L('بيع','Sold'), return:L('مرتجع','Returned'), exchange:L('استبدال','Exchange'), purchase:L('شراء','Bought'), purchase_cancel:L('إلغاء شراء','Purchase cancelled'), supplier_return:L('رجع للمورد','To supplier'), waste:L('هالك','Wasted'), adjust:L('تعديل','Adjusted'), count:L('جرد','Counted'), import:L('استيراد','Imported') };
+  const R = { sale:L('بيع','Sold'), return:L('مرتجع','Returned'), exchange:L('استبدال','Exchange'), purchase:L('شراء','Bought'), purchase_cancel:L('إلغاء شراء','Purchase cancelled'), supplier_return:L('رجع للمورد','To supplier'), waste:L('هالك','Wasted'), owner:L('الملاك خدوا','Owners took'), adjust:L('تعديل','Adjusted'), count:L('جرد','Counted'), import:L('استيراد','Imported') };
   const by = {};
   for (const m of moves){ const p = prodById(m.product_id); const o = by[m.product_id] ||= { name: p ? pName(p) : '?', sold: 0, bought: 0, back: 0, wasted: 0, other: 0, net: 0, now: p ? r2(p.stock) : 0 };
     const q = +m.qty_change; o.net += q;

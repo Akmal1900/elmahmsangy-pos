@@ -1,6 +1,6 @@
 /* Till: sell, return, exchange. */
 const Till = {
-  mode: 'sale',                 // sale | return | exchange
+  mode: 'sale', owner: null,    // sale | return | exchange | owner (things an owner takes)
   lines: [], outLines: [],      // outLines = items coming back (return / exchange "in")
   cat: 'all', q: '', pay: P.payDefault, paid: null, customer: null, usePoints: false, printThis: !!P.printTick,
   exchSide: 'in',               // which list a scan goes to in exchange mode
@@ -34,7 +34,7 @@ function visibleProducts(){
   const nq = norm(Till.q);
   const list = S.products.filter(p => p.active && !p.is_ingredient &&
     (Till.cat === 'all' || p.category_id === Till.cat) &&
-    (!nq || norm(p.name_ar).includes(nq) || norm(p.name_en).includes(nq) || norm(p.alt_name).includes(nq) || (p.barcode || '').includes(nq) || norm(p.sku).includes(nq)));
+    (!nq || norm(p.name_ar).includes(nq) || norm(p.name_en).includes(nq) || norm(p.alt_name).includes(nq) || codeLike(p, nq) || norm(p.sku).includes(nq)));
   if (P.sortItems === 'priceUp') list.sort((a, b) => a.price - b.price);
   else if (P.sortItems === 'priceDown') list.sort((a, b) => b.price - a.price);
   else if (P.sortItems === 'name') list.sort((a, b) => pName(a).localeCompare(pName(b), 'ar'));
@@ -97,7 +97,7 @@ document.addEventListener('dragstart', e => { if (e.target.closest && e.target.c
 function parseScale(s){
   if (!/^2\d{11,12}$/.test(s)) return null;
   const byCode = code => { const n = +code; if (!n) return null;
-    return S.products.find(x => [x.barcode, x.sku].some(v => v && /^\d{1,6}$/.test(v) && +v === n)); };
+    return S.products.find(x => [...codesOf(x), x.sku].some(v => v && /^\d{1,6}$/.test(v) && +v === n)); };
   for (const [pre, len] of [[2, 5], [1, 6], [1, 5]]){
     const p = byCode(s.substr(pre, len)); if (!p) continue;
     const val = +s.substr(pre + len, 5);
@@ -110,7 +110,7 @@ function parseScale(s){
 }
 function scanOrSearch(text){
   const s = text.trim(); if (!s) return;
-  const p = S.products.find(x => x.active && x.barcode && x.barcode === s) || S.products.find(x => x.active && x.sku && x.sku === s);
+  const p = S.products.find(x => x.active && hasCode(x, s)) || S.products.find(x => x.active && x.sku && x.sku === s);
   if (p){ beep(true); pickProduct(p); $('#q').value=''; Till.q=''; drawTiles(); return; }
   const sc = parseScale(s);
   if (sc){ beep(true); addLine(sc.p, sc.qty, +sc.p.price, null); toast(`${pName(sc.p)} · ${sc.qty} ${L('كجم','kg')}`); $('#q').value=''; Till.q=''; drawTiles(); return; }
@@ -262,6 +262,15 @@ function drawCart(){
       ${Till.pay === 'cash' ? `<div class="quick" style="grid-template-columns:repeat(${P.quick.length + 1},1fr)">${P.quick.map(v => `<button data-paid="${v}">${v}</button>`).join('')}<button data-paid="exact">${L('مظبوط','Exact')}</button></div>
         <div class="change"><span>${t('change')}</span><span class="num">${ch == null ? '—' : ch < 0 ? `<span class="down">${L('ناقص','Short')} ${money(-ch)}</span>` : money(ch)}</span></div>` : ''}
       <button class="btn save" id="payBtn" ${Till.lines.length ? '' : 'disabled'}>${L('حفظ البيع','Save sale')} (F2)</button>`;
+  } else if (m === 'owner'){
+    const os = (S.owners || []).filter(o => o.active); if (!os.some(o => o.id === Till.owner)) Till.owner = os.length === 1 ? os[0].id : null;
+    const total = r2(Till.lines.reduce((a, l) => a + l.unit_price * l.qty, 0)), who = os.find(o => o.id === Till.owner);
+    Till._calc = { total };
+    head = `<div class="mode-banner">${L('حاجات واخدها مالك (من غير دفع)','Things an owner takes (no payment)')}</div>
+      ${os.length ? `<div class="own-pick">${os.map(o => `<button data-own="${o.id}" class="${o.id === Till.owner ? 'on' : ''}">${esc(o.name)}</button>`).join('')}</div>` : `<div class="muted">${L('ضيف أسماء الملاك الأول من الإدارة ← الملاك.','Add the owners\' names first in the manager → Owners.')}</div>`}`;
+    body = Till.lines.length ? Till.lines.map((l, i) => lineHtml(l, i, 'a')).join('') : `<div class="empty">${L('اختار الاسم فوق، وبعدين دوس على اللي خده.','Pick the name above, then tap what he took.')}</div>`;
+    foot = `<div class="tots"><div class="tot big"><span>${L('بسعر البيع','At selling price')}</span><span class="num">${money(total)}</span></div></div>
+      <button class="btn save" id="payBtn" ${Till.lines.length && who ? '' : 'disabled'}>${who ? `${L('سجّل على','Put on')} ${esc(who.name)}` : L('اختار الاسم','Pick a name')} (F2)</button>`;
   } else if (m === 'return'){
     const exact = r2(Till.outLines.reduce((a, l) => a + l.unit_price * l.qty, 0)), refund = Till.pay === 'instapay' ? instaWhole(exact) : exact;
     Till._calc = { total: -refund, subtotal: -exact, discount: 0, round: r2(exact - refund) };
@@ -295,6 +304,7 @@ function drawCart(){
     else if (b.dataset.a === 'w') { const pp = prodById(l.product_id); const k = await (pp.unit === 'kg' ? askWeight(pp) : askAmount(pp)); if (k) l.qty = k; }
     Till.paid = null; drawCart();
   });
+  $$('[data-own]', el).forEach(b => b.onclick = () => { Till.owner = b.dataset.own; drawCart(); });
   $$('[data-pay]', el).forEach(b => b.onclick = () => { Till.pay = b.dataset.pay; if (Till.pay !== 'cash') Till.paid = null; drawCart(); });
   $$('[data-paid]', el).forEach(b => b.onclick = () => { Till.paid = b.dataset.paid === 'exact' ? Till._calc.total : +b.dataset.paid; drawCart(); });
   const pin = $('#paidIn', el); if (pin){ pin.onchange = () => { Till.paid = pin.value === '' ? null : +pin.value; drawCart(); }; pin.onkeydown = e => { if (e.key === 'Enter'){ Till.paid = pin.value === '' ? null : +pin.value; drawCart(); } }; }
@@ -342,7 +352,19 @@ async function pickCustomer(){
   m.el.querySelector('#cPhone').onkeydown = e => e.key === 'Enter' && go();
 }
 
+// Things an owner takes: leaves the stock like a sale, but it is not a sale and no money comes in
+function saveOwnerTake(){
+  const who = (S.owners || []).find(o => o.id === Till.owner); if (!who || !Till.lines.length) return;
+  const items = Till.lines.map(l => ({ product_id: l.product_id, name: l.name_ar || l.name, qty: l.qty, unit_price: l.unit_price, options: l.options || null, option_ids: l.option_ids || undefined }));
+  queue({ type:'rpc', name:'record_owner_take', args:{ p: { id: uuid(), created_at: new Date().toISOString(), owner_id: who.id, staff_id: S.user.id, device: S.device, items } } });
+  sound('sale');
+  for (const it of items){ const p = prodById(it.product_id); if (p && p.track_stock) p.stock = r3(+p.stock - it.qty); }
+  store.set('products', S.products);
+  toast(`${t('saved')} · ${who.name} · ${money(Till._calc.total)}`);
+  Till.lines = []; Till.owner = null; Till.mode = 'sale'; go('sell');
+}
 async function checkout(){
+  if (Till.mode === 'owner') return saveOwnerTake();
   ensureShift();
   const m = Till.mode, c = Till._calc;
   let items = [];

@@ -10,22 +10,40 @@ function viewStock(el){
 }
 
 function stockList(box){
-  const items = S.products.filter(p => p.active && p.track_stock);
+  const all0 = S.products.filter(p => p.active && p.track_stock);
+  let items = [];
   const draw = () => {
+    items = S.products.filter(p => p.active && p.track_stock);
     const nq = norm(stockTab.q);
-    let list = items.filter(p => !nq || norm(p.name_ar).includes(nq) || norm(p.name_en).includes(nq) || norm(p.alt_name).includes(nq) || (p.barcode || '').includes(nq));
+    let list = items.filter(p => !nq || norm(p.name_ar).includes(nq) || norm(p.name_en).includes(nq) || norm(p.alt_name).includes(nq) || codeLike(p, nq));
     if (stockTab.filter === 'low') list = list.filter(p => +p.min_stock > 0 && +p.stock <= +p.min_stock);
     if (stockTab.filter === 'out') list = list.filter(p => +p.stock <= 0);
     const value = items.reduce((a, p) => a + Math.max(0, +p.stock) * +p.cost, 0);
-    box.querySelector('#stTable').innerHTML = `<table><thead><tr><th>${t('name')}</th><th>${t('stockQty')}</th><th>${t('cartons')}</th><th>${t('minStock')}</th><th>${t('cost')}</th></tr></thead><tbody>
-      ${list.map(p => `<tr><td>${esc(pName(p))}</td><td class="num">${qtyFmt(+p.stock, p.unit)} ${+p.stock <= 0 ? `<span class="tag red">${L('خلص','out')}</span>` : +p.min_stock > 0 && +p.stock <= +p.min_stock ? `<span class="tag orange">${L('قليل','low')}</span>` : ''}</td>
+    box.querySelector('#stTable').innerHTML = `<table><thead><tr><th>${t('name')}</th><th>${t('stockQty')}</th><th>${L('زوّد / نقّص','Add / minus')}</th><th>${t('cartons')}</th><th>${t('minStock')}</th><th>${t('cost')}</th></tr></thead><tbody>
+      ${list.map(p => `<tr><td>${esc(pName(p))}</td><td class="num"><span class="${+p.stock < 0 ? 'down' : ''}">${qtyFmt(+p.stock, p.unit)}</span> ${+p.stock <= 0 ? `<span class="tag red">${L('خلص','out')}</span>` : +p.min_stock > 0 && +p.stock <= +p.min_stock ? `<span class="tag orange">${L('قليل','low')}</span>` : ''}</td>
+        <td class="adj"><button class="btn alt sm" data-am="${p.id}" title="${L('نقّص','Minus')}">−</button><input type="number" step="any" min="0" inputmode="decimal" data-aq="${p.id}" placeholder="0"><button class="btn alt sm" data-ap="${p.id}" title="${L('زوّد','Add')}">+</button></td>
         <td class="num">${+p.pieces_per_carton > 1 ? r2(+p.stock / +p.pieces_per_carton) : ''}</td><td class="num">${+p.min_stock || ''}</td>
         <td class="num">${+p.cost ? money(p.cost) : `<span class="tag red">${t('noCostWarn')}</span>`}</td></tr>`).join('')}</tbody></table>`;
     box.querySelector('#stVal').textContent = money(value);
+    // add to, or take from, what is there now (works from below zero too: -10 + 40 = 30)
+    const adjust = async (id, sign) => {
+      const inp = box.querySelector(`[data-aq="${id}"]`), n = Math.abs(+inp.value || 0), p = prodById(id); if (!n){ inp.focus(); return; }
+      if (adjust.busy) return; adjust.busy = true;
+      try {
+        const { error } = await sb.from('stock_moves').insert({ product_id: id, qty_change: sign * n, reason: 'adjust', note: sign > 0 ? L('زيادة من المخزون','Added in Stock') : L('نقص من المخزون','Taken off in Stock'), staff_id: S.user.id });
+        if (error) return toast(error.message, true);
+        const was = r3(p.stock); p.stock = r3(was + sign * n); dropOldReloads(); store.set('products', S.products);
+        logAct('stock_adjust', { item: p.name_ar, from: was, to: p.stock });
+        toast(`${pName(p)}: \u2066${was} ${sign > 0 ? '+' : '−'} ${n} = ${p.stock}\u2069`); draw();
+      } finally { adjust.busy = false; }
+    };
+    box.querySelectorAll('[data-ap]').forEach(b => b.onclick = () => adjust(b.dataset.ap, 1));
+    box.querySelectorAll('[data-am]').forEach(b => b.onclick = () => adjust(b.dataset.am, -1));
+    box.querySelectorAll('[data-aq]').forEach(i => i.onkeydown = e => { if (e.key === 'Enter'){ e.preventDefault(); adjust(i.dataset.aq, 1); } });
   };
   box.innerHTML = `<div class="kpis"><div class="kpi"><div class="k">${L('قيمة المخزون بالتكلفة','Stock value at cost')}</div><div class="v num" id="stVal"></div></div>
-    <div class="kpi"><div class="k">${L('أصناف قليلة','Low items')}</div><div class="v">${items.filter(p => +p.min_stock > 0 && +p.stock <= +p.min_stock).length}</div></div>
-    <div class="kpi"><div class="k">${L('أصناف خلصانة','Out of stock')}</div><div class="v">${items.filter(p => +p.stock <= 0).length}</div></div></div>
+    <div class="kpi"><div class="k">${L('أصناف قليلة','Low items')}</div><div class="v">${all0.filter(p => +p.min_stock > 0 && +p.stock <= +p.min_stock).length}</div></div>
+    <div class="kpi"><div class="k">${L('أصناف خلصانة','Out of stock')}</div><div class="v">${all0.filter(p => +p.stock <= 0).length}</div></div></div>
     <div class="row" style="margin-bottom:10px"><input id="stQ" placeholder="${t('search')}" value="${esc(stockTab.q)}" class="grow">
     <select id="stF" style="width:auto"><option value="all">${t('all')}</option><option value="low">${L('قليل','Low')}</option><option value="out">${L('خلص','Out')}</option></select>
     <button class="btn alt" id="stRef">${t('sync')}</button></div><div class="scroll" id="stTable"></div>`;
@@ -112,6 +130,12 @@ async function salesQtyByProduct(days, info){
   for (const r of rows){
     const optIds = r.options ? Object.entries(r.options).map(([g, n]) => S.options.find(o => o.product_id === r.product_id && o.group_name === g && o.name === n)?.id).filter(Boolean) : [];
     use(r.product_id, +r.qty, optIds, +r.unit_price, localDate(new Date(r.sales.created_at)));
+  }
+  // what the owners took also has to be bought again
+  const own = await fetchAll('owner_items', 'product_id,qty,unit_price,options,created_at', q => q.gte('created_at', since.toISOString()).not('product_id','is',null)).catch(() => []);
+  for (const r of own){
+    const optIds = r.options ? Object.entries(r.options).map(([g, n]) => S.options.find(o => o.product_id === r.product_id && o.group_name === g && o.name === n)?.id).filter(Boolean) : [];
+    use(r.product_id, +r.qty, optIds, +r.unit_price, localDate(new Date(r.created_at)));
   }
   for (const r of nx) use(r.product_id, +r.qty, [], null, String(r.day).slice(0, 10));
   return byP;
