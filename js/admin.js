@@ -292,7 +292,7 @@ function editProduct(p, after){
     <label>${t('supplier')}<select id="pSu"><option value="">—</option>${S.suppliers.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>
     <label>${t('unit')}<select id="pU">${Object.keys(UNITS).map(u => `<option value="${u}">${esc(unitLbl(u))}${u === 'kg' ? L(' (بالوزن / الميزان)',' (by weight / scale)') : ''}</option>`).join('')}</select></label>
     <label>${t('price')}<input id="pP" type="number" step="any" value="${+p.price}"></label><label><span>${t('cost')} <span class="muted" id="pCoN"></span></span><input id="pCo" type="number" step="any" value="${+p.cost}"></label>
-    <label id="pPbL">${L('العلبة فيها كام قطعة','Pieces in a box')}<input id="pPb" type="number" step="any" min="0" value="${ppbOf(p) || ''}" placeholder="${L('لو مفيش علب سيبها فاضية','empty if no boxes')}"></label>
+    <label><span id="pPbT"></span><input id="pPb" type="number" step="any" min="0" value="${ppbOf(p) || ''}" placeholder="${L('لو مفيش علب سيبها فاضية','empty if no boxes')}"></label>
     <label><span><span id="pPcT"></span> <span class="muted" id="pPcN"></span></span><input id="pPc" type="number" step="any" min="0" value="${ppcOf(p) ? r3(ppcOf(p) / (ppbOf(p) || 1)) : ''}"></label><label>${t('minStock')}<input id="pMin" type="number" step="any" value="${+p.min_stock || 0}"></label>
     <label><span>${L('الكمية الحالية في المخزون','Stock now')} <span class="muted" id="pStkU"></span></span><input id="pStk" type="number" step="any" value="${Math.round((+p.stock || 0) * 1000) / 1000}"></label></div>
     <div class="row"><label class="row" title="${L('شيلها لو الصنف ملوش كمية لوحده وبيتعمل من البضاعة (زي الإسبريسو)','Untick if the item has no quantity of its own and is made from supplies (like espresso)')}"><input type="checkbox" id="pT" ${p.track_stock ? 'checked' : ''} style="width:auto;min-height:0">${L('ليه كمية في المخزون','Has its own quantity')}</label>
@@ -392,11 +392,12 @@ function editProduct(p, after){
   let tTouched = !!p.id; E('#pT').addEventListener('change', () => tTouched = true);
   // piece / box / carton: with boxes the carton is counted in boxes, without them in pieces
   let tot0 = ppcOf(p), pcTouched = false;
-  const boxN = () => isLoose(E('#pU').value) ? 0 : +E('#pPb').value > 1 ? +E('#pPb').value : 0;
+  const boxN = () => { const v = +E('#pPb').value || 0; return v > (isLoose(E('#pU').value) ? 0 : 1) ? v : 0; };
   const cartonN = () => { const v = +E('#pPc').value; return v > 0 ? r3(v * (boxN() || 1)) : 1; };
-  const packs = () => { const loose = isLoose(E('#pU').value), b = boxN(), n = cartonN(); E('#pPbL').style.display = loose ? 'none' : '';
-    E('#pPcT').textContent = b ? L('الكرتونة فيها كام علبة','Boxes in a carton') : loose ? L(`الكرتونة فيها كام ${unitLbl(E('#pU').value)}`, `${unitLbl(E('#pU').value)} in a carton`) : L('الكرتونة فيها كام قطعة','Pieces in a carton');
-    E('#pPcN').textContent = b && n > 1 ? L(`(= ${n} قطعة)`, `(= ${n} pieces)`) : ''; };
+  const packs = () => { const loose = isLoose(E('#pU').value), u = loose ? unitMany(E('#pU').value) : L('قطعة','Pieces'), b = boxN(), n = cartonN();
+    E('#pPbT').textContent = L(`العلبة فيها كام ${u}`, `${u} in a box`);
+    E('#pPcT').textContent = b ? L('الكرتونة فيها كام علبة','Boxes in a carton') : L(`الكرتونة فيها كام ${u}`, `${u} in a carton`);
+    E('#pPcN').textContent = b && +E('#pPc').value > 0 ? `(= ${n} ${loose ? u : L('قطعة','pieces')})` : ''; };
   E('#pPc').oninput = () => { pcTouched = true; packs(); };
   E('#pPb').oninput = () => { const b = boxN();   // the carton's total stays the same until he types a new number; when it was really the box, the carton is left empty
     if (!pcTouched){ const k = tot0 / (b || 1); E('#pPc').value = !tot0 || (b && (k <= 1 || k % 1)) ? '' : k; } packs(); };
@@ -836,7 +837,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '57';
+const APP_VERSION = '58';
 
 function viewSettings(el){
   el.className = 'view';

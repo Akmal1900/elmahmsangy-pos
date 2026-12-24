@@ -178,7 +178,7 @@ async function restockList(box){
       return `<div class="section"><div class="row" style="align-items:center;gap:8px"><h3 class="grow" style="margin:0">${esc(sup ? sup.name : L('بدون مورد','No supplier'))} · ${money(list.reduce((a, r) => a + r.cost, 0))}</h3>
         <button class="btn sm" data-osheet="${esc(sid)}">${L('ورقة الطلب','Order sheet')}</button></div>
       <table><thead><tr><th>${t('name')}</th><th>${L('اشتري','Buy')}</th><th>${L('اتباع','Sold')}</th><th>${t('stockQty')}</th><th>${L('تكلفة تقريبية','Approx. cost')}</th></tr></thead><tbody>
-      ${list.sort((a, b) => b.n - a.n).map(r => `<tr><td>${esc(pName(r.p))}${basis(r)}</td><td><b>${r.n} ${packName(r.p, r.unit)}</b>${r.size > 1 ? ` <span class="muted">(${r3(r.n * r.size)} ${packName(r.p, 'piece')})</span>` : ''}</td>
+      ${list.sort((a, b) => b.n - a.n).map(r => `<tr><td>${esc(pName(r.p))}${basis(r)}</td><td><b>${r.n} ${packName(r.p, r.unit)}</b>${r.unit !== 'piece' ? ` <span class="muted">(${r3(r.n * r.size)} ${packName(r.p, 'piece')})</span>` : ''}</td>
         <td class="num">${r2(r.sold)}</td><td class="num">${r2(r.p.stock)}</td><td class="num">${+r.p.cost ? money(r.cost) : '—'}</td></tr>`).join('')}</tbody></table></div>`;
     }).join('') : `<p>${L('مفيش حاجة محتاجة تتشتري دلوقتي.','Nothing needs buying right now.')}</p>`;
   };
@@ -264,15 +264,17 @@ function purNew(box){
   let d = store.get('purDraft', null);
   if (!d || d.v !== 2) d = { v: 2, date: '', items: [], paid: {}, paidEdit: {}, lastSup: '' };
   const save = () => store.set('purDraft', d);
-  const modesOf = p => isLoose(p?.unit) ? [...(ppcOf(p) ? [['carton', L('كرتونة','Carton')]] : []), ['kg', unitLbl(p.unit)]]
-    : [['carton', L('كرتونة','Carton')], ['box', L('علبة','Box')], ['piece', L('قطعة','Piece')]];
+  const modesOf = p => { const liquid = p?.unit === 'l' || p?.unit === 'ml';   // litres always offer carton and box; kilos only when the size is on the item
+    return isLoose(p?.unit) ? [...(liquid || ppcOf(p) ? [['carton', L('كرتونة','Carton')]] : []), ...(liquid || ppbOf(p) ? [['box', L('علبة','Box')]] : []), ['kg', unitLbl(p.unit)]]
+    : [['carton', L('كرتونة','Carton')], ['box', L('علبة','Box')], ['piece', L('قطعة','Piece')]]; };
   const startMode = p => { const u = buyUnit(p); return u === 'piece' && isLoose(p.unit) ? 'kg' : u; };
-  const unitCost = (p, mode) => { const n = unitSize(p, mode); return (n > 1 ? r2(+p.cost * n) : +p.cost) || null; };
+  const unitCost = (p, mode) => { const n = unitSize(p, mode); return (n !== 1 ? r2(+p.cost * n) : +p.cost) || null; };
   // a box or carton whose size isn't known yet: ask once, and keep it on the item
   const needSize = async (p, mode) => {
     if (mode === 'box' ? ppbOf(p) : mode === 'carton' ? ppcOf(p) : true) return true;
-    const b = ppbOf(p), n = await askNumber(`${pName(p)} — ${mode === 'box' ? L('العلبة فيها كام قطعة؟','How many pieces in a box?') : b ? L('الكرتونة فيها كام علبة؟','How many boxes in a carton?') : L('الكرتونة فيها كام قطعة؟','How many pieces in a carton?')}`);
-    if (!(n > 0)) return false; if (n === 1 && mode === 'box') return false;
+    const b = ppbOf(p), loose = isLoose(p.unit), u = loose ? unitMany(p.unit) : L('قطعة','pieces');
+    const n = await askNumber(`${pName(p)} — ${mode === 'box' ? L(`العلبة فيها كام ${u}؟`, `How many ${u} in a box?`) : b ? L('الكرتونة فيها كام علبة؟','How many boxes in a carton?') : L(`الكرتونة فيها كام ${u}؟`, `How many ${u} in a carton?`)}`);
+    if (!(n > 0)) return false; if (n === 1 && mode === 'box' && !loose) return false;
     const patch = mode === 'box' ? { pieces_per_box: n } : { pieces_per_carton: r3(n * (b || 1)) };
     const { error } = await sb.from('products').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', p.id); if (error){ toast(error.message, true); return false; }
     Object.assign(prodById(p.id) || p, patch); dropOldReloads(); store.set('products', S.products); logAct('item_edit', { name: p.name_ar, ...patch }); return true;

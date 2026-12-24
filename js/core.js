@@ -49,6 +49,7 @@ const r2 = n => Math.round((+n || 0) * 100) / 100;
 const money = n => { const v = r2(n); return (Number.isInteger(v) ? v.toString() : v.toFixed(2)) + L(' ج',' EGP'); };
 const UNITS = { piece: ['قطعة','Piece'], kg: ['كيلو','Kg'], g: ['جرام','Gram'], l: ['لتر','Litre'], ml: ['مللي','ml'], pack: ['علبة / باكو','Pack'] };
 const unitLbl = u => L(...(UNITS[u] || UNITS.piece));
+const unitMany = u => LANG === 'ar' ? unitLbl(u) : ({ l: 'Litres', g: 'Grams' })[u] || unitLbl(u);
 const isLoose = u => u === 'kg' || u === 'g' || u === 'l' || u === 'ml';
 const qtyFmt = (q, unit) => {
   const n = r2(q);
@@ -274,13 +275,14 @@ const catName = c => c ? (LANG === 'ar' ? c.name_ar : (c.name_en || c.name_ar)) 
 // the name chosen on the item screen shows everywhere; with no choice it follows the language
 const pName = p => p ? ((p.show_name ? p.show_name === 'en' : LANG !== 'ar') ? (p.name_en || p.name_ar) : p.name_ar) : '';
 /* Piece / box / carton. pieces_per_carton is always the total pieces in a carton. */
-const ppbOf = p => p && !isLoose(p.unit) && +p.pieces_per_box > 1 ? +p.pieces_per_box : 0;
+// in litres or kilos a box can hold 1, or less (a 1 L or half-litre milk box); in pieces it is more than 1
+const ppbOf = p => { const n = +p?.pieces_per_box || 0; return n > (isLoose(p?.unit) ? 0 : 1) ? n : 0; };
 const ppcOf = p => +p?.pieces_per_carton > 1 ? +p.pieces_per_carton : 0;
 const unitSize = (p, u) => u === 'carton' ? ppcOf(p) || 1 : u === 'box' ? ppbOf(p) || 1 : 1;
 const packName = (p, u) => u === 'carton' ? L('كرتونة','carton') : u === 'box' ? L('علبة','box') : isLoose(p?.unit) ? unitLbl(p.unit) : L('قطعة','pc');
 const packNote = p => { const b = ppbOf(p), c = ppcOf(p), a = [];
-  if (b) a.push(L(`العلبة ${b}`, `box ${b}`));
-  if (c) a.push(b ? L(`الكرتونة ${r2(c / b)} علبة`, `carton ${r2(c / b)} boxes`) : `${c} ${L('في الكرتونة','per carton')}`);
+  const u = isLoose(p?.unit) ? ' ' + unitLbl(p.unit) : ''; if (b) a.push(L(`العلبة ${b}${u}`, `box ${b}${u}`));
+  if (c) a.push(b ? L(`الكرتونة ${r2(c / b)} علبة`, `carton ${r2(c / b)} boxes`) : `${c}${u} ${L('في الكرتونة','per carton')}`);
   return a.join(' · '); };
 // what is in stock, read as cartons + boxes + pieces
 const packQty = p => { const b = ppbOf(p), c = ppcOf(p); let n = +p.stock; if (n <= 0 || (!b && !c)) return ''; if (!b) return r2(n / c);
