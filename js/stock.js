@@ -292,8 +292,9 @@ function purNew(box){
     Object.assign(prodById(p.id) || p, patch); dropOldReloads(); store.set('products', S.products); logAct('item_edit', { name: p.name_ar, ...patch }); return true;
   };
   const lineTot = r => r2((+r.qty || 0) * (+r.cost || 0));
+  let hot = null;   // the line added last: marked, and shown first
   const supName = id => S.suppliers.find(s => s.id === id)?.name || L('من غير مورد','No supplier');
-  const groups = () => { const g = []; for (const r of d.items){ let x = g.find(y => y.sup === r.sup); if (!x) g.push(x = { sup: r.sup, rows: [] }); x.rows.push(r); } return g; };
+  const groups = () => { const g = []; for (const r of d.items){ let x = g.find(y => y.sup === r.sup); if (!x) g.push(x = { sup: r.sup, rows: [] }); x.rows.push(r); } return g.sort((a, b) => d.items.indexOf(b.rows.at(-1)) - d.items.indexOf(a.rows.at(-1))); };
   const groupTot = g => r2(g.rows.reduce((a, r) => a + lineTot(r), 0));
   const paidOf = g => d.paidEdit[g.sup] ? +d.paid[g.sup] || 0 : groupTot(g);
   const supOpts = sel => `<option value="">— ${L('اختار المورد','Pick supplier')} —</option>` + S.suppliers.map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
@@ -312,7 +313,7 @@ function purNew(box){
     gs.forEach((g, gi) => { const t1 = G.querySelector(`[data-gt="${gi}"]`), pi = G.querySelector(`[data-gp="${gi}"]`), rest = G.querySelector(`[data-gr="${gi}"]`);
       if (t1) t1.textContent = money(groupTot(g)); if (pi && !d.paidEdit[g.sup]) pi.value = groupTot(g);
       if (rest){ const left = r2(groupTot(g) - paidOf(g)); rest.textContent = left > 0 ? L(`يتبقى عليك ${money(left)}`, `${money(left)} left on account`) : ''; } });
-    G.querySelectorAll('[data-ltr]').forEach(c => { const r = d.items[+c.dataset.ltr]; if (r) c.textContent = `= ${r3((+r.qty || 0) * litres(r))} ${unitLbl(prodById(r.product_id)?.unit)}`; });
+    G.querySelectorAll('[data-ltr]').forEach(c => { const r = d.items[+c.dataset.ltr]; if (!r) return; const p = prodById(r.product_id), n = litres(r), u = packName(p, 'piece'); c.textContent = n !== 1 && +r.qty > 0 ? `= ${r3(+r.qty * n)} ${u}${+r.cost ? ` · ${u} ${L('بـ','at')} ${money(r2(+r.cost / n))}` : ''}` : ''; });
     G.querySelectorAll('[data-lt]').forEach(c => { const r = d.items[+c.dataset.lt]; if (r) c.textContent = money(lineTot(r)); });
     box.querySelector('#puTot').textContent = money(r2(gs.reduce((a, g) => a + groupTot(g), 0)));
     box.querySelector('#puPaidAll').textContent = gs.length > 1 ? L(`${gs.length} موردين · مدفوع ${money(r2(gs.reduce((a, g) => a + paidOf(g), 0)))}`, `${gs.length} suppliers · paying ${money(r2(gs.reduce((a, g) => a + paidOf(g), 0)))}`) : '';
@@ -323,14 +324,15 @@ function purNew(box){
     G.innerHTML = gs.length ? gs.map((g, gi) => `<div class="card pu-group ${g.sup ? '' : 'warn'}">
       <div class="pu-ghead"><label>${t('supplier')}<select data-gs="${gi}">${supOpts(g.sup)}</select></label>
         <div class="grow"></div><div class="pu-gtot">${L('حساب المورد','Supplier total')} <b class="num" data-gt="${gi}"></b></div></div>
-      <table><thead><tr><th>${t('name')}</th><th style="width:200px">${L('الوحدة','Unit')}</th><th style="width:120px">${L('الكمية','Qty')}</th><th style="width:140px">${L('سعر الوحدة','Unit cost')}</th><th style="width:150px">${L('الصلاحية (اختياري)','Expiry (optional)')}</th><th style="width:120px">${t('total')}</th><th style="width:44px"></th></tr></thead><tbody>
-      ${g.rows.map(r => { const i = d.items.indexOf(r), p = prodById(r.product_id);
-        return `<tr><td>${esc(pName(p))}${packsOf(p).length ? ` <select data-ps="${i}" style="width:auto">${packsOf(p).map(k => `<option value="${k.size}" ${+k.size === +r.size ? 'selected' : ''}>${k.size} ${unitLbl(p.unit)}${+k.box ? ` × ${k.box}` : ''}</option>`).join('')}<option value="new">+ ${L('حجم تاني','Another size')}</option></select> <span class="muted" data-ltr="${i}"></span>` : packNote(p) ? ` <span class="muted">(${packNote(p)})</span>` : ''}</td>
-          <td><div class="seg3">${modesOf(p).map(([k, n]) => `<button data-md="${i}" data-mv="${k}" class="${r.mode === k ? 'on' : ''}">${n}</button>`).join('')}</div></td>
-          <td><input type="number" step="any" min="0" data-q="${i}" value="${r.qty ?? ''}"></td>
-          <td><input type="number" step="any" min="0" data-c="${i}" value="${r.cost ?? ''}"></td>
-          <td><input type="date" data-ex="${i}" value="${r.exp || ''}" min="${localDate()}"></td>
-          <td class="num" data-lt="${i}"></td><td><button class="btn alt sm" data-del="${i}">✕</button></td></tr>`; }).join('')}</tbody></table>
+      <div class="pu-line pu-cols"><span></span><span></span><span>${t('name')}</span><span>${L('اشتريته إيه؟','Bought as')}</span><span>${L('العدد','How many')}</span><span>${L('سعر الواحدة','Price of one')}</span><span>${t('total')}</span><span></span></div>
+      ${[...g.rows].reverse().map(r => { const i = d.items.indexOf(r), p = prodById(r.product_id), same = g.rows.filter(x => x.product_id === r.product_id).length > 1;
+        return `<div class="pu-line ${r === hot ? 'hot' : ''}" data-row="${i}"><span class="pu-n">${g.rows.indexOf(r) + 1}</span>${puPic(p)}
+          <div class="pu-name"><b>${esc(pName(p))}</b>${packsOf(p).length ? ` <select data-ps="${i}">${packsOf(p).map(k => `<option value="${k.size}" ${+k.size === +r.size ? 'selected' : ''}>${k.size} ${unitLbl(p.unit)}${+k.box ? ` × ${k.box}` : ''}</option>`).join('')}<option value="new">+ ${L('حجم تاني','Another size')}</option></select>` : packNote(p) ? ` <span class="muted">${packNote(p)}</span>` : ''}
+            <div class="pu-sub"><span data-ltr="${i}"></span><button data-two="${i}">+ ${L('نفس الصنف بسعر تاني','Same item, another price')}</button>${r.exp || r.expOpen ? `<label>${L('الصلاحية','Expiry')} <input type="date" data-ex="${i}" value="${r.exp || ''}" min="${localDate()}"></label>` : `<button data-exo="${i}">+ ${L('صلاحية','Expiry')}</button>`}</div></div>
+          <div class="seg3">${modesOf(p).map(([k, n]) => `<button data-md="${i}" data-mv="${k}" class="${r.mode === k ? 'on' : ''}">${n}</button>`).join('')}</div>
+          <label class="pu-f"><small>${L('العدد','How many')}</small><input type="number" step="any" min="0" data-q="${i}" value="${r.qty ?? ''}"></label>
+          <label class="pu-f"><small>${L('سعر الواحدة','Price of one')}</small><input type="number" step="any" min="0" data-c="${i}" value="${r.cost ?? ''}"></label>
+          <b class="num pu-t" data-lt="${i}"></b><button class="btn alt sm" data-del="${i}" title="${t('delete')}">✕</button></div>`; }).join('')}
       <div class="pu-gfoot"><div><div class="muted" style="font-size:12px;margin-bottom:3px">${L('اتدفع بـ','Paid by')}</div><div class="seg3">${[['cash', L('كاش','Cash')], ['instapay', 'InstaPay']].map(([k, n]) => `<button data-gm="${gi}" data-mv="${k}" class="${(d.meth?.[g.sup] || 'cash') === k ? 'on' : ''}">${n}</button>`).join('')}</div></div>
         <label>${L('اتدفع دلوقتي','Paid now')}<input type="number" step="any" min="0" data-gp="${gi}" value="${paidOf(g)}"></label>
         ${d.paidEdit[g.sup] ? `<button class="btn alt sm" data-gpa="${gi}">${L('ادفع الحساب كله','Pay it all')}</button>` : ''}<span class="muted" data-gr="${gi}"></span></div>
@@ -341,6 +343,12 @@ function purNew(box){
       r.mode = mv; r.cost = lineCost(r); draw(); });
     G.querySelectorAll('[data-ps]').forEach(s => s.onchange = async () => { const r = d.items[+s.dataset.ps], k = await needPack(prodById(r.product_id), r.mode, s.value === 'new' ? null : +s.value); if (k){ r.size = +k.size; r.cost = lineCost(r); } draw(); });
     G.querySelectorAll('[data-q]').forEach(inp => inp.oninput = () => { d.items[+inp.dataset.q].qty = inp.value === '' ? null : +inp.value; totals(); });
+    G.querySelectorAll('[data-exo]').forEach(b => b.onclick = () => { d.items[+b.dataset.exo].expOpen = true; draw(); G.querySelector(`[data-ex="${b.dataset.exo}"]`)?.focus(); });
+    // the same item at another price (candy: 12 kg at 155, 15 kg at 170): each line keeps its own cost
+    G.querySelectorAll('[data-two]').forEach(b => b.onclick = () => { const i = +b.dataset.two, n = { ...d.items[i], qty: null, cost: null, exp: undefined, expOpen: false }; d.items.splice(i + 1, 0, n); hot = n; draw(); G.querySelector(`[data-q="${i + 1}"]`).focus(); });
+    // Enter goes: how many → price → back to the search box
+    G.querySelectorAll('[data-q]').forEach(inp => inp.onkeydown = e => { if (e.key === 'Enter'){ e.preventDefault(); const c = G.querySelector(`[data-c="${inp.dataset.q}"]`); c.focus(); c.select(); } });
+    G.querySelectorAll('[data-c]').forEach(inp => inp.onkeydown = e => { if (e.key === 'Enter'){ e.preventDefault(); box.querySelector('#puAdd').focus(); } });
     G.querySelectorAll('[data-ex]').forEach(inp => inp.onchange = () => { d.items[+inp.dataset.ex].exp = inp.value || null; save(); });
     G.querySelectorAll('[data-c]').forEach(inp => inp.oninput = () => { d.items[+inp.dataset.c].cost = inp.value === '' ? null : +inp.value; totals(); });
     G.querySelectorAll('[data-gp]').forEach(inp => inp.oninput = () => { const g = gs[+inp.dataset.gp]; d.paidEdit[g.sup] = true; d.paid[g.sup] = +inp.value || 0; totals(); });
@@ -355,10 +363,10 @@ function purNew(box){
     const sup = p.supplier_id || d.lastSup || '';
     // a liquid picked again takes its next size, so 1 L and 1.5 L can come in the same delivery
     const mine = d.items.filter(r => r.product_id === p.id), ks = packsOf(p), free = ks.find(k => !mine.some(r => +r.size === +k.size));
-    if (mine.length && !free) mine.at(-1).qty = (+mine.at(-1).qty || 0) + 1;
+    if (mine.length && !free){ hot = mine.at(-1); hot.qty = (+hot.qty || 0) + 1; }
     else { let mode = startMode(p); if (free && !packLitres(free, mode === 'kg' ? 'pack' : mode)) mode = packLitres(free, 'box') ? 'box' : 'pack';
-      const r = { product_id: p.id, sup, mode, qty: 1, ...(free ? { size: +free.size } : {}) }; r.cost = lineCost(r); d.items.push(r); }
-    draw(); } });
+      const r = { product_id: p.id, sup, mode, qty: 1, ...(free ? { size: +free.size } : {}) }; r.cost = lineCost(r); d.items.push(r); hot = r; }
+    draw(); G.querySelector('.pu-line.hot')?.scrollIntoView({ block: 'nearest' }); } });
   box.querySelector('#puSave').onclick = async () => {
     const gs = groups();
     if (!gs.length) return toast(L('ضيف أصناف الأول','Add items first'), true);
@@ -382,20 +390,54 @@ function purNew(box){
   draw();
 }
 
+// one bought line in words: "5 boxes 1.5 Litre"
+const boughtTxt = i => { const p = prodById(i.product_id); return [[i.cartons, 'carton'], [i.boxes, 'box'], [i.pieces, +i.pack_size ? 'pack' : 'piece']].filter(x => +x[0]).map(x => `${+x[0]} ${+i.pack_size ? packFull(p, x[1], i.pack_size) : packName(p, x[1])}`).join(' + '); };
+const puPic = p => p?.image_url ? `<img class="pu-pic" loading="lazy" alt="" src="${esc(p.image_url)}" onerror="this.style.visibility='hidden'">` : `<span class="pu-pic">${esc((pName(p) || '?').trim().slice(0, 1))}</span>`;
 async function purList(box){
   box.innerHTML = '…';
-  const { data, error } = await sb.from('purchases').select('*, purchase_items(product_id,cartons,boxes,pieces,pack_size,line_total)').order('created_at', { ascending:false }).limit(200);
+  const { data, error } = await sb.from('purchases').select('*, purchase_items(id,product_id,cartons,boxes,pieces,pack_size,total_pieces,line_total,expires_on), supplier_payments(amount,method)').order('created_at', { ascending:false }).limit(200);
   if (error) return box.textContent = t('offline');
-  box.innerHTML = `<table><thead><tr><th>${L('التاريخ','Date')}</th><th>${t('supplier')}</th><th>${L('الأصناف','Items')}</th><th>${t('total')}</th><th>${L('الحالة','Status')}</th><th></th></tr></thead><tbody>
-    ${data.map(p => `<tr><td>${timeFmt(p.created_at)}</td><td>${esc(S.suppliers.find(s => s.id === p.supplier_id)?.name || '')}</td>
-      <td style="font-size:13px">${p.purchase_items.map(i => `${esc(pName(prodById(i.product_id)))}: ${[[i.cartons, 'carton'], [i.boxes, 'box'], [i.pieces, +i.pack_size ? 'pack' : 'piece']].filter(x => +x[0]).map(x => `${+x[0]} ${+i.pack_size ? packFull(prodById(i.product_id), x[1], i.pack_size) : packName(prodById(i.product_id), x[1])}`).join(' + ')}`).join('، ')}</td>
-      <td class="num">${money(p.total)}${p.paid_method === 'instapay' ? ' <span class="tag blue">InstaPay</span>' : ''}</td><td>${p.status === 'cancelled' ? `<span class="tag red">${L('ملغي','Cancelled')}</span>` : `<span class="tag green">${L('مستلم','Received')}</span>`}</td>
-      <td>${p.status !== 'cancelled' ? `<button class="btn alt sm" data-cx="${p.id}">${L('إلغاء','Cancel')}</button>` : ''}</td></tr>`).join('')}</tbody></table>`;
-  $$('[data-cx]', box).forEach(b => b.onclick = async () => {
-    if (!(await confirmBox(L('إلغاء الاستلام ده؟ البضاعة هتطلع من المخزون ومش هتتحسب دين.','Cancel this delivery? Its stock comes out and it no longer counts as debt.'), L('إلغاء الاستلام','Cancel delivery')))) return;
-    const { error } = await sb.rpc('cancel_purchase', { pid: b.dataset.cx }); if (error) return toast(error.message, true);
-    logAct('purchase_cancel', { id: b.dataset.cx }); await refreshData(); purList(box);
-  });
+  const sup = p => S.suppliers.find(s => s.id === p.supplier_id)?.name || L('من غير مورد','No supplier'), dead = p => p.status === 'cancelled';
+  const day = p => localDate(new Date(p.created_at)), hhmm = p => { const x = new Date(p.created_at).toTimeString().slice(0, 5); return x === '12:00' ? '' : fmt12(x); };   // a delivery typed in for a past day has no real time
+  const paid = p => r2(sum(p.supplier_payments || [], x => +x.amount)), left = p => dead(p) || !p.supplier_payments ? 0 : r2(+p.total - paid(p));
+  const tags = p => dead(p) ? `<span class="tag red">${L('ملغي','Cancelled')}</span>` : `${(p.supplier_payments ? p.supplier_payments.some(x => x.method === 'instapay') : p.paid_method === 'instapay') ? '<span class="tag blue">InstaPay</span> ' : ''}${left(p) > 0 ? `<span class="tag orange">${L('باقي','Left')} ${money(left(p))}</span>` : `<span class="tag green">${L('مدفوع','Paid')}</span>`}`;
+  const many = n => n === 1 ? 'استلام واحد' : n === 2 ? 'استلامين' : `${n} ${n < 11 ? 'استلامات' : 'استلام'}`;
+  const days = [...new Set(data.map(day))], gone = data.filter(dead);
+  const dayTxt = d => d === localDate() ? L('النهارده','Today') : new Date(d + 'T12:00:00').toLocaleDateString(LANG === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  box.innerHTML = (gone.length ? `<div class="row" style="margin-bottom:8px"><span class="grow"></span><button class="btn alt sm" id="plWipe">${L(`امسح كل الملغي (${gone.length})`, `Delete all cancelled (${gone.length})`)}</button></div>` : '') + (days.map(d => {
+    const list = data.filter(p => day(p) === d), live = list.filter(p => !dead(p)), twice = [...new Set(live.map(p => p.supplier_id))].filter(s => s && live.filter(p => p.supplier_id === s).length > 1);
+    return `<div class="pl-day"><b>${dayTxt(d)}</b><span class="muted">${L(many(live.length), `${live.length} ${live.length === 1 ? 'delivery' : 'deliveries'}`)}</span><span class="grow"></span><b class="num">${money(r2(sum(live, p => +p.total)))}</b></div>
+      ${twice.map(s => { const l = live.filter(p => p.supplier_id === s); return `<div class="pl-join"><span>${L(`${many(l.length)} من ${esc(sup(l[0]))} في نفس اليوم`, `${l.length} deliveries from ${esc(sup(l[0]))} on the same day`)}</span><button class="btn sm" data-join="${l.map(p => p.id).join(',')}">${L('ادمجهم في واحد','Join into one')}</button></div>`; }).join('')}
+      ${list.map(p => { const it = p.purchase_items, names = it.slice(0, 3).map(i => esc(pName(prodById(i.product_id)) || '?')).join(L('، ',', '));
+        return `<button class="pl-card ${dead(p) ? 'dead' : ''}" data-open="${p.id}"><span class="pl-pics">${it.slice(0, 4).map(i => puPic(prodById(i.product_id))).join('')}</span>
+          <span class="pl-main"><b>${esc(sup(p))}</b><small class="muted">${it.length} ${L('صنف','items')} · ${names}${it.length > 3 ? ` +${it.length - 3}` : ''}</small></span>
+          <span class="muted pl-time">${hhmm(p)}</span><span class="pl-tags">${tags(p)}</span><b class="num pl-tot">${money(p.total)}</b></button>`; }).join('')}`; }).join('') || `<div class="empty muted">${L('لسه مفيش استلامات.','No deliveries yet.')}</div>`);
+  const wipe = async ids => { const { error } = await sb.rpc('delete_cancelled_purchases', { ids }); if (error){ toast(error.message, true); return false; } logAct('purchase_delete', { n: ids.length }); toast(t('saved')); purList(box); return true; };
+  const open = p => {
+    const m = modal(`<h3>${esc(sup(p))}</h3><div class="row" style="gap:8px;margin-bottom:10px"><span class="muted">${dayTxt(day(p))}${hhmm(p) ? ` · ${hhmm(p)}` : ''} · ${p.purchase_items.length} ${L('صنف','items')}</span>${tags(p)}</div>
+      <div class="scroll pl-det"><table><thead><tr><th></th><th>${t('name')}</th><th>${L('اشتريت','Bought')}</th><th>${L('سعر الواحدة','Price of one')}</th><th>${L('دخل المخزون','Into stock')}</th><th>${t('total')}</th></tr></thead><tbody>
+      ${p.purchase_items.map(i => { const x = prodById(i.product_id), n = (+i.cartons || 0) + (+i.boxes || 0) + (+i.pieces || 0), tot = +i.total_pieces;
+        return `<tr><td>${puPic(x)}</td><td><b>${esc(pName(x) || '?')}</b>${i.expires_on ? `<div class="muted" style="font-size:12px">${L('صلاحية','Expires')} ${esc(i.expires_on)}</div>` : ''}</td><td>${boughtTxt(i)}</td>
+          <td class="num">${n ? money(r2(+i.line_total / n)) : ''}${tot && Math.abs(tot - n) > 1e-6 ? `<div class="muted" style="font-size:12px">${packName(x, 'piece')} ${money(r2(+i.line_total / tot))}</div>` : ''}</td>
+          <td class="num">${tot ? `${r3(tot)} ${packName(x, 'piece')}` : ''}</td><td class="num"><b>${money(i.line_total)}</b></td></tr>`; }).join('')}</tbody></table></div>
+      <div class="pl-sum"><div><span class="muted">${t('total')}</span><b class="num">${money(p.total)}</b></div>${p.supplier_payments && !dead(p) ? `<div><span class="muted">${L('اتدفع','Paid')}</span><b class="num">${money(paid(p))}</b></div><div><span class="muted">${L('باقي','Left')}</span><b class="num ${left(p) > 0 ? 'down' : ''}">${money(Math.max(0, left(p)))}</b></div>` : ''}</div>
+      ${p.note ? `<p class="muted">${esc(p.note)}</p>` : ''}
+      <div class="foot">${dead(p) ? `<button class="btn danger" data-wipe style="margin-inline-end:auto">${L('امسحه خالص','Delete for good')}</button>` : `<button class="btn alt" data-cx style="margin-inline-end:auto">${L('إلغاء الاستلام','Cancel delivery')}</button>`}<button class="btn" data-x>${L('قفل','Close')}</button></div>`, { wide: true });
+    m.el.querySelector('[data-x]').onclick = () => m.close();
+    const cx = m.el.querySelector('[data-cx]'), wp = m.el.querySelector('[data-wipe]');
+    if (cx) cx.onclick = async () => {
+      if (!(await confirmBox(L('إلغاء الاستلام ده؟ البضاعة هتطلع من المخزون ومش هتتحسب دين.','Cancel this delivery? Its stock comes out and it no longer counts as debt.'), L('إلغاء الاستلام','Cancel delivery')))) return;
+      const { error } = await sb.rpc('cancel_purchase', { pid: p.id }); if (error) return toast(error.message, true);
+      logAct('purchase_cancel', { id: p.id }); m.close(); await refreshData(); purList(box);
+    };
+    if (wp) wp.onclick = async () => { if (await confirmBox(L('تمسح الاستلام الملغي ده خالص؟ مش هيرجع تاني. المخزون مش هيتغير.','Delete this cancelled delivery for good? It can\'t be undone. Stock does not change.'), t('delete')) && await wipe([p.id])) m.close(); };
+  };
+  $$('[data-open]', box).forEach(b => b.onclick = () => open(data.find(p => p.id === b.dataset.open)));
+  $$('[data-join]', box).forEach(b => b.onclick = async () => { const ids = b.dataset.join.split(','), l = data.filter(p => ids.includes(p.id));
+    if (!(await confirmBox(L(`تدمج ${many(ids.length)} من ${sup(l[0])} في استلام واحد بـ ${money(r2(sum(l, p => +p.total)))}؟ المخزون والحساب مش هيتغيروا.`, `Join ${ids.length} deliveries from ${sup(l[0])} into one of ${money(r2(sum(l, p => +p.total)))}? Stock and what you owe don't change.`), L('ادمجهم','Join')))) return;
+    b.disabled = true; const { error } = await sb.rpc('merge_purchases', { ids }); if (error){ b.disabled = false; return toast(error.message, true); }
+    logAct('purchase_join', { supplier: sup(l[0]), n: ids.length }); toast(t('saved')); purList(box); });
+  if (gone.length) $('#plWipe').onclick = async () => { if (await confirmBox(L(`تمسح ${gone.length} استلام ملغي خالص؟ مش هيرجعوا تاني. المخزون مش هيتغير.`, `Delete ${gone.length} cancelled deliveries for good? This can't be undone. Stock does not change.`), t('delete'))) wipe(gone.map(p => p.id)); };
 }
 
 async function purDebt(box){
