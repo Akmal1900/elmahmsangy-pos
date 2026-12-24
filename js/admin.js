@@ -477,10 +477,10 @@ function editProduct(p, after){
   if (p.id) E('#pHist').onclick = async () => {
     const [{ data }, { data: buys }, { data: lay }] = await Promise.all([
       sb.from('price_history').select('*').eq('product_id', p.id).order('changed_at', { ascending:false }).limit(30),
-      sb.from('purchase_items').select('total_pieces,line_total,purchases!inner(created_at,supplier_id)').eq('product_id', p.id).order('id', { ascending: false }).limit(20),
+      sb.from('purchase_items').select('total_pieces,line_total,removed,purchases!inner(created_at,supplier_id,status)').eq('product_id', p.id).order('id', { ascending: false }).limit(20),
       sb.from('cost_layers').select('qty_left,unit_cost,created_at').eq('product_id', p.id).gt('qty_left', 0).order('id')]);
     const supN = id => (S.suppliers.find(s => s.id === id) || {}).name || '—';
-    const buyRows = (buys || []).filter(b => +b.total_pieces > 0).sort((a, b) => b.purchases.created_at.localeCompare(a.purchases.created_at));
+    const buyRows = (buys || []).filter(b => +b.total_pieces > 0 && !b.removed && b.purchases.status !== 'cancelled').sort((a, b) => b.purchases.created_at.localeCompare(a.purchases.created_at));
     modal(`<h3>${L('تاريخ السعر والتكلفة','Price & cost history')}</h3>
       ${(lay || []).length ? `<h4>${L('القطع اللي في المخزون دلوقتي وتكلفتها','Pieces in stock now and what they cost')}</h4>
         <p class="muted">${L('البيع بيسحب من الأقدم الأول، فالربح بيتحسب بتكلفة القطع دي بالترتيب.','Sales take the oldest first, so profit uses these costs in this order.')}</p>
@@ -865,7 +865,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '61';
+const APP_VERSION = '62';
 
 function viewSettings(el){
   el.className = 'view';
