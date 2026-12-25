@@ -463,3 +463,4 @@ td.adj{white-space:nowrap}td.adj input{width:74px;min-height:30px;padding:3px 6p
 .pl-off td:not(:last-child){opacity:.45;text-decoration:line-through}.pl-disc{border:0;background:none;color:var(--blue);font-weight:700;font-size:18px;padding:0;cursor:pointer;text-align:start}.pl-sum{flex-wrap:wrap}
 .tile .pr .tap{color:var(--ink);font-size:14px}
 .wt{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}.wt button{border:1px solid var(--line3);background:var(--card);color:var(--ink);border-radius:6px;padding:7px 14px;font-weight:700;font-size:13.5px}.wt button.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.seg3.rnd button{padding:6px 8px;white-space:nowrap}
