@@ -462,3 +462,4 @@ td.adj{white-space:nowrap}td.adj input{width:74px;min-height:30px;padding:3px 6p
 .pk-row{display:grid;grid-template-columns:1.3fr 1fr 1fr 36px;gap:4px 10px;align-items:end;margin:8px 0}.pk-row .pk-note{grid-column:1/-1;font-size:13px;min-height:0}.pk-size{gap:4px;flex-wrap:nowrap}.pk-size input{flex:1;min-width:60px}@media(max-width:560px){.pk-row{grid-template-columns:1fr 1fr}}
 .pl-off td:not(:last-child){opacity:.45;text-decoration:line-through}.pl-disc{border:0;background:none;color:var(--blue);font-weight:700;font-size:18px;padding:0;cursor:pointer;text-align:start}.pl-sum{flex-wrap:wrap}
 .tile .pr .tap{color:var(--ink);font-size:14px}
+.wt{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}.wt button{border:1px solid var(--line3);background:var(--card);color:var(--ink);border-radius:6px;padding:7px 14px;font-weight:700;font-size:13.5px}.wt button.on{background:var(--blue);border-color:var(--blue);color:#fff}
