@@ -532,13 +532,13 @@ async function salesReceipts(box){
     salesTab.day = $('#sdDay').value; salesTab.kind = $('#sdKind').value;
     const from = startOfDay(new Date(salesTab.day)), to = addDays(from, 1);
     daySummary($('#sdSum'), salesTab.day);
-    const rows = await fetchAll('sales', 'id,bill_no,created_at,kind,payment,total,discount,staff_id,device,customer_id', q => {
+    const rows = await fetchAll('sales', 'id,bill_no,created_at,kind,payment,total,discount,staff_id,device,customer_id,waiter_name', q => {
       q = q.gte('created_at', from.toISOString()).lt('created_at', to.toISOString()).order('created_at', { ascending: false });
       return salesTab.kind === 'all' ? q : q.eq('kind', salesTab.kind);
     });
     $('#sdList').innerHTML = rows.length ? `<table><thead><tr><th>#</th><th>${L('الوقت','Time')}</th><th>${L('النوع','Type')}</th><th>${L('الكاشير','Cashier')}</th><th>${L('الجهاز','Till')}</th><th>${L('الدفع','Payment')}</th><th>${t('discount')}</th><th>${t('total')}</th><th></th></tr></thead><tbody>
       ${rows.map(s => `<tr class="click" data-s="${s.id}"><td class="num">${s.bill_no}</td><td>${fmtTime(s.created_at)}</td>
-        <td>${kindTag(s.kind)}</td><td>${esc(staffName(s.staff_id))}</td><td>${esc(s.device || '')}</td><td>${s.payment === 'instapay' ? t('instapay') : t('cash')}</td>
+        <td>${kindTag(s.kind)}</td><td>${esc(staffName(s.staff_id))}${s.waiter_name ? ` <span class="tag blue">${esc(s.waiter_name)}</span>` : ''}</td><td>${esc(s.device || '')}</td><td>${s.payment === 'instapay' ? t('instapay') : t('cash')}</td>
         <td class="num">${+s.discount ? money(s.discount) : ''}</td><td class="num ${+s.total < 0 ? 'down' : ''}"><b>${money(s.total)}</b></td>
         <td>${isOwner() ? `<button class="btn alt sm" data-sdel="${s.id}" title="${L('مسح الفاتورة','Delete receipt')}">✕</button>` : ''}</td></tr>`).join('')}</tbody></table>`
       : `<p class="muted">${L('مفيش فواتير في اليوم ده.','No receipts that day.')}</p>`;
@@ -565,7 +565,7 @@ async function deleteSale(s, after){
 async function showReceipt(s, after){
   const { data, error } = await sb.from('sale_items').select('*').eq('sale_id', s.id).order('id');
   if (error) return toast(error.message, true);
-  const m = modal(`<h3>${L('فاتورة','Receipt')} #${s.bill_no} ${kindTag(s.kind)}</h3><div class="muted">${timeFmt(s.created_at)} · ${esc(staffName(s.staff_id))} · ${esc(s.device || '')}</div>
+  const m = modal(`<h3>${L('فاتورة','Receipt')} #${s.bill_no} ${kindTag(s.kind)}</h3><div class="muted">${timeFmt(s.created_at)} · ${esc(staffName(s.staff_id))} · ${esc(s.device || '')}${s.waiter_name ? ` · ${L('ويتر','Waiter')}: <b>${esc(s.waiter_name)}</b>` : ''}</div>
     <table><thead><tr><th>${L('الصنف','Item')}</th><th>${L('الكمية','Qty')}</th><th>${t('price')}</th><th>${t('discount')}</th><th>${t('total')}</th></tr></thead><tbody>
     ${data.map(i => `<tr><td>${esc(i.name)}${i.options ? ` <span class="muted">(${esc(Object.values(i.options).join('، '))})</span>` : ''}</td><td class="num">${r2(i.qty)}</td><td class="num">${money(i.unit_price)}</td>
       <td class="num">${+i.discount ? money(i.discount) : ''}</td><td class="num">${money(i.line_total)}</td></tr>`).join('')}</tbody></table>

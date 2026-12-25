@@ -5,6 +5,7 @@ const Till = {
   cat: 'all', q: '', pay: P.payDefault, paid: null, customer: null, usePoints: false, printThis: !!P.printTick,
   exchSide: 'in',               // which list a scan goes to in exchange mode
   held: store.get('held', []),
+  waiter: null,                 // whose sale this is (id); cleared after every sale
 };
 
 function viewSell(el, mode){
@@ -233,6 +234,8 @@ function lineHtml(l, idx, side){
 const cartCols = () => `<div class="cart-cols"><span>${L('الصنف','Item')}</span><span>${t('price')}</span><span style="text-align:center">${L('الكمية','Qty')}</span><span style="text-align:end">${t('total')}</span></div>`;
 const paySeg = () => `<div class="seg"><button class="${Till.pay==='cash'?'on':''}" data-pay="cash">${t('cash')}</button><button class="${Till.pay==='instapay'?'on':''}" data-pay="instapay">${t('instapay')}</button></div>`;
 
+// the waiters the manager ticked, with a button each at the top of the cart
+const waiters = () => Array.isArray(S.settings.waiters) ? S.settings.waiters : [];
 const roundRow = v => v ? `<div class="tot"><span>${L('تقريب إنستاباي','InstaPay rounding')}</span><b class="num">${v < 0 ? '−' : '+'}${money(Math.abs(v))}</b></div>` : '';
 function drawCart(){
   const el = $('#cart'); if (!el) return;
@@ -240,7 +243,9 @@ function drawCart(){
   let head = '', body = '', foot = '';
   const today = fmtDate(new Date());
   const custLabel = Till.customer ? `${esc(Till.customer.name || Till.customer.phone)} · ${+Till.customer.points} ${t('points')}` : L('عميل عادي','Walk-in customer');
+  if (Till.waiter && !waiters().some(w => w.id === Till.waiter)) Till.waiter = null;
   const headTop = `<div class="row" style="justify-content:space-between"><span class="muted" style="font-size:13px">${today}</span>
+      ${m === 'sale' && waiters().length ? `<div class="wt">${waiters().map(w => `<button data-wt="${w.id}" class="${Till.waiter === w.id ? 'on' : ''}">${esc(w.name)}</button>`).join('')}</div>` : ''}
       ${P.print === 'ask' ? `<label class="chk"><input type="checkbox" id="prt" ${Till.printThis ? 'checked' : ''}>${t('print')}</label>` : P.print === 'auto' ? `<span class="tag green">${L('طباعة تلقائية','Auto print')}</span>` : ''}</div>
     <div class="row"><button class="btn alt sm grow" id="custBtn" style="text-align:start">${t('customer')}: ${custLabel}</button>${Till.customer ? `<button class="btn alt sm" id="custX">×</button>` : ''}</div>`;
   const held = Till.held.length && m === 'sale' ? `<div class="held">${Till.held.map((h, i) => `<button data-h="${i}">${L('معلّق','Held')} ${esc(h.label)}</button>`).join('')}</div>` : '';
@@ -320,6 +325,7 @@ function drawCart(){
   const cb = $('#custBtn', el); if (cb) cb.onclick = pickCustomer;
   const cx = $('#custX', el); if (cx) cx.onclick = () => { Till.customer = null; Till.usePoints = false; drawCart(); };
   const up = $('#usePts', el); if (up) up.onchange = () => { Till.usePoints = up.checked; drawCart(); };
+  $$('[data-wt]', el).forEach(b => b.onclick = () => { Till.waiter = Till.waiter === b.dataset.wt ? null : b.dataset.wt; sound('tap'); drawCart(); });
   const pr = $('#prt', el); if (pr) pr.onchange = () => { Till.printThis = pr.checked; P.printTick = pr.checked; savePrefs(); };
   const hb = $('#holdBtn', el); if (hb) hb.onclick = holdCart;
   const cl = $('#clrBtn', el); if (cl) cl.onclick = async () => { if (P.confirmClear && !(await confirmBox(L('مسح كل الأصناف من السلة؟','Remove everything from the cart?'), L('مسح','Clear')))) return; Till.lines = []; Till.paid = null; drawCart(); };
@@ -328,13 +334,13 @@ function drawCart(){
 
 function holdCart(){
   if (!Till.lines.length) return;
-  Till.held.push({ label: `${Till.held.length + 1} · ${money(priceCart(Till.lines).total)}`, lines: Till.lines, customer: Till.customer });
-  store.set('held', Till.held); Till.lines = []; Till.customer = null; Till.paid = null; drawCart(); toast(L('تم تعليق الطلب','Sale held'));
+  Till.held.push({ label: `${Till.held.length + 1} · ${money(priceCart(Till.lines).total)}`, lines: Till.lines, customer: Till.customer, waiter: Till.waiter });
+  store.set('held', Till.held); Till.lines = []; Till.customer = null; Till.waiter = null; Till.paid = null; drawCart(); toast(L('تم تعليق الطلب','Sale held'));
 }
 function resumeHeld(i){
   const h = Till.held.splice(i, 1)[0]; store.set('held', Till.held);
-  if (Till.lines.length){ Till.held.push({ label: `${Till.held.length + 1} · ${money(priceCart(Till.lines).total)}`, lines: Till.lines, customer: Till.customer }); store.set('held', Till.held); }
-  Till.lines = h.lines; Till.customer = h.customer; Till.paid = null; drawCart();
+  if (Till.lines.length){ Till.held.push({ label: `${Till.held.length + 1} · ${money(priceCart(Till.lines).total)}`, lines: Till.lines, customer: Till.customer, waiter: Till.waiter }); store.set('held', Till.held); }
+  Till.lines = h.lines; Till.customer = h.customer; Till.waiter = h.waiter || null; Till.paid = null; drawCart();
 }
 
 async function pickCustomer(){
@@ -399,6 +405,7 @@ async function checkout(){
     paid: m === 'sale' && Till.pay === 'cash' ? (Till.paid ?? c.total) : c.total,
     change_due: m === 'sale' && Till.pay === 'cash' && Till.paid != null ? Math.max(0, r2(Till.paid - c.total)) : 0,
     points_earned: pointsEarned, points_used: pointsUsed, items,
+    ...(m === 'sale' && Till.waiter ? { waiter_id: Till.waiter, waiter_name: waiters().find(w => w.id === Till.waiter)?.name || null } : {}),
   };
   if (m === 'sale' && Till.pay === 'cash' && P.requirePaid && Till.paid == null){ toast(L('اكتب المبلغ المدفوع الأول','Enter the amount paid first'), true); $('#paidIn')?.focus(); return; }
   if (m === 'sale' && Till.pay === 'cash' && Till.paid != null && Till.paid < c.total){ toast(L('المدفوع أقل من الإجمالي','Paid is less than the total'), true); return; }
@@ -415,7 +422,7 @@ async function checkout(){
   const msg = m === 'sale' ? `${t('saved')} · ${money(c.total)}${sale.change_due ? ' · ' + t('change') + ' ' + money(sale.change_due) : ''}`
     : m === 'return' ? `${t('saved')} · ${t('giveBack')} ${money(-c.total)}` : `${t('saved')} · ${c.total > 0 ? t('customerPays') + ' ' + money(c.total) : c.total < 0 ? t('giveBack') + ' ' + money(-c.total) : t('noDiff')}`;
   toast(msg);
-  Till.lines = []; Till.outLines = []; Till.paid = null; Till.customer = null; Till.usePoints = false; Till.exchSide = 'in'; Till.printThis = !!P.printTick; Till.pay = P.payDefault;
+  Till.lines = []; Till.outLines = []; Till.paid = null; Till.customer = null; Till.waiter = null; Till.usePoints = false; Till.exchSide = 'in'; Till.printThis = !!P.printTick; Till.pay = P.payDefault;
   if (m !== 'sale') { Till.mode = 'sale'; go('sell'); } else { drawCart(); if (P.focusAfterSale) $('#q')?.focus(); }
 }
 
@@ -452,6 +459,7 @@ function receiptHtml(sale, stOver){
       <div><span>${R('التاريخ', 'Date')}</span><b dir="ltr">${date}</b></div>
       <div><span>${R('الوقت', 'Time')}</span><b>${time}</b></div>
       <div><span>${R('رقم', 'No.')}</span><b dir="ltr">${esc(sale.id.slice(0, 6).toUpperCase())}</b></div>
+      ${sale.waiter_name ? `<div><span>${R('ويتر', 'Waiter')}</span><b>${esc(sale.waiter_name)}</b></div>` : ''}
     </div>
     <table class="rc-items">
       <thead>${wide ? `<tr><th class="nm">${R('الصنف', 'Item')}</th><th>${R('كمية', 'Qty')}</th><th>${R('سعر', 'Price')}</th><th>${R('إجمالي', 'Total')}</th></tr>`
