@@ -236,7 +236,6 @@ const paySeg = () => `<div class="seg"><button class="${Till.pay==='cash'?'on':'
 
 // the waiters the manager ticked, with a button each at the top of the cart
 const waiters = () => Array.isArray(S.settings.waiters) ? S.settings.waiters : [];
-const roundRow = v => v ? `<div class="tot"><span>${L('تقريب إنستاباي','InstaPay rounding')}</span><b class="num">${v < 0 ? '−' : '+'}${money(Math.abs(v))}</b></div>` : '';
 function drawCart(){
   const el = $('#cart'); if (!el) return;
   const m = Till.mode;
@@ -256,8 +255,8 @@ function drawCart(){
     const loy = S.settings.loyalty || {};
     if (Till.usePoints && Till.customer && +Till.customer.points >= (loy.min_points_to_use || 0))
       pointsDisc = Math.min(pr.total, Math.floor(+Till.customer.points) * (loy.point_value_egp || 0));
-    const exact = r2(pr.total - pointsDisc), total = Till.pay === 'instapay' ? instaWhole(exact) : exact, round = r2(total - exact);
-    Till._calc = { ...pr, pointsDisc, total, round };
+    const total = r2(pr.total - pointsDisc);
+    Till._calc = { ...pr, pointsDisc, total };
     const count = Till.lines.reduce((a, l) => a + (isLoose(l.unit) ? 1 : l.qty), 0);
     head = headTop + held;
     body = Till.lines.length ? Till.lines.map((l, i) => lineHtml(l, i, 'a')).join('') + pr.bundles.map(b => `<div class="line"><div class="disc">${L('عرض','Offer')}: ${esc(b.name)} ×${b.times}</div><div></div><div></div><div class="amt disc">−${money(b.discount)}</div></div>`).join('')
@@ -269,7 +268,7 @@ function drawCart(){
       <div class="tot"><span>${t('subtotal')}</span><b class="num">${money(pr.subtotal)}</b></div>
       <div class="tot ${pr.discount ? 'green' : ''}"><span>${t('discount')}</span><b class="num">${pr.discount ? '−' + money(pr.discount) : money(0)}</b></div>
       ${Till.customer && +Till.customer.points >= (loy.min_points_to_use || 0) ? `<label class="chk"><input type="checkbox" id="usePts" ${Till.usePoints ? 'checked' : ''}>${t('usePoints')} ${pointsDisc ? `(−${money(pointsDisc)})` : ''}</label>` : ''}
-      ${roundRow(round)}<div class="tot big"><span>${t('total')}</span><span class="num">${money(total)}</span></div></div>
+      <div class="tot big"><span>${t('total')}</span><span class="num">${money(total)}</span></div></div>
       <div class="payrow">${paySeg()}<input type="number" inputmode="decimal" id="paidIn" placeholder="${t('paid')}" value="${Till.paid ?? ''}" ${Till.pay === 'cash' ? '' : 'disabled'}></div>
       ${Till.pay === 'cash' ? `<div class="quick" style="grid-template-columns:repeat(${P.quick.length + 1},1fr)">${P.quick.map(v => `<button data-paid="${v}">${v}</button>`).join('')}<button data-paid="exact">${L('مظبوط','Exact')}</button></div>
         <div class="change"><span>${t('change')}</span><span class="num">${ch == null ? '—' : ch < 0 ? `<span class="down">${L('ناقص','Short')} ${money(-ch)}</span>` : money(ch)}</span></div>` : ''}
@@ -284,17 +283,17 @@ function drawCart(){
     foot = `<div class="tots"><div class="tot big"><span>${L('بسعر البيع','At selling price')}</span><span class="num">${money(total)}</span></div></div>
       <button class="btn save" id="payBtn" ${Till.lines.length && who ? '' : 'disabled'}>${who ? `${L('سجّل على','Put on')} ${esc(who.name)}` : L('اختار الاسم','Pick a name')} (F2)</button>`;
   } else if (m === 'return'){
-    const exact = r2(Till.outLines.reduce((a, l) => a + l.unit_price * l.qty, 0)), refund = Till.pay === 'instapay' ? instaWhole(exact) : exact;
-    Till._calc = { total: -refund, subtotal: -exact, discount: 0, round: r2(exact - refund) };
+    const refund = r2(Till.outLines.reduce((a, l) => a + l.unit_price * l.qty, 0));
+    Till._calc = { total: -refund, subtotal: -refund, discount: 0 };
     head = `<div class="mode-banner">${t('returnTitle')}</div>`;
     body = Till.outLines.length ? Till.outLines.map((l, i) => lineHtml(l, i, 'b')).join('') : `<div class="empty">${L('امسح الصنف اللي العميل رجّعه (مثلاً البيبسي). هيرجع للمخزون.','Scan the item the customer brought back (e.g. the Pepsi). It goes back into stock.')}</div>`;
-    foot = `${paySeg()}<div class="tots">${roundRow(r2(refund - exact))}<div class="tot big"><span>${t('refund')}</span><span class="num">${money(refund)}</span></div></div>
+    foot = `${paySeg()}<div class="tots"><div class="tot big"><span>${t('refund')}</span><span class="num">${money(refund)}</span></div></div>
       <button class="btn save warn" id="payBtn" ${Till.outLines.length ? '' : 'disabled'}>${t('saveReturn')}</button>`;
   } else {
     const inV = r2(Till.outLines.reduce((a, l) => a + l.unit_price * l.qty, 0));
     const pr = priceCart(Till.lines); const outV = pr.total;
-    const exact = r2(outV - inV), diff = Till.pay === 'instapay' ? instaWhole(exact) : exact;
-    Till._calc = { total: diff, subtotal: r2(pr.subtotal - inV), discount: pr.discount, round: r2(diff - exact) };
+    const diff = r2(outV - inV);
+    Till._calc = { total: diff, subtotal: r2(pr.subtotal - inV), discount: pr.discount };
     head = `<div class="mode-banner ex">${t('exchange')}</div>
       <div class="seg"><button class="${Till.exchSide==='in'?'on':''}" data-side-pick="in">1. ${t('exchangeIn')}</button><button class="${Till.exchSide==='out'?'on':''}" data-side-pick="out">2. ${t('exchangeOut')}</button></div>`;
     body = `<div class="exch-cols"><div><div class="exch-title">1. ${t('exchangeIn')} · ${money(inV)}</div>${Till.outLines.map((l, i) => lineHtml(l, i, 'b')).join('')}</div>
@@ -394,7 +393,6 @@ async function checkout(){
   if (m === 'sale' && c.pointsDisc){
     items.push({ product_id: null, name: L('خصم نقاط','Points discount'), qty: 1, unit_price: -c.pointsDisc, unit_cost: 0, discount: 0, line_total: -c.pointsDisc });
   }
-  if (c.round) items.push(roundItem(c.round));   // so the lines still add up to the total
   const loy = S.settings.loyalty || {};
   const pointsUsed = m === 'sale' && c.pointsDisc ? Math.round(c.pointsDisc / (loy.point_value_egp || 1)) : 0;
   const pointsEarned = m === 'sale' && Till.customer && loy.egp_per_point ? Math.floor(c.total / loy.egp_per_point) : 0;

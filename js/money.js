@@ -615,7 +615,7 @@ async function instaList(d, a, m, changed){
   instaList.changed = changed;
   const from = new Date(d + 'T00:00:00'), to = new Date(from.getTime() + 864e5);
   const w = modal(`<h3>${L('تحويلات الإنستاباي يوم','InstaPay sales on')} ${d} <span class="muted" style="font-weight:400">${dayName(d)}</span></h3><div id="ilBody">…</div>
-    <div class="foot"><button class="btn alt" id="ilRound" disabled>${L('شيل القروش من الكل','Round them all')}</button><button class="btn" data-x>${t('close')}</button></div>`, { wide: true });
+    <div class="foot"><button class="btn alt" data-all="down" disabled>↓ ${L('قرّب الكل لتحت','Round all down')}</button><button class="btn alt" data-all="up" disabled>↑ ${L('قرّب الكل لفوق','Round all up')}</button><button class="btn" data-x>${t('close')}</button></div>`, { wide: true });
   w.el.querySelector('[data-x]').onclick = () => w.close();
   const { data, error } = await sb.from('sales').select('id,bill_no,created_at,kind,total,staff_id,customer_id,sale_items(product_id,name,qty,line_total)')
     .eq('payment', 'instapay').gte('created_at', from.toISOString()).lt('created_at', to.toISOString()).order('created_at');
@@ -624,29 +624,32 @@ async function instaList(d, a, m, changed){
   const staffName = id => S.staff.find(x => x.id === id)?.name || '';
   const kindTxt = { sale: '', return: L('مرتجع','Return'), exchange: L('استبدال','Exchange') };
   data.forEach(x => { x.exact = r2(x.total - sum((x.sale_items || []).filter(isRoundItem), i => i.line_total)); });
-  // total, with the exact amount beside it when the piasters were dropped, and the button that fits
+  // total, with the exact amount beside it once it is rounded, and the choice: down, exact, up
   const totCell = x => `<b>${M2(x.total)}</b>${+x.total !== x.exact ? ` <small class="muted"><s>${r2(x.exact).toFixed(2)}</s></small>` : ''}`;
-  const rndBtn = x => +x.total !== x.exact ? `<button class="btn alt sm" data-rnd="off">${L('رجّع القروش','Unround')}</button>` : instaWhole(x.total) !== +x.total ? `<button class="btn alt sm" data-rnd="on">${L('شيل القروش','Round')}</button>` : '';
+  const rndBtn = x => { const lo = wholeTo(x.exact, 'down'), hi = wholeTo(x.exact, 'up'); if (lo === hi) return '';
+    const b = (dir, v, txt, tip) => `<button data-rnd="${dir}" class="${+x.total === v ? 'on' : ''}" title="${tip}">${txt}</button>`;
+    return `<div class="seg3 rnd" dir="ltr">${lo !== x.exact ? b('down', lo, `↓ ${lo}`, L('قرّب لتحت','Round down')) : ''}${b('', x.exact, r2(x.exact).toFixed(2), L('السعر الأصلي','Exact price'))}${b('up', hi, `↑ ${hi}`, L('قرّب لفوق','Round up'))}</div>`; };
   const tot = sum(data, x => x.total), manual = (a?.manual || []).filter(x => x.method === 'instapay' && x.direction === 'in');
   body.innerHTML = !data.length && !manual.length ? `<p class="muted">${L('مفيش تحويلات إنستاباي من الكاشير اليوم ده.','No InstaPay sales from the till that day.')}</p>` : `
-    <div class="table-wrap" style="max-height:60vh"><table><thead><tr><th>#</th><th>${L('الوقت','Time')}</th><th>${L('الفاتورة','Bill')}</th><th>${L('الأصناف','Items')}</th><th>${L('الكاشير','Cashier')}</th><th>${t('total')}</th><th></th><th></th></tr></thead><tbody>
+    <div class="table-wrap" style="max-height:60vh"><table><thead><tr><th>#</th><th>${L('الوقت','Time')}</th><th>${L('الفاتورة','Bill')}</th><th>${L('الأصناف','Items')}</th><th>${L('الكاشير','Cashier')}</th><th>${t('total')}</th><th>${L('التقريب','Rounding')}</th><th></th></tr></thead><tbody>
     ${data.map((x, i) => `<tr data-sale="${x.id}" data-amt="${+x.total}"><td class="muted">${i + 1}</td><td class="num">${fmt12(new Date(x.created_at).toTimeString().slice(0, 5))}</td><td class="num">${x.bill_no ?? ''} ${kindTxt[x.kind] ? `<small class="down">${kindTxt[x.kind]}</small>` : ''}</td>
       <td style="font-size:13px">${(x.sale_items || []).filter(it => it.name && !isRoundItem(it)).map(it => `${esc(it.name)}${+it.qty !== 1 ? ` ×${r2(+it.qty)}` : ''}`).join('، ')}</td><td>${esc(staffName(x.staff_id))}</td><td class="num" data-tot>${totCell(x)}</td><td data-rc>${rndBtn(x)}</td><td><button class="btn alt sm" data-tocash="${x.id}">${L('حوّلها كاش','Make it cash')}</button></td></tr>`).join('')}
     ${manual.map(x => `<tr><td></td><td></td><td class="muted">${L('يدوي','Manual')}</td><td>${esc(x.note || '')}</td><td></td><td class="num"><b>${M2(x.amount)}</b></td><td></td><td></td></tr>`).join('')}
     </tbody><tfoot><tr><td colspan="5"><span id="ilN">${data.length}</span> ${L('عملية','sales')}</td><td class="num" id="ilT" data-man="${sum(manual, x => x.amount)}">${M2(tot + sum(manual, x => x.amount))}</td><td></td><td></td></tr></tfoot></table></div>
     ${m?.insta_in != null && r2(m.insta_in) !== r2(tot) ? `<p class="muted">${L('الشيت مستخدم رقمك','The sheet uses your number')} <b>${M2(m.insta_in)}</b> ${L('بدل رقم الكاشير','instead of the till\'s')} ${M2(tot)}.</p>` : ''}`;
-  const all = w.el.querySelector('#ilRound'), trOf = x => body.querySelector(`tr[data-sale="${x.id}"]`);
-  const canRound = () => data.filter(x => !trOf(x).classList.contains('moved') && +x.total === x.exact && instaWhole(x.total) !== +x.total);
-  const apply = async (list, on) => {
-    all.disabled = true; let n = 0;
-    try { for (const x of list){ x.total = await setRounding(x.id, on); n++; const tr = trOf(x); tr.dataset.amt = x.total; tr.querySelector('[data-tot]').innerHTML = totCell(x); tr.querySelector('[data-rc]').innerHTML = rndBtn(x); } }
+  const all = [...w.el.querySelectorAll('[data-all]')], trOf = x => body.querySelector(`tr[data-sale="${x.id}"]`);
+  const canRound = () => data.filter(x => !trOf(x).classList.contains('moved') && +x.total === x.exact && wholeTo(x.exact, 'up') !== x.exact);
+  const allOff = () => { const off = !canRound().length; all.forEach(b => b.disabled = off); };
+  const apply = async (list, dir) => {
+    all.forEach(b => b.disabled = true); let n = 0;
+    try { for (const x of list){ x.total = await setRounding(x.id, dir); n++; const tr = trOf(x); tr.dataset.amt = x.total; tr.querySelector('[data-tot]').innerHTML = totCell(x); tr.querySelector('[data-rc]').innerHTML = rndBtn(x); } }
     catch (e) { toast(e.message, true); }
-    instaSums(); all.disabled = !canRound().length;
-    if (n){ logAct('sale_round', { day: d, on, bills: list.slice(0, n).map(x => x.bill_no) }); toast(on ? L('اتشالت القروش','Rounded') : L('رجعت القروش','Unrounded')); changed?.(); }
+    instaSums(); allOff();
+    if (n){ logAct('sale_round', { day: d, on: dir || 'exact', bills: list.slice(0, n).map(x => x.bill_no) }); toast(dir === 'up' ? L('اتقرّب لفوق','Rounded up') : dir === 'down' ? L('اتقرّب لتحت','Rounded down') : L('رجع السعر الأصلي','Exact price is back')); changed?.(); }
   };
-  all.disabled = !canRound().length;
-  all.onclick = () => apply(canRound(), true);
-  body.addEventListener('click', e => { const b = e.target.closest('[data-rnd]'); if (!b) return; b.disabled = true; const id = b.closest('tr').dataset.sale; apply([data.find(x => x.id === id)], b.dataset.rnd === 'on'); });
+  allOff();
+  all.forEach(b => b.onclick = () => apply(canRound(), b.dataset.all));
+  body.addEventListener('click', e => { const b = e.target.closest('[data-rnd]'); if (!b || b.classList.contains('on')) return; const id = b.closest('tr').dataset.sale; b.parentElement.querySelectorAll('button').forEach(k => k.disabled = true); apply([data.find(x => x.id === id)], b.dataset.rnd); });
 }
 /* the count and the total under the list, without the sales that were moved to cash */
 function instaSums(){
