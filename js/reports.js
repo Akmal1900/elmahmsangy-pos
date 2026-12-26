@@ -354,7 +354,7 @@ async function repLow(from, to, box){
 }
 async function repMoves(from, to, box){
   const moves = await movesRange(from, to);
-  const R = { sale:L('بيع','Sold'), return:L('مرتجع','Returned'), exchange:L('استبدال','Exchange'), purchase:L('شراء','Bought'), purchase_cancel:L('إلغاء شراء','Purchase cancelled'), supplier_return:L('رجع للمورد','To supplier'), waste:L('هالك','Wasted'), owner:L('الملاك خدوا','Owners took'), adjust:L('تعديل','Adjusted'), count:L('جرد','Counted'), import:L('استيراد','Imported') };
+  const R = { sale:L('بيع','Sold'), return:L('مرتجع','Returned'), exchange:L('استبدال','Exchange'), purchase:L('شراء','Bought'), purchase_cancel:L('إلغاء شراء','Purchase cancelled'), supplier_return:L('رجع للمورد','To supplier'), waste:L('هالك','Wasted'), owner:L('الملاك خدوا','Owners took'), worker:L('العمال خدوا','Workers took'), adjust:L('تعديل','Adjusted'), count:L('جرد','Counted'), import:L('استيراد','Imported') };
   const by = {};
   for (const m of moves){ const p = prodById(m.product_id); const o = by[m.product_id] ||= { name: p ? pName(p) : '?', sold: 0, bought: 0, back: 0, wasted: 0, other: 0, net: 0, now: p ? r2(p.stock) : 0 };
     const q = +m.qty_change; o.net += q;
@@ -395,19 +395,21 @@ async function plCalc(from, to){
     typeof payrollRange === 'function' ? payrollRange(d1, d2).catch(() => []) : [], typeof monthlyCostsRange === 'function' ? monthlyCostsRange(d1, d2).catch(() => 0) : 0]);
   const tips = sum(await tipsRange(from, to), p => p.tip);
   const salaries = sum(pay, p => p.earned);
+  // what workers took: its price comes off the salary that is counted in full above, and the goods cost what they cost
+  const wk = r2(sum(pay, p => p.took - p.tookCost));
   const diffs = await realDiffs(from, to).catch(() => []), dAll = sum(diffs, x => x.dAll);
   const salesV = sum(items, i => i.line_total), cogs = sum(items, i => +i.qty * +i.unit_cost);
   // a worker's advance (سلفة) leaves the drawer but is part of his salary, which is already counted below
   const exp = sum(cash.filter(c => c.kind === 'expense' && !c.worker_id), c => c.amount), inc = sum(cash.filter(c => c.kind === 'income'), c => c.amount);
   const wasteV = sum(waste, m => -m.qty_change * (+m.unit_cost || 0));
-  const gross = salesV - cogs, net = gross - exp - tips - wasteV + inc - salaries - fixed + dAll;
-  return { salesV, cogs, gross, exp, tips, salaries, fixed, wasteV, inc, dAll, net };
+  const gross = salesV - cogs, net = gross - exp - tips - wasteV + inc - salaries - fixed + dAll + wk;
+  return { salesV, cogs, gross, exp, tips, salaries, fixed, wasteV, inc, dAll, wk, net };
 }
 async function repPL(from, to, box){
-  const { salesV, cogs, gross, exp, tips, salaries, fixed, wasteV, inc, dAll, net } = await plCalc(from, to);
+  const { salesV, cogs, gross, exp, tips, salaries, fixed, wasteV, inc, dAll, wk, net } = await plCalc(from, to);
   const lines = [[L('صافي المبيعات','Net sales'), salesV], [L('تكلفة البضاعة المباعة','Cost of goods sold'), -cogs], [L('مجمل الربح','Gross profit'), gross, 1],
     [L('المصروفات','Expenses'), -exp], ...(tips ? [[L('إكراميات','Tips'), -tips]] : []), [L('المرتبات (من العمال)','Salaries (from Workers)'), -salaries], [L('مصاريف شهرية (إيجار…)','Monthly costs (rent…)'), -fixed],
-    [L('الهالك','Wastage'), -wasteV], [L('إيرادات أخرى','Other income'), inc], ...(dAll ? [[L('فرق الكاشير عن الحقيقي','Till vs actual difference'), dAll]] : []), [L('صافي الربح','Net profit'), net, 1]];
+    [L('الهالك','Wastage'), -wasteV], [L('إيرادات أخرى','Other income'), inc], ...(wk ? [[L('حاجات العمال: اللي اتخصم ناقص التكلفة','Workers\' items: taken off salaries, minus cost'), wk]] : []), ...(dAll ? [[L('فرق الكاشير عن الحقيقي','Till vs actual difference'), dAll]] : []), [L('صافي الربح','Net profit'), net, 1]];
   box.innerHTML = kpiRow([[L('صافي الربح','Net profit'), M(net), 'main'], [L('مجمل الربح','Gross profit'), M(gross)], [L('نسبة مجمل الربح','Gross margin'), pct(gross, salesV)]])
     + `<div class="card pl">${lines.map(([k, v, b]) => `<div class="tot ${b ? 'big' : ''}"><span>${k}</span><span class="num ${v < 0 ? 'down' : ''}">${M(v)}</span></div>`).join('')}</div>
     <p class="muted">${L('المرتبات من صفحة العمال (اليومية للأيام اللي في الفترة)، والمصاريف الشهرية متوزعة على أيام الشهر. السلف مش مصروف — هي جزء من المرتب.','Salaries come from the Workers page (day pay for days in the range); monthly costs are spread over the days of the month. Advances are not an expense — they are part of salary.')}</p>

@@ -133,9 +133,10 @@ async function salesQtyByProduct(days, info){
     const optIds = r.options ? Object.entries(r.options).map(([g, n]) => S.options.find(o => o.product_id === r.product_id && o.group_name === g && o.name === n)?.id).filter(Boolean) : [];
     use(r.product_id, +r.qty, optIds, +r.unit_price, localDate(new Date(r.sales.created_at)));
   }
-  // what the owners took also has to be bought again
+  // what the owners and the workers took also has to be bought again
   const own = await fetchAll('owner_items', 'product_id,qty,unit_price,options,created_at', q => q.gte('created_at', since.toISOString()).not('product_id','is',null)).catch(() => []);
-  for (const r of own){
+  const wks = await fetchAll('worker_items', 'product_id,qty,shelf_price,options,taken_at', q => q.gte('taken_at', since.toISOString()).not('product_id','is',null)).catch(() => []);
+  for (const r of own.concat(wks.map(r => ({ ...r, unit_price: r.shelf_price, created_at: r.taken_at })))){
     const optIds = r.options ? Object.entries(r.options).map(([g, n]) => S.options.find(o => o.product_id === r.product_id && o.group_name === g && o.name === n)?.id).filter(Boolean) : [];
     use(r.product_id, +r.qty, optIds, +r.unit_price, localDate(new Date(r.created_at)));
   }

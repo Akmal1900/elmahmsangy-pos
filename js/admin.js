@@ -604,7 +604,7 @@ function editCategories(){
 /* Full backup: every table in the database in one compressed file. Restored with restore-backup.py (see the POS build notes). */
 const BACKUP_TABLES = { settings:'key', categories:'id', suppliers:'id', products:'id', product_options:'id', recipes:'id', price_history:'id', staff:'id', customers:'id', offers:'id', shifts:'id', workers:'id',
   sales:'id', sale_items:'id', stock_moves:'id', cost_layers:'id', purchases:'id', purchase_items:'id', supplier_payments:'id', supplier_returns:'id', supplier_return_items:'id', cash_entries:'id', activity_log:'id',
-  attendance:'id', monthly_costs:'id', owner_draws:'id', owners:'id', owner_items:'id', money_days:'day', money_moves:'id', nexchar_daily:'day', nexchar_item_sales:'day,name' };
+  attendance:'id', monthly_costs:'id', owner_draws:'id', owners:'id', owner_items:'id', worker_items:'id', money_days:'day', money_moves:'id', nexchar_daily:'day', nexchar_item_sales:'day,name' };
 async function buildBackup(){
   const tables = {};
   for (const [tb, key] of Object.entries(BACKUP_TABLES)) tables[tb] = await fetchAll(tb, '*', q => key.split(',').reduce((a, k) => a.order(k), q));
@@ -870,7 +870,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '67';
+const APP_VERSION = '68';
 
 function viewSettings(el){
   el.className = 'view';
