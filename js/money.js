@@ -60,9 +60,9 @@ async function drawerAdvances(fromDay, toDay, workerId){
   if (workerId) q = q.eq('worker_id', workerId);
   const { data } = await q; return (data || []).map(c => ({ worker_id: c.worker_id, day: localDate(new Date(c.created_at)), amount: +c.amount }));
 }
-// target: for every full 1000 EGP a waiter sells in one day (all his receipts added up, as really paid) he gets 20 EGP
-const targetCfg = () => ({ step: 1000, bonus: 20, ...(S.settings.target || {}) });
-const targetPay = (total, c = targetCfg()) => +c.step > 0 ? Math.floor((+total + 0.001) / +c.step) * (+c.bonus || 0) : 0;
+// target: what a waiter sells in one day (all his receipts added up, as really paid) reaches a step; the highest step he reached is his bonus for that day
+const targetCfg = () => { const x = S.settings.target?.tiers; return { tiers: (x?.length ? x : [{ at: 1000, bonus: 20 }, { at: 2000, bonus: 60 }]).map(k => ({ at: +k.at, bonus: +k.bonus })).sort((a, b) => a.at - b.at) }; };
+const targetPay = (total, c = targetCfg()) => c.tiers.filter(x => +total + 0.001 >= x.at).at(-1)?.bonus || 0;
 function targetDays(list, c = targetCfg()){
   const by = {}; for (const s of list){ const d = localDate(new Date(s.created_at)); (by[d] = by[d] || { day: d, list: [], total: 0 }).list.push(s); }
   return Object.values(by).map(d => { d.list.sort((a, b) => b.created_at.localeCompare(a.created_at)); d.total = r2(sum(d.list, s => +s.total)); d.pay = targetPay(d.total, c); return d; }).sort((a, b) => b.day.localeCompare(a.day));
@@ -113,7 +113,7 @@ function viewWorkers(el){
   if (!isOwner()) { el.innerHTML = `<p>${t('notAllowed')}</p>`; return; }
   const tabs = [['att', L('الحضور واليومية','Attendance')], ['sum', L('مرتبات الشهر','Month salaries')], ['target', L('التارجت','Target')], ['items', L('حاجات من المحل','Taken from the store')], ['list', L('العمال','Workers')], ['rules', L('قواعد الخصم','Deduction rules')]];
   el.innerHTML = `<div class="tabs">${tabs.map(([k, n]) => `<button data-t="${k}" class="${MON.wTab === k ? 'on' : ''}">${n}</button>`).join('')}</div><div id="wkBody"></div>`;
-  $$('.tabs button', el).forEach(b => b.onclick = () => { MON.wTab = b.dataset.t; viewWorkers(el); });
+  $$('.tabs button', el).forEach(b => b.onclick = () => { MON.wTab = b.dataset.t; TGT.who = TGT.day = null; viewWorkers(el); });
   const body = $('#wkBody', el);
   if (MON.wTab === 'costs') MON.wTab = 'att';
   ({ att: wkAttendance, sum: wkSummary, target: wkTarget, items: wkItems, list: wkList, rules: wkRules })[MON.wTab](body);
@@ -328,48 +328,80 @@ function editWorkerItem(r, label, done){
   m.el.querySelector('[data-ok]').onclick = async () => { const { error } = await sb.from('worker_items').update({ price_mode: l.mode, off_pct: l.mode === 'off' ? l.off : 0, unit_price: price() }).eq('id', r.id); if (error) return toast(error.message, true);
     logAct('worker_take_price', { item: label(r), mode: l.mode, off: l.off }); m.close(); toast(t('saved')); done(); };
 }
+/* Target tab, one step at a time: the waiters → one waiter's days on a calendar → that day's sales. */
+const TGT = { who: null, day: null };
+function tgNext(total, c){   // the next step he can still reach that day
+  const n = c.tiers.find(x => total + 0.001 < +x.at); return n ? { ...n, left: r2(n.at - total), pct: Math.max(0, Math.min(100, total / n.at * 100)) } : null;
+}
+const tgBar = (total, c) => { const n = tgNext(total, c); return n ? `<div class="tg-bar"><i style="width:${n.pct}%"></i></div><small class="muted">${L(`فاضل ${M2(n.left)} وياخد ${M2(n.bonus)}`, `${M2(n.left)} more for a ${M2(n.bonus)} bonus`)}</small>` : `<div class="tg-bar full"><i style="width:100%"></i></div><small class="up">${L('وصل لأعلى تارجت','Reached the top target')}</small>`; };
 async function wkTarget(box){
   box.innerHTML = '…';
-  const days = ymDays(MON.ym), nav = monthNav(() => wkTarget(box)), c = targetCfg();
+  const days = ymDays(MON.ym), c = targetCfg(), today = localDate(), again = () => wkTarget(box);
   const [{ data: workers, error }, sales] = await Promise.all([sb.from('workers').select('id,name,active,is_waiter').order('name'), waiterSales(days[0], days.at(-1)).catch(() => null)]);
   if (error || !sales) return box.innerHTML = `<p class="muted">${t('offline')}</p>`;
-  const ids = [...new Set([...workers.filter(w => w.active && w.is_waiter).map(w => w.id), ...sales.map(s => s.waiter_id)])];
-  const rows = ids.map(id => { const l = sales.filter(s => s.waiter_id === id), d = targetDays(l, c);
-    return { id, name: workers.find(w => w.id === id)?.name || l[0]?.waiter_name || '?', n: l.length, hit: d.filter(x => x.pay > 0).length, sold: sum(l, s => +s.total), pay: sum(d, x => x.pay) }; }).sort((a, b) => b.sold - a.sold);
-  box.innerHTML = `<div class="row wrap" style="justify-content:space-between;margin-bottom:10px;gap:10px"><div class="row wrap" style="gap:8px;align-items:center"><span>${L('كل','For every')}</span><input id="tgS" type="number" min="1" step="any" value="${+c.step}" style="width:100px;text-align:center"><span>${L('ج يبيعها في اليوم، ياخد','EGP he sells in a day, he gets')}</span><input id="tgB" type="number" min="0" step="any" value="${+c.bonus}" style="width:80px;text-align:center"><span>${L('ج','EGP')}</span><button class="btn sm" id="tgOk" style="display:none">${t('save')}</button></div>${nav.html}</div>
-    ${kpiRowM([[L('مكافآت الشهر','Bonuses this month'), M2(sum(rows, r => r.pay)), 'main'], [L('أيام وصلوا فيها للتارجت','Days they reached it'), sum(rows, r => r.hit)], [L('مبيعات بأسمائهم','Sales in their names'), M2(sum(rows, r => r.sold))]])}
-    <div class="table-wrap"><table><thead><tr><th>${L('الويتر','Waiter')}</th><th>${L('عدد الفواتير','Receipts')}</th><th>${L('إجمالي المبيعات','Total sales')}</th><th>${L('أيام وصل فيها للتارجت','Days he reached it')}</th><th>${L('المكافأة','Bonus')}</th></tr></thead><tbody>
-      ${rows.map(r => `<tr class="clickable" data-tw="${r.id}"><td><b>${esc(r.name)}</b></td><td class="num">${r.n}</td><td class="num">${M2(r.sold)}</td><td class="num">${r.hit}</td><td class="num ${r.pay ? 'up' : ''}"><b>${M2(r.pay)}</b></td></tr>`).join('')
-        || `<tr><td colspan="5" class="muted">${L('مفيش ويترز لسه. من تبويب "العمال" افتح العامل وعلّم على "ويتر"، واسمه هيظهر على الكاشير.','No waiters yet. In the "Workers" tab open a worker and tick "Waiter": his name then shows on the till.')}</td></tr>`}</tbody></table></div>
-    <p class="muted">${L('بيتحسب على مجموع فواتيره في اليوم، المدفوع فعلًا بعد الخصم، وبيتضاف لوحده على مرتبه. دوس على الاسم عشان تشوف الأيام والفواتير.','Worked out on all his receipts in the day added up, as really paid after discounts, and added to his salary by itself. Click a name to see his days and receipts.')}</p>`;
+  const nameOf = id => workers.find(w => w.id === id)?.name || sales.find(s => s.waiter_id === id)?.waiter_name || '?';
+  const of = id => { const l = sales.filter(s => s.waiter_id === id), d = targetDays(l, c); return { id, name: nameOf(id), list: l, days: d, hit: d.filter(x => x.pay > 0).length, sold: sum(l, s => +s.total), pay: sum(d, x => x.pay) }; };
+  if (TGT.who && TGT.day && TGT.day.slice(0, 7) === MON.ym) return tgDay(box, of(TGT.who), c, again);
+  TGT.day = null;
+  if (TGT.who) return tgWaiter(box, of(TGT.who), c, again);
+  const nav = monthNav(again), ids = [...new Set([...workers.filter(w => w.active && w.is_waiter).map(w => w.id), ...sales.map(s => s.waiter_id)])], rows = ids.map(of).sort((x, y) => y.sold - x.sold);
+  box.innerHTML = `<div class="row wrap" style="justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px"><h3 style="margin:0">${L('الويترز','Waiters')}</h3>${nav.html}</div>
+    ${rows.length ? `<div class="tg-cards">${rows.map(r => { const td = r.days.find(x => x.day === today)?.total || 0;
+      return `<button class="tg-card" data-tw="${r.id}"><div class="tg-top"><span class="tg-av">${esc(r.name.trim().charAt(0))}</span><b>${esc(r.name)}</b><span class="tg-pay">${M2(r.pay)}<small>${L('مكافأة الشهر','bonus this month')}</small></span></div>
+        <div class="tg-nums"><span><b class="num">${M2(r.sold)}</b>${L('مبيعات','sales')}</span><span><b class="num">${r.list.length}</b>${L('فاتورة','receipts')}</span><span><b class="num">${r.hit}</b>${L('يوم وصل فيه','days reached')}</span></div>
+        ${MON.ym === today.slice(0, 7) ? `<div class="tg-today"><div class="row" style="justify-content:space-between"><span>${L('النهارده','Today')}</span><b class="num">${M2(td)}</b></div>${tgBar(td, c)}</div>` : ''}</button>`; }).join('')}</div>`
+      : `<div class="empty muted">${L('مفيش ويترز لسه. من تبويب "العمال" افتح العامل وعلّم على "ويتر"، واسمه هيظهر على الكاشير.','No waiters yet. In the "Workers" tab open a worker and tick "Waiter": his name then shows on the till.')}</div>`}
+    <div class="card tg-rule"><h3 style="margin:0">${L('المكافأة في اليوم الواحد','Bonus for one day')}</h3><div id="tgR"></div>
+      <div class="row" style="gap:8px"><button class="btn alt sm" id="tgAdd">+ ${L('درجة','Step')}</button><button class="btn sm" id="tgOk" style="display:none">${t('save')}</button></div>
+      <p class="muted" style="margin:0">${L('كل يوم لوحده: بياخد مكافأة أعلى درجة وصلها في اليوم، على المدفوع فعلًا بعد الخصم. بتتضاف لوحدها على مرتبه.','Each day on its own: he gets the bonus of the highest step he reached that day, on what was really paid after discounts. It is added to his salary by itself.')}</p></div>`;
   nav.wire(box);
-  ['#tgS', '#tgB'].forEach(s => $(s, box).oninput = () => { $('#tgOk', box).style.display = ''; });
-  $('#tgOk', box).onclick = async () => { const v = { step: +$('#tgS', box).value, bonus: +$('#tgB', box).value }; if (!(v.step > 0) || !(v.bonus >= 0)) return toast(L('اكتب أرقام صح','Enter valid numbers'), true);
-    const { error } = await sb.from('settings').upsert({ key: 'target', value: v }); if (error) return toast(error.message, true); await refreshData(); logAct('settings', { target: v }); toast(t('saved')); wkTarget(box); };
-  $$('[data-tw]', box).forEach(tr => tr.onclick = () => waiterModal(tr.dataset.tw, rows.find(r => r.id === tr.dataset.tw).name, () => wkTarget(box)));
+  $$('[data-tw]', box).forEach(b => b.onclick = () => { TGT.who = b.dataset.tw; TGT.day = null; again(); });
+  const ed = c.tiers.map(x => ({ ...x })), dirty = () => { $('#tgOk', box).style.display = ''; };
+  const drawRule = () => { const el = $('#tgR', box); el.innerHTML = ed.map((x, i) => `<div class="row wrap" style="gap:8px;align-items:center;margin:6px 0"><span>${L('لو وصل','If he reaches')}</span><input type="number" min="1" step="any" data-at="${i}" value="${x.at ?? ''}" style="width:110px;text-align:center"><span>${L('ج، ياخد','EGP, he gets')}</span><input type="number" min="0" step="any" data-bo="${i}" value="${x.bonus ?? ''}" style="width:90px;text-align:center"><span>${L('ج','EGP')}</span>${ed.length > 1 ? `<button class="btn alt sm" data-rx="${i}" title="${t('delete')}">✕</button>` : ''}</div>`).join('');
+    $$('[data-at]', el).forEach(i => i.oninput = () => { ed[+i.dataset.at].at = i.value; dirty(); }); $$('[data-bo]', el).forEach(i => i.oninput = () => { ed[+i.dataset.bo].bonus = i.value; dirty(); });
+    $$('[data-rx]', el).forEach(b => b.onclick = () => { ed.splice(+b.dataset.rx, 1); dirty(); drawRule(); }); };
+  drawRule();
+  $('#tgAdd', box).onclick = () => { ed.push({ at: '', bonus: '' }); dirty(); drawRule(); $(`[data-at="${ed.length - 1}"]`, box).focus(); };
+  $('#tgOk', box).onclick = async () => {
+    const tiers = ed.map(x => ({ at: +x.at, bonus: +x.bonus })).sort((x, y) => x.at - y.at);
+    if (ed.some(x => x.at === '' || x.bonus === '') || tiers.some(x => !(x.at > 0) || !(x.bonus >= 0))) return toast(L('اكتب أرقام صح','Enter valid numbers'), true);
+    if (tiers.some((x, i) => i && x.at === tiers[i - 1].at)) return toast(L('فيه درجتين بنفس المبلغ','Two steps have the same amount'), true);
+    const { error } = await sb.from('settings').upsert({ key: 'target', value: { tiers } }); if (error) return toast(error.message, true);
+    dropOldReloads(); await refreshData().catch(() => {}); logAct('settings', { target: tiers }); toast(t('saved')); again(); };
 }
-/* One worker's receipts of the month: a line per day with its total and bonus, and that day's receipts under it. */
-async function waiterModal(id, name, changed){
-  const m = modal(`<div id="tgBox">…</div>`, { wide: true, onClose: () => changed?.() }), box = m.el.querySelector('#tgBox'), open = new Set();
-  const load = async () => {
-    const md = ymDays(MON.ym), c = targetCfg(), nav = monthNav(() => { open.clear(); load().catch(fail); });
-    const list = (await waiterSales(md[0], md.at(-1))).filter(s => s.waiter_id === id), days = targetDays(list, c);
-    const draw = () => {
-      box.innerHTML = `<div class="row wrap" style="justify-content:space-between;align-items:center;margin-inline-end:36px"><h3 style="margin:0">${esc(name)}</h3>${nav.html}</div>
-        ${kpiRowM([[L('المكافأة','Bonus'), M2(sum(days, d => d.pay)), 'main'], [L('إجمالي المبيعات','Total sales'), M2(sum(list, s => +s.total))], [L('عدد الفواتير','Receipts'), list.length]])}
-        <div class="table-wrap" style="max-height:58vh;overflow:auto"><table><thead><tr><th>${L('اليوم','Day')}</th><th>${L('الفواتير','Receipts')}</th><th>${t('total')}</th><th>${L('المكافأة','Bonus')}</th></tr></thead><tbody>
-        ${days.map(d => `<tr class="clickable" data-td="${d.day}"><td><b>${open.has(d.day) ? '▾' : '◂'} ${fmtDate(new Date(d.day + 'T12:00:00'))}</b></td><td class="num">${d.list.length}</td><td class="num"><b>${M2(d.total)}</b></td><td class="num up">${d.pay ? M2(d.pay) : ''}</td></tr>
-          ${open.has(d.day) ? d.list.map(s => `<tr class="clickable tg-r" data-rc="${s.id}"><td style="padding-inline-start:34px" class="muted">${fmt12(new Date(s.created_at).toTimeString().slice(0, 5))}</td><td class="num muted">#${s.bill_no}</td><td class="num">${M2(s.total)}</td><td></td></tr>`).join('') : ''}`).join('')
-          || `<tr><td colspan="4" class="muted">${L('مفيش فواتير باسمه في الشهر ده.','No receipts in his name this month.')}</td></tr>`}</tbody></table></div>
-        ${days.length ? `<p class="muted">${L('دوس على اليوم تشوف فواتيره، ودوس على الفاتورة تشوف أصنافها.','Click a day for its receipts, and a receipt for its items.')}</p>` : ''}`;
-      nav.wire(box);
-      $$('[data-td]', box).forEach(tr => tr.onclick = () => { const d = tr.dataset.td; open.has(d) ? open.delete(d) : open.add(d); draw(); });
-      $$('[data-rc]', box).forEach(tr => tr.onclick = () => showReceipt(list.find(s => s.id === tr.dataset.rc), () => load().catch(fail)));
-    };
-    draw();
-  };
-  const fail = () => box.innerHTML = `<p class="muted">${t('offline')}</p>`;
-  load().catch(fail);
+const tgBack = (txt, id) => `<button class="btn alt sm" id="${id}">${LANG === 'ar' ? '→' : '←'} ${esc(txt)}</button>`;
+/* One waiter: his month as a calendar, a box per day with what he sold and the bonus of that day. */
+function tgWaiter(box, r, c, again){
+  const nav = monthNav(again), today = localDate(), all = ymDays(MON.ym), by = Object.fromEntries(r.days.map(d => [d.day, d]));
+  const gap = (new Date(all[0] + 'T12:00:00').getDay() + 1) % 7;   // the week starts on Saturday
+  const lvl = pay => pay ? Math.min(3, 1 + c.tiers.filter(x => +x.bonus < pay && +x.bonus > 0).length) : 0;
+  box.innerHTML = `<div class="row wrap" style="justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px"><div class="row" style="gap:10px;align-items:center">${tgBack(L('كل الويترز','All waiters'), 'tgB1')}<span class="tg-av">${esc(r.name.trim().charAt(0))}</span><h3 style="margin:0">${esc(r.name)}</h3></div>${nav.html}</div>
+    ${kpiRowM([[L('مكافأة الشهر','Bonus this month'), M2(r.pay), 'main'], [L('إجمالي المبيعات','Total sales'), M2(r.sold)], [L('عدد الفواتير','Receipts'), r.list.length], [L('أيام وصل فيها للتارجت','Days he reached the target'), r.hit]])}
+    <div class="tg-cal"><div class="tg-wd">${Array.from({ length: 7 }, (_, i) => `<span>${new Date(2026, 0, 3 + i).toLocaleDateString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { weekday: 'short' })}</span>`).join('')}</div>
+      <div class="tg-grid">${'<span></span>'.repeat(gap)}${all.map(d => { const x = by[d];
+        return x ? `<button class="tg-d l${lvl(x.pay)} ${d === today ? 'now' : ''}" data-td="${d}"><span class="n">${dayNum(d)}</span><b class="num">${M2(x.total)}</b><small>${x.list.length} ${L('فاتورة','receipts')}</small>${x.pay ? `<em>+${M2(x.pay)}</em>` : ''}</button>` : `<div class="tg-d off ${d === today ? 'now' : ''}"><span class="n">${dayNum(d)}</span></div>`; }).join('')}</div></div>
+    <p class="muted">${r.list.length ? L('دوس على أي يوم تشوف مبيعاته لوحده. الأيام الخضرا وصل فيها للتارجت.','Click a day to see its sales on their own. Green days reached the target.') : L('مفيش فواتير باسمه في الشهر ده.','No receipts in his name this month.')}</p>`;
+  nav.wire(box);
+  $('#tgB1', box).onclick = () => { TGT.who = null; again(); };
+  $$('[data-td]', box).forEach(b => b.onclick = () => { TGT.day = b.dataset.td; again(); });
+}
+/* One day of one waiter: its total, its bonus, and every sale with its items. */
+async function tgDay(box, r, c, again){
+  const d = TGT.day, x = r.days.find(k => k.day === d) || { day: d, list: [], total: 0, pay: 0 }, order = r.days.map(k => k.day).sort(), prev = order.filter(k => k < d).at(-1), next = order.find(k => k > d);
+  const long = new Date(d + 'T12:00:00').toLocaleDateString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  box.innerHTML = `<div class="row wrap" style="justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px"><div class="row" style="gap:10px;align-items:center">${tgBack(L(`أيام ${r.name}`, `${r.name}'s days`), 'tgB2')}<h3 style="margin:0">${esc(r.name)} · ${long}</h3></div>
+      <div class="mon-nav"><button class="btn alt sm" id="tgPv" ${prev ? '' : 'disabled'}>${L('اليوم اللي قبله','Day before')}</button><button class="btn alt sm" id="tgNx" ${next ? '' : 'disabled'}>${L('اليوم اللي بعده','Day after')}</button></div></div>
+    ${kpiRowM([[L('مبيعات اليوم','Sales that day'), M2(x.total), 'main'], [L('مكافأة اليوم','Bonus that day'), M2(x.pay)], [L('عدد الفواتير','Receipts'), x.list.length]])}
+    ${d === localDate() ? `<div class="card" style="padding:10px 14px;margin-bottom:12px">${tgBar(x.total, c)}</div>` : ''}
+    <div class="table-wrap"><table><thead><tr><th>${L('الوقت','Time')}</th><th>${L('الفاتورة','Bill')}</th><th>${L('الأصناف','Items')}</th><th>${L('الدفع','Payment')}</th><th>${t('total')}</th></tr></thead><tbody>
+      ${x.list.map(s => `<tr class="clickable" data-rc="${s.id}"><td class="num">${fmt12(new Date(s.created_at).toTimeString().slice(0, 5))}</td><td class="num">#${s.bill_no}</td><td data-it="${s.id}" style="font-size:13px" class="muted">…</td><td>${s.payment === 'instapay' ? 'InstaPay' : L('كاش','Cash')}</td><td class="num"><b>${M2(s.total)}</b></td></tr>`).join('') || `<tr><td colspan="5" class="muted">${L('مفيش مبيعات باسمه في اليوم ده.','No sales in his name that day.')}</td></tr>`}</tbody>
+      ${x.list.length ? `<tfoot><tr><td colspan="4">${t('total')}</td><td class="num"><b>${M2(x.total)}</b></td></tr></tfoot>` : ''}</table></div>`;
+  $('#tgB2', box).onclick = () => { TGT.day = null; again(); };
+  $('#tgPv', box).onclick = () => { TGT.day = prev; again(); }; $('#tgNx', box).onclick = () => { TGT.day = next; again(); };
+  $$('[data-rc]', box).forEach(tr => tr.onclick = () => showReceipt(x.list.find(s => s.id === tr.dataset.rc), again));
+  if (!x.list.length) return;
+  const items = await fetchAll('sale_items', 'id,sale_id,product_id,name,qty', q => q.in('sale_id', x.list.map(s => s.id)).order('id')).catch(() => []);
+  $$('[data-it]', box).forEach(td => { td.classList.remove('muted'); td.textContent = items.filter(i => i.sale_id === td.dataset.it && i.product_id).map(i => `${i.name}${+i.qty !== 1 ? ` ×${r2(+i.qty)}` : ''}`).join('، '); });
 }
 const kpiRowM = items => `<div class="kpis">${items.map(([k, v, cls = '']) => `<div class="kpi ${cls}"><div class="k">${k}</div><div class="v num">${v}</div></div>`).join('')}</div>`;
 
@@ -384,7 +416,7 @@ async function wkList(box){
       <td dir="ltr">${w.start_time ? `${hhmm(w.start_time)}–${hhmm(w.end_time)}` : '—'}</td><td>${w.day_off != null ? wd[w.day_off] : '—'}</td><td>${esc(w.note || '')}</td>
       <td><button class="btn alt sm" data-e="${w.id}">${t('edit')}</button></td></tr>`).join('') || `<tr><td colspan="6" class="muted">${L('لسه مفيش عمال','No workers yet')}</td></tr>`}</tbody></table>`;
   $('#wkAdd', box).onclick = () => editWorker(null, () => wkList(box));
-  $$('[data-wr]', box).forEach(tr => tr.onclick = e => { if (!e.target.closest('button')) waiterModal(tr.dataset.wr, data.find(w => w.id === tr.dataset.wr).name); });
+  $$('[data-wr]', box).forEach(tr => tr.onclick = e => { if (e.target.closest('button')) return; TGT.who = tr.dataset.wr; TGT.day = null; MON.wTab = 'target'; viewWorkers($('#view')); });
   $$('[data-e]', box).forEach(b => b.onclick = () => editWorker(data.find(w => w.id === b.dataset.e), () => wkList(box)));
 }
 // the till can't read the workers table (salaries are in it), so it gets the waiters' names only, through the settings
