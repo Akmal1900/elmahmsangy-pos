@@ -458,42 +458,103 @@ function wkRules(box){
   draw();
 }
 
+/* Monthly costs: each has how it is paid, the day it is due and when to remind. One click on "Paid" takes the money out of
+   InstaPay (with its fee) or the drawer cash. A cost that repeats comes into every new month by itself. */
+const costDue = c => { const last = ymDays(c.month.slice(0, 7)).length; return `${c.month.slice(0, 8)}${String(Math.min(+c.due_day, last)).padStart(2, '0')}`; };
+const remindOpts = v => [['', L('من غير','No reminder')], ['0', L('في نفس اليوم','On the day')], ['1', L('قبلها بيوم','1 day before')], ['2', L('قبلها بيومين','2 days before')], ...[3, 4, 5, 7, 10].map(n => [String(n), L(`قبلها بـ ${n} أيام`, `${n} days before`)])]
+  .map(([k, n]) => `<option value="${k}" ${String(v ?? '') === k ? 'selected' : ''}>${n}</option>`).join('');
+const feeNote = amount => `${L('رسوم','fee')} ${M2(instaFee(amount))} · ${L('هيتسحب','takes out')} ${M2(+amount + instaFee(amount))}`;
+async function payCost(c, day){
+  const { data, error } = await sb.rpc('pay_monthly_cost', { cid: c.id, d: day || localDate(), st: S.user.id }).then(r => r, x => ({ error: x }));
+  if (error){ toast(error.message, true); return false; }
+  logAct('monthly_cost_paid', { name: c.name, amount: +c.amount, method: c.method, day: day || localDate() });
+  toast(c.method === 'instapay' ? L(`${c.name}: اتسحب ${M2(data.total)} من الإنستاباي`, `${c.name}: ${M2(data.total)} taken from InstaPay`) : L(`${c.name}: اتسحب ${M2(c.amount)} من الكاش`, `${c.name}: ${M2(c.amount)} taken from cash`));
+  billReminders(true); return true;
+}
 async function wkCosts(box, redraw){
   box.innerHTML = '…';
-  const again = redraw || (() => wkCosts(box));
-  const nav = redraw ? { html: '', wire(){} } : monthNav(() => wkCosts(box)), month = MON.ym + '-01';
+  const again = redraw || (() => wkCosts(box)), month = MON.ym + '-01', thisYm = localDate().slice(0, 7);
+  if (MON.ym === thisYm || MON.ym === ymShift(thisYm, 1)) await sb.rpc('roll_monthly_costs', { m: month }).then(r => r, () => {});
   const { data, error } = await sb.from('monthly_costs').select('*').eq('month', month).order('created_at');
   if (error) return box.innerHTML = `<p class="muted">${t('offline')}</p>`;
-  box.innerHTML = `<div class="row" style="justify-content:space-between;align-items:center;margin-bottom:10px">
-      <div><h3 style="margin:0">${L('مصاريف شهرية','Monthly costs')}</h3><div class="muted">${L('إيجار، كهربا، مياه، إنترنت… بتتحسب في الأرباح والخسائر متوزعة على أيام الشهر.','Rent, electricity, water, internet… counted in Profit & loss, spread over the days of the month.')}</div></div>${nav.html}</div>
-    <div class="card"><table><thead><tr><th>${L('البند','Item')}</th><th>${t('amount')}</th><th>${L('ملاحظات','Notes')}</th><th></th></tr></thead><tbody>
-      ${data.map(c => `<tr data-c="${c.id}"><td><input data-f="name" value="${esc(c.name)}"></td><td><input type="number" step="any" data-f="amount" value="${c.amount}" style="width:130px"></td>
-        <td><input data-f="note" value="${esc(c.note || '')}"></td><td><button class="btn alt sm" data-rm="${c.id}">✕</button></td></tr>`).join('')}
+  const methSel = (attr, v) => `<select ${attr}><option value="cash" ${v !== 'instapay' ? 'selected' : ''}>${L('كاش','Cash')}</option><option value="instapay" ${v === 'instapay' ? 'selected' : ''}>InstaPay</option></select>`;
+  const row = c => { const pd = !!c.paid_on, lock = pd ? `disabled title="${L('مدفوعة. رجّعها الأول عشان تغيرها','Paid. Undo it first to change this')}"` : '';
+    return `<tr data-c="${c.id}" class="${pd ? 'mc-paid' : ''}"><td><input data-f="name" value="${esc(c.name)}"></td><td><input type="number" step="any" data-f="amount" value="${c.amount}" style="width:110px" ${lock}></td>
+      <td>${methSel(`data-f="method" ${lock}`, c.method)}</td><td><input type="number" min="1" max="31" data-f="due_day" value="${c.due_day ?? ''}" style="width:70px"></td>
+      <td><select data-f="remind_days">${remindOpts(c.remind_days)}</select></td><td class="ctr"><input type="checkbox" data-f="repeats" ${c.repeats ? 'checked' : ''} style="width:auto;min-height:0"></td>
+      <td>${pd ? `<div class="row" style="gap:6px;align-items:center;flex-wrap:nowrap"><span class="tag green" style="white-space:nowrap">✓ ${L('اتدفعت','Paid')}</span><input type="date" data-pd value="${c.paid_on}" max="${localDate()}" style="width:140px" title="${L('يوم الدفع','Day it was paid')}"><button class="btn alt sm" data-undo>${L('رجّعها','Undo')}</button></div>`
+        : `<button class="btn sm" data-paid>${L('دفعتها','Paid it')}</button>${c.method === 'instapay' && +c.amount ? ` <small class="muted">${feeNote(c.amount)}</small>` : ''}`}</td>
+      <td><input data-f="note" value="${esc(c.note || '')}"></td><td><button class="btn alt sm" data-rm="${c.id}">✕</button></td></tr>`; };
+  box.innerHTML = `<div style="margin-bottom:10px"><h3 style="margin:0">${L('مصاريف شهرية','Monthly costs')}</h3><div class="muted">${L('إيجار، كهربا، مياه، إنترنت… بتتحسب في الأرباح متوزعة على أيام الشهر. لما تدفع، دوس "دفعتها" والمبلغ يتسحب لوحده. ما تسجلهاش في المصروفات كمان.','Rent, electricity, water, internet… counted in the profit, spread over the days of the month. When you pay, press "Paid it" and the money is taken out by itself. Do not enter it in Expenses too.')}</div></div>
+    <div class="card"><div class="table-wrap"><table class="mc"><thead><tr><th>${L('البند','Item')}</th><th>${t('amount')}</th><th>${L('بيتدفع بـ','Paid by')}</th><th>${L('يوم الدفع','Due day')}</th><th>${L('فكّرني','Remind me')}</th><th>${L('كل شهر','Every month')}</th><th>${L('الدفع','Payment')}</th><th>${L('ملاحظات','Notes')}</th><th></th></tr></thead><tbody>
+      ${data.map(row).join('')}
       <tr class="new"><td><input id="mcN" placeholder="${L('مثلاً: إيجار','e.g. Rent')}" list="mcDl"><datalist id="mcDl">${['إيجار', 'كهربا', 'مياه', 'إنترنت', 'زبالة', 'أمن'].map(x => `<option value="${x}">`).join('')}</datalist></td>
-        <td><input id="mcA" type="number" step="any" style="width:130px"></td><td><input id="mcNote"></td><td><button class="btn sm" id="mcAdd">${L('إضافة','Add')}</button></td></tr></tbody>
-      <tfoot><tr><td>${t('total')}</td><td class="num"><b>${M2(sum(data, c => c.amount))}</b></td><td colspan="2"></td></tr></tfoot></table>
+        <td><input id="mcA" type="number" step="any" style="width:110px"></td><td>${methSel('id="mcM"', 'cash')}</td><td><input id="mcD" type="number" min="1" max="31" style="width:70px" placeholder="26"></td><td><select id="mcR">${remindOpts('')}</select></td>
+        <td class="ctr"><input type="checkbox" id="mcE" checked style="width:auto;min-height:0"></td><td><button class="btn sm" id="mcAdd">${L('إضافة','Add')}</button></td><td><input id="mcNote"></td><td></td></tr></tbody>
+      <tfoot><tr><td>${t('total')}</td><td class="num"><b>${M2(sum(data, c => c.amount))}</b></td><td colspan="4"></td><td colspan="3">${data.some(c => !c.paid_on) ? `${L('لسه ما اتدفعش','Not paid yet')} <b class="num">${M2(sum(data.filter(c => !c.paid_on), c => c.amount))}</b>` : ''}</td></tr></tfoot></table></div>
       <button class="btn alt" id="mcCopy" style="margin-top:10px">${L('انسخ مصاريف الشهر اللي فات','Copy last month\'s costs')}</button></div>`;
-  nav.wire(box);
+  const dayOk = v => v === '' || (Number.isInteger(+v) && +v >= 1 && +v <= 31), of = el => data.find(c => c.id === el.closest('tr').dataset.c);
   $$('tr[data-c] [data-f]', box).forEach(inp => inp.onchange = async () => {
-    const id = inp.closest('tr').dataset.c, f = inp.dataset.f;
-    const { error } = await sb.from('monthly_costs').update({ [f]: f === 'amount' ? +inp.value || 0 : inp.value.trim() || null }).eq('id', id);
-    if (error) return toast(error.message, true); toast(t('saved')); if (f === 'amount') again();
+    const c = of(inp), f = inp.dataset.f; if (f === 'due_day' && !dayOk(inp.value)) return toast(L('اليوم من 1 لـ 31','The day is 1 to 31'), true);
+    const v = f === 'amount' ? +inp.value || 0 : f === 'repeats' ? inp.checked : f === 'due_day' || f === 'remind_days' ? (inp.value === '' ? null : +inp.value) : f === 'method' ? inp.value : inp.value.trim() || null;
+    if (f === 'name' && !v) return again();
+    const { error } = await sb.from('monthly_costs').update({ [f]: v }).eq('id', c.id);
+    if (error) return toast(error.message, true); c[f] = v; toast(t('saved')); if (f === 'amount' || f === 'method') again(); billReminders(true);
+    if (f === 'remind_days' && v != null && !c.due_day) toast(L('اكتب يوم الدفع كمان عشان التنبيه يظهر','Enter the due day too, so the reminder can show'), true);
   });
-  $$('[data-rm]', box).forEach(b => b.onclick = async () => { if (!(await confirmBox(L('مسح البند ده؟','Delete this item?'), t('delete')))) return;
-    const { error } = await sb.from('monthly_costs').delete().eq('id', b.dataset.rm); if (error) return toast(error.message, true); again(); });
+  $$('[data-paid]', box).forEach(b => b.onclick = async () => { const c = of(b); if (!(+c.amount > 0)) return toast(L('اكتب المبلغ','Enter the amount'), true); b.disabled = true; if (await payCost(c)) again(); else b.disabled = false; });
+  $$('[data-pd]', box).forEach(i => i.onchange = async () => { if (i.value && await payCost(of(i), i.value)) again(); });
+  const undo = async c => { const { error } = await sb.rpc('unpay_monthly_cost', { cid: c.id }).then(r => r, x => ({ error: x })); if (error){ toast(error.message, true); return false; } logAct('monthly_cost_unpaid', { name: c.name, amount: +c.amount }); return true; };
+  $$('[data-undo]', box).forEach(b => b.onclick = async () => { b.disabled = true; if (await undo(of(b))){ toast(L('رجعت مش مدفوعة، والمبلغ رجع مكانه','Not paid any more; the money is back')); billReminders(true); again(); } else b.disabled = false; });
+  $$('[data-rm]', box).forEach(b => b.onclick = async () => { const c = of(b);
+    if (!(await confirmBox(c.paid_on ? L('مسح البند ده؟ المبلغ المدفوع هيرجع مكانه، ومش هيتكرر الشهور الجاية.','Delete this item? The money paid goes back, and it won\'t repeat in the coming months.') : L('مسح البند ده؟ مش هيتكرر الشهور الجاية.','Delete this item? It won\'t repeat in the coming months.'), t('delete')))) return;
+    if (c.paid_on && !(await undo(c))) return;
+    const { error: e1 } = await sb.from('monthly_costs').update({ repeats: false }).eq('series_id', c.series_id); if (e1) return toast(e1.message, true);
+    const { error } = await sb.from('monthly_costs').delete().eq('id', c.id); if (error) return toast(error.message, true); billReminders(true); again(); });
   $('#mcAdd', box).onclick = async () => {
-    const name = $('#mcN', box).value.trim(), amount = +$('#mcA', box).value;
+    const name = $('#mcN', box).value.trim(), amount = +$('#mcA', box).value, dd = $('#mcD', box).value, rd = $('#mcR', box).value;
     if (!name || !(amount > 0)) return toast(L('اكتب البند والمبلغ','Enter the item and amount'), true);
-    const { error } = await sb.from('monthly_costs').insert({ month, name, amount, note: $('#mcNote', box).value.trim() || null }); if (error) return toast(error.message, true);
-    logAct('monthly_cost', { month, name, amount }); again();
+    if (!dayOk(dd)) return toast(L('اليوم من 1 لـ 31','The day is 1 to 31'), true);
+    if (rd !== '' && dd === '') return toast(L('اكتب يوم الدفع كمان عشان التنبيه يظهر','Enter the due day too, so the reminder can show'), true);
+    const { error } = await sb.from('monthly_costs').insert({ month, name, amount, method: $('#mcM', box).value, due_day: dd === '' ? null : +dd, remind_days: rd === '' ? null : +rd, repeats: $('#mcE', box).checked, note: $('#mcNote', box).value.trim() || null }); if (error) return toast(error.message, true);
+    logAct('monthly_cost', { month, name, amount }); billReminders(true); again();
   };
   $('#mcCopy', box).onclick = async () => {
-    const { data: prev } = await sb.from('monthly_costs').select('name,amount,note').eq('month', ymShift(MON.ym, -1) + '-01');
+    const { data: prev } = await sb.from('monthly_costs').select('name,amount,note,method,due_day,remind_days,repeats,series_id').eq('month', ymShift(MON.ym, -1) + '-01');
     if (!prev?.length) return toast(L('الشهر اللي فات مفيهوش مصاريف','Last month has no costs'), true);
-    const have = new Set(data.map(c => c.name)), add = prev.filter(c => !have.has(c.name)).map(c => ({ ...c, month }));
+    const have = new Set(data.map(c => c.name)), ser = new Set(data.map(c => c.series_id)), add = prev.filter(c => !have.has(c.name) && !ser.has(c.series_id)).map(c => ({ ...c, month }));
     if (!add.length) return toast(L('كلهم موجودين','All already here'));
     const { error } = await sb.from('monthly_costs').insert(add); if (error) return toast(error.message, true); again();
   };
+}
+/* Bottom right of the manager: bills that are due soon, from the days chosen on each one. "Later" hides one until tomorrow. */
+const BILLS = { at: 0, rows: [] };
+async function billReminders(force){
+  if (MODE !== 'manager' || !S.user || !isOwner()) return;
+  if (!force && Date.now() - BILLS.at < 300000) return drawBills();
+  BILLS.at = Date.now();
+  try {
+    const today = localDate(), ym = today.slice(0, 7), m = k => ymShift(ym, k) + '-01', load = async () => { const r = await sb.from('monthly_costs').select('*').gte('month', m(-1)).lte('month', m(1)); if (r.error) throw r.error; return r.data.filter(c => c.month >= m(-1) && c.month <= m(1)); };
+    const left = c => Math.round((new Date(costDue(c) + 'T12:00:00') - new Date(today + 'T12:00:00')) / 864e5), rem = c => c.due_day && c.remind_days != null;
+    if (BILLS.rolled !== ym){ await sb.rpc('roll_monthly_costs', { m: m(0) }); BILLS.rolled = ym; }
+    let rows = await load();
+    // a bill at the start of next month can be due for a reminder already
+    if (rows.some(c => c.month === m(0) && c.repeats && rem(c) && left({ ...c, month: m(1) }) <= c.remind_days && !rows.some(x => x.month === m(1) && x.series_id === c.series_id))){ await sb.rpc('roll_monthly_costs', { m: m(1) }); rows = await load(); }
+    // a bill first written down after its day this month was most likely paid already: it starts reminding from next month
+    const fresh = c => localDate(new Date(c.created_at)) > costDue(c) && !rows.some(x => x.series_id === c.series_id && x.month < c.month);
+    BILLS.rows = rows.filter(c => !c.paid_on && rem(c) && left(c) <= c.remind_days && !fresh(c)).map(c => ({ ...c, left: left(c) })).sort((x, y) => x.left - y.left);
+  } catch { BILLS.at = 0; }
+  drawBills();
+}
+function drawBills(){
+  const el = $('#billBox'); if (!el) return;
+  const today = localDate(), hid = store.get('billLater', {}), show = BILLS.rows.filter(c => hid[c.id] !== today && !(current === 'month' && c.month === MON.ym + '-01'));   // on the Month page its own row is already there
+  const when = c => c.left > 2 ? L(`فاضل ${c.left} ${c.left > 10 ? 'يوم' : 'أيام'} على دفع`, `${c.left} days left to pay`) : c.left === 2 ? L('فاضل يومين على دفع','2 days left to pay') : c.left === 1 ? L('بكرة ميعاد دفع','Due tomorrow:') : c.left === 0 ? L('النهارده ميعاد دفع','Due today:') : L(`فات ميعاد دفع`, `${-c.left} days late:`);
+  el.innerHTML = show.map(c => `<div class="bill ${c.left < 0 ? 'late' : ''}" data-b="${c.id}"><div>${when(c)} <b>${esc(c.name)}</b></div><div class="muted">${M2(c.amount)} · ${c.method === 'instapay' ? 'InstaPay' : L('كاش','Cash')} · ${fmtDate(new Date(costDue(c) + 'T12:00:00'))}</div>
+    <div class="row" style="gap:6px;margin-top:6px"><button class="btn sm" data-bp>${L('دفعتها','Paid it')}</button><button class="btn alt sm" data-bl>${L('فكّرني بكرة','Remind me tomorrow')}</button></div></div>`).join('');
+  el.querySelectorAll('[data-b]').forEach(d => { const c = show.find(x => x.id === d.dataset.b);
+    d.querySelector('[data-bp]').onclick = async e => { e.target.disabled = true; if (await payCost(c)){ if (current === 'month' || current === 'money') VIEWS[current].fn($('#view')); } else e.target.disabled = false; };
+    d.querySelector('[data-bl]').onclick = () => { store.set('billLater', { ...Object.fromEntries(Object.entries(store.get('billLater', {})).filter(([, v]) => v === today)), [c.id]: today }); drawBills(); }; });
 }
 
 /* ---------------- Month page: monthly costs + owners' share + what is left ---------------- */
@@ -504,10 +565,9 @@ function viewMonth(el){
   el.innerHTML = `<div class="row" style="justify-content:flex-end;margin-bottom:10px">${nav.html}</div>
     <div id="moSum" class="card" style="margin-bottom:12px">…</div>
     <div class="month-grid"><div id="moCosts"></div><div id="moDraws"></div></div>`;
-  nav.wire(el);
-  wkCosts($('#moCosts', el), redraw);
+  nav.wire(el); drawBills();
+  wkCosts($('#moCosts', el), redraw).then(() => $('#moSum', el) && monthSummary($('#moSum', el)));
   ownerDraws($('#moDraws', el), redraw);
-  monthSummary($('#moSum', el));
 }
 async function monthSummary(box){
   const [y, m] = MON.ym.split('-').map(Number), from = new Date(y, m - 1, 1), end = new Date(y, m, 1);
@@ -519,7 +579,7 @@ async function monthSummary(box){
   box.innerHTML = `<h3 style="margin-top:0">${L('حساب الشهر','The month')} — ${ymName(MON.ym)}${partial ? ` <span class="tag">${L('لحد النهارده','so far')}</span>` : ''}</h3>
     ${kpiRowM([[L('صافي الربح','Net profit'), M2(pl.net), 'main'], [L('نصيب الملاك','Owners\' share'), M2(draws)], [L('الباقي في المحل','Left in the business'), M2(left)], [L('المبيعات','Sales'), M2(pl.salesV)]])}
     <div class="pl" style="max-width:560px">
-      ${line(L('مجمل الربح','Gross profit'), pl.gross)}${line(L('المصروفات','Expenses'), -pl.exp)}${pl.tips ? line(L('إكراميات','Tips'), -pl.tips) : ''}${line(L('المرتبات','Salaries'), -pl.salaries)}
+      ${line(L('مجمل الربح','Gross profit'), pl.gross)}${line(L('المصروفات','Expenses'), -pl.exp)}${pl.tips ? line(L('إكراميات','Tips'), -pl.tips) : ''}${pl.fees ? line(L('رسوم إنستاباي','InstaPay fees'), -pl.fees) : ''}${line(L('المرتبات','Salaries'), -pl.salaries)}
       ${line(L('مصاريف شهرية','Monthly costs'), -pl.fixed)}${pl.wasteV ? line(L('الهالك','Wastage'), -pl.wasteV) : ''}${pl.inc ? line(L('إيرادات أخرى','Other income'), pl.inc) : ''}${pl.wk ? line(L('حاجات العمال: اللي اتخصم ناقص التكلفة','Workers\' items: taken off salaries, minus cost'), pl.wk) : ''}
       ${pl.dAll ? line(L('فرق الكاشير عن الحقيقي','Till vs actual difference'), pl.dAll) : ''}${line(L('صافي الربح','Net profit'), pl.net, 1)}
       ${line(L('نصيب الملاك','Owners\' share'), -draws)}${line(L('الباقي في المحل','Left in the business'), left, 1)}</div>`;
@@ -585,7 +645,7 @@ async function moneyData(month){
   const [sales, mdays, sp, moves, cashE] = await Promise.all([
     fetchAllRange('sales', 'created_at,total,payment', startTs, endTs),
     sb.from('money_days').select('*').gte('day', from).lte('day', to),
-    sb.from('supplier_payments').select('id,amount,created_at,paid_on,method,supplier_id,note,purchase_id,purchases(status)').eq('method', 'instapay').gte('created_at', new Date(new Date(from + 'T00:00:00').getTime() - 864e5 * 3).toISOString()),
+    sb.from('supplier_payments').select('id,amount,fee,created_at,paid_on,method,supplier_id,note,purchase_id,purchases(status)').eq('method', 'instapay').gte('created_at', new Date(new Date(from + 'T00:00:00').getTime() - 864e5 * 3).toISOString()),
     sb.from('money_moves').select('*').gte('day', from).lte('day', to).order('created_at'),
     fetchAllRange('cash_entries', 'created_at,kind,amount', startTs, endTs),
   ]).catch(e => [null]);
@@ -604,7 +664,7 @@ async function moneyData(month){
     const a = agg[d] || { insta: 0, cash: 0, nInsta: 0, auto: [], manual: [] }, m = md[d] || {};
     const instaIn = m.insta_in != null ? +m.insta_in : a.insta;
     const manIn = sum(a.manual.filter(x => x.method === 'instapay' && x.direction === 'in'), x => x.amount);
-    const out = sum(a.auto, x => x.amount) + sum(a.manual.filter(x => x.method === 'instapay' && x.direction === 'out'), x => x.amount);
+    const out = sum(a.auto, x => +x.amount + (+x.fee || 0)) + sum(a.manual.filter(x => x.method === 'instapay' && x.direction === 'out'), x => +x.amount + (+x.fee || 0));   // what really left the account, fees included
     if (d === days[0]) startBal = d >= openDay ? r2(bal) : null;
     if (d >= openDay) bal += instaIn + manIn - out;
     if (d >= days[0]) rows.push({ d, a, m, instaIn, manIn, out, bal: d >= openDay ? bal : null, cashIn: m.cash_in != null ? +m.cash_in : a.cash });
@@ -687,17 +747,23 @@ async function fetchAllRange(table, select, fromTs, toTs){
 
 function dayPayments(d, a, done){
   const supName = id => S.suppliers.find(s => s.id === id)?.name || '';
+  const feeIn = (x, tb) => `<input type="number" step="any" min="0" data-fee="${x.id}" data-tb="${tb}" value="${+x.fee || 0}" style="width:80px" title="${L('رسوم إنستاباي','InstaPay fee')}">`;
+  const feeTh = `<thead><tr><th></th><th>${t('amount')}</th><th>${L('الرسوم','Fee')}</th><th></th><th></th></tr></thead>`;
   const m = modal(`<h3>${L('حركات الإنستاباي يوم','InstaPay moves on')} ${d}</h3>
     ${a.auto.length ? `<div class="muted" style="margin:6px 0">${L('مدفوع لموردين (من المشتريات)','Paid to suppliers (from Purchases)')}</div>
-      <table><tbody>${a.auto.map(p => `<tr><td>${esc(supName(p.supplier_id))}</td><td class="num">${M2(p.amount)}</td><td class="muted">${p.note === 'Paid on delivery' ? L('مع الاستلام','on delivery') : L('سداد','payment')}</td></tr>`).join('')}</tbody></table>
+      <table>${feeTh}<tbody>${a.auto.map(p => `<tr><td>${esc(supName(p.supplier_id))}</td><td class="num">${M2(p.amount)}</td><td>${feeIn(p, 'supplier_payments')}</td><td class="muted" colspan="2">${p.note === 'Paid on delivery' ? L('مع الاستلام','on delivery') : L('سداد','payment')}</td></tr>`).join('')}</tbody></table>
       <p class="muted" style="font-size:12px">${L('دي بتتغير من المشتريات ← حسابات الموردين.','Change these in Purchases → Supplier balances.')}</p>` : ''}
     <div class="muted" style="margin:10px 0 6px">${L('حركات تانية','Other moves')}</div>
-    <table><tbody>${a.manual.map(x => `<tr data-m="${x.id}"><td><select data-f="direction"><option value="out" ${x.direction === 'out' ? 'selected' : ''}>${L('دفع (خارج)','Paid out')}</option><option value="in" ${x.direction === 'in' ? 'selected' : ''}>${L('داخل','Money in')}</option></select></td>
-      <td><input type="number" step="any" data-f="amount" value="${x.amount}" style="width:110px"></td><td><input data-f="note" value="${esc(x.note || '')}"></td><td><button class="btn alt sm" data-rm="${x.id}">✕</button></td></tr>`).join('')}
+    <table>${feeTh}<tbody>${a.manual.map(x => x.cost_id ? `<tr><td>${esc(x.note || '')}</td><td class="num">${M2(x.amount)}</td><td>${feeIn(x, 'money_moves')}</td><td class="muted" colspan="2">${L('من صفحة الشهر','from the Month page')}</td></tr>` : `<tr data-m="${x.id}"><td><select data-f="direction"><option value="out" ${x.direction === 'out' ? 'selected' : ''}>${L('دفع (خارج)','Paid out')}</option><option value="in" ${x.direction === 'in' ? 'selected' : ''}>${L('داخل','Money in')}</option></select></td>
+      <td><input type="number" step="any" data-f="amount" value="${x.amount}" style="width:110px"></td><td>${x.direction === 'out' ? feeIn(x, 'money_moves') : ''}</td><td><input data-f="note" value="${esc(x.note || '')}"></td><td><button class="btn alt sm" data-rm="${x.id}">✕</button></td></tr>`).join('')}
       <tr><td><select id="mvDir"><option value="out">${L('دفع (خارج)','Paid out')}</option><option value="in">${L('داخل','Money in')}</option></select></td>
-        <td><input id="mvA" type="number" step="any" style="width:110px" placeholder="${t('amount')}"></td><td><input id="mvN" placeholder="${L('لمين / ليه','To whom / why')}"></td><td><button class="btn sm" id="mvAdd">${L('إضافة','Add')}</button></td></tr></tbody></table>
+        <td><input id="mvA" type="number" step="any" style="width:110px" placeholder="${t('amount')}"></td><td class="muted" id="mvF"></td><td><input id="mvN" placeholder="${L('لمين / ليه','To whom / why')}"></td><td><button class="btn sm" id="mvAdd">${L('إضافة','Add')}</button></td></tr></tbody></table>
     <div class="foot"><button class="btn" data-x>${t('close')}</button></div>`);
   const changed = () => done();   // redraw the sheet behind the window
+  const fee = () => { const v = +m.el.querySelector('#mvA').value; m.el.querySelector('#mvF').textContent = v > 0 && m.el.querySelector('#mvDir').value === 'out' ? M2(instaFee(v)) : ''; };
+  m.el.querySelector('#mvA').oninput = fee; m.el.querySelector('#mvDir').onchange = fee;
+  $$('[data-fee]', m.el).forEach(i => i.onchange = async () => { const v = Math.max(0, +i.value || 0), { error } = await sb.from(i.dataset.tb).update({ fee: v }).eq('id', i.dataset.fee); if (error) return toast(error.message, true);
+    a.auto.concat(a.manual).find(x => x.id === i.dataset.fee).fee = v; changed(); toast(t('saved')); });
   m.el.querySelector('[data-x]').onclick = () => m.close();
   m.el.querySelector('#mvAdd').onclick = async () => {
     const amount = +m.el.querySelector('#mvA').value; if (!(amount > 0)) return toast(L('اكتب المبلغ','Enter the amount'), true);
@@ -707,8 +773,8 @@ function dayPayments(d, a, done){
   };
   $$('tr[data-m] [data-f]', m.el).forEach(inp => inp.onchange = async () => {
     const id = inp.closest('tr').dataset.m, f = inp.dataset.f, v = f === 'amount' ? +inp.value || 0 : f === 'note' ? inp.value.trim() || null : inp.value;
-    const { error } = await sb.from('money_moves').update({ [f]: v }).eq('id', id); if (error) return toast(error.message, true);
-    Object.assign(a.manual.find(x => x.id === id), { [f]: v }); changed(); toast(t('saved'));
+    const { data, error } = await sb.from('money_moves').update({ [f]: v }).eq('id', id).select().single(); if (error) return toast(error.message, true);
+    Object.assign(a.manual.find(x => x.id === id), data); changed(); toast(t('saved')); if (f !== 'note'){ m.close(); dayPayments(d, a, done); }   // the fee follows the amount
   });
   $$('[data-rm]', m.el).forEach(b => b.onclick = async () => {
     const { error } = await sb.from('money_moves').delete().eq('id', b.dataset.rm); if (error) return toast(error.message, true);

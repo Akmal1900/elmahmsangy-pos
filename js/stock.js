@@ -314,7 +314,7 @@ function purNew(box){
     const gs = groups();
     gs.forEach((g, gi) => { const t1 = G.querySelector(`[data-gt="${gi}"]`), pi = G.querySelector(`[data-gp="${gi}"]`), rest = G.querySelector(`[data-gr="${gi}"]`);
       if (t1) t1.textContent = money(groupTot(g)); if (pi && !d.paidEdit[g.sup]) pi.value = groupTot(g);
-      if (rest){ const left = r2(groupTot(g) - paidOf(g)); rest.textContent = left > 0 ? L(`يتبقى عليك ${money(left)}`, `${money(left)} left on account`) : ''; } });
+      if (rest){ const left = r2(groupTot(g) - paidOf(g)); rest.textContent = [left > 0 ? L(`يتبقى عليك ${money(left)}`, `${money(left)} left on account`) : '', d.meth?.[g.sup] === 'instapay' && paidOf(g) > 0 ? feeNote(paidOf(g)) : ''].filter(Boolean).join(' · '); } });
     G.querySelectorAll('[data-ltr]').forEach(c => { const r = d.items[+c.dataset.ltr]; if (!r) return; const p = prodById(r.product_id), n = litres(r), u = packName(p, 'piece'); c.textContent = n !== 1 && +r.qty > 0 ? `= ${r3(+r.qty * n)} ${u}${+r.cost ? ` · ${u} ${L('بـ','at')} ${money(r2(+r.cost / n))}` : ''}` : ''; });
     G.querySelectorAll('[data-lt]').forEach(c => { const r = d.items[+c.dataset.lt]; if (r) c.textContent = money(lineTot(r)); });
     box.querySelector('#puTot').textContent = money(r2(gs.reduce((a, g) => a + groupTot(g), 0)));
@@ -475,9 +475,10 @@ async function purDebt(box){
       <label>${L('اليوم','Day')}<input id="spD" type="date" value="${localDate()}" max="${localDate()}"></label>
       <div class="muted" style="font-size:12px;margin:6px 0 3px">${L('اتدفع بـ','Paid by')}</div>
       <div class="seg3" id="spM"><button data-m="cash" class="on">${L('كاش','Cash')}</button><button data-m="instapay">InstaPay</button></div>
-      <label style="margin-top:8px">${L('ملاحظات','Notes')}<input id="spN"></label>
+      <div class="muted" id="spF" style="margin-top:6px"></div><label style="margin-top:8px">${L('ملاحظات','Notes')}<input id="spN"></label>
       <div class="foot"><button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`);
-    $$('#spM button', m.el).forEach(x => x.onclick = () => { meth = x.dataset.m; $$('#spM button', m.el).forEach(y => y.classList.toggle('on', y === x)); });
+    const fee = () => { const v = +$('#spA').value; $('#spF').textContent = meth === 'instapay' && v > 0 ? feeNote(v) : ''; }; $('#spA').oninput = fee;
+    $$('#spM button', m.el).forEach(x => x.onclick = () => { meth = x.dataset.m; $$('#spM button', m.el).forEach(y => y.classList.toggle('on', y === x)); fee(); });
     m.el.querySelector('[data-x]').onclick = () => m.close();
     m.el.querySelector('[data-ok]').onclick = async () => {
       const n = +$('#spA').value, day = $('#spD').value || localDate(); if (!(n > 0)) return toast(L('اكتب المبلغ','Enter the amount'), true);

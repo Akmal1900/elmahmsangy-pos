@@ -79,12 +79,12 @@ function renderShell(name = current){
     ${MODE === 'till' ? `<div id="qkSlot">${quickBar()}</div><div class="status till" id="netPill"></div>`   /* the till keeps the bar for selling: a note appears here only when something is wrong; sign out is in Settings */
       : `<span class="sp"></span><div class="status">${P.clock ? `<b id="clock" class="num" style="color:var(--ink);font-size:13px"></b>` : ''}<b style="color:var(--ink)">${MODE === 'till' ? L('الكاشير','Till') : L('الإدارة','Manager')}</b><span id="netPill"></span><span>${esc(S.user.name)}${S.device ? ' · ' + esc(S.device) : ''}</span></div>
     <button class="tool end" id="lockBtn">${svgIcon('lock')}<span>${t('lock')}</span></button>`}</div>
-    <div id="view" class="view"></div></div>`;
+    <div id="view" class="view"></div>${MODE === 'manager' ? '<div id="billBox"></div>' : ''}</div>`;
   $$('.tool[data-v]').forEach(b => b.onclick = () => go(b.dataset.v));
   $$('[data-quick]').forEach(b => b.onclick = () => { if (!['sell', 'owners'].includes(current)) go('sell'); const p = prodById(b.dataset.quick); if (p){ sound('tap'); pickProduct(p); } });
   if ($('#lockBtn')) $('#lockBtn').onclick = signOutNow;
   $('#syncBtn').onclick = e => syncNow(e.currentTarget);
-  updateNetPill(); tickClock();
+  updateNetPill(); tickClock(); if (MODE === 'manager') billReminders();
   VIEWS[name].fn($('#view'));
 }
 
@@ -107,7 +107,7 @@ async function boot(){
   await startSession(session); updateNetPill(); flush(); autoBackup();
 }
 // Refresh items, prices and offers every 2 minutes so both tills stay the same.
-setInterval(() => { if (S.user && navigator.onLine) refreshData().then(() => { if (current === 'sell' && $('#tiles')){ drawCats(); drawTiles(); } updateNetPill(); }).catch(() => {}); }, 120000);
+setInterval(() => { if (S.user && navigator.onLine) refreshData().then(() => { if (current === 'sell' && $('#tiles')){ drawCats(); drawTiles(); } updateNetPill(); if (MODE === 'manager') billReminders(); }).catch(() => {}); }, 120000);
 
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => P.theme === 'system' && applyPrefs());
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

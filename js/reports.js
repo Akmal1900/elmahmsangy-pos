@@ -388,27 +388,30 @@ async function repDead(from, to, box){
 
 /* ---------- Money reports ---------- */
 // tips given to delivery workers (typed on the delivery): an expense, but not taken out of the drawer
+const feesRange = async (from, to) => { const d1 = localDate(from), d2 = localDate(new Date(to - 1));
+  const [sp, mv] = await Promise.all([fetchAll('supplier_payments', 'fee,paid_on,purchases(status)', q => q.gt('fee', 0).gte('paid_on', d1).lte('paid_on', d2)), fetchAll('money_moves', 'fee,day', q => q.gt('fee', 0).gte('day', d1).lte('day', d2))]);
+  return sum(sp.filter(p => p.purchases?.status !== 'cancelled'), p => p.fee) + sum(mv, m => m.fee); };
 const tipsRange = (from, to) => fetchAll('purchases', 'id,supplier_id,created_at,status,tip', q => q.gt('tip', 0).gte('created_at', from.toISOString()).lt('created_at', to.toISOString())).then(r => r.filter(p => p.status !== 'cancelled' && +p.tip > 0));
 async function plCalc(from, to){
   const d1 = localDate(from), d2 = localDate(new Date(to - 1));
   const [items, cash, waste, pay, fixed] = await Promise.all([itemsRange(from, to), cashRange(from, to), movesRange(from, to, 'waste'),
     typeof payrollRange === 'function' ? payrollRange(d1, d2).catch(() => []) : [], typeof monthlyCostsRange === 'function' ? monthlyCostsRange(d1, d2).catch(() => 0) : 0]);
-  const tips = sum(await tipsRange(from, to), p => p.tip);
+  const tips = sum(await tipsRange(from, to), p => p.tip), fees = r2(await feesRange(from, to));
   const salaries = sum(pay, p => p.earned);
   // what workers took: its price comes off the salary that is counted in full above, and the goods cost what they cost
   const wk = r2(sum(pay, p => p.took - p.tookCost));
   const diffs = await realDiffs(from, to).catch(() => []), dAll = sum(diffs, x => x.dAll);
   const salesV = sum(items, i => i.line_total), cogs = sum(items, i => +i.qty * +i.unit_cost);
-  // a worker's advance (سلفة) leaves the drawer but is part of his salary, which is already counted below
-  const exp = sum(cash.filter(c => c.kind === 'expense' && !c.worker_id), c => c.amount), inc = sum(cash.filter(c => c.kind === 'income'), c => c.amount);
+  // a worker's advance (سلفة) leaves the drawer but is part of his salary, and a paid monthly cost is in the monthly costs: both are already counted below
+  const exp = sum(cash.filter(c => c.kind === 'expense' && !c.worker_id && !c.cost_id), c => c.amount), inc = sum(cash.filter(c => c.kind === 'income'), c => c.amount);
   const wasteV = sum(waste, m => -m.qty_change * (+m.unit_cost || 0));
-  const gross = salesV - cogs, net = gross - exp - tips - wasteV + inc - salaries - fixed + dAll + wk;
-  return { salesV, cogs, gross, exp, tips, salaries, fixed, wasteV, inc, dAll, wk, net };
+  const gross = salesV - cogs, net = gross - exp - tips - fees - wasteV + inc - salaries - fixed + dAll + wk;
+  return { salesV, cogs, gross, exp, tips, fees, salaries, fixed, wasteV, inc, dAll, wk, net };
 }
 async function repPL(from, to, box){
-  const { salesV, cogs, gross, exp, tips, salaries, fixed, wasteV, inc, dAll, wk, net } = await plCalc(from, to);
+  const { salesV, cogs, gross, exp, tips, fees, salaries, fixed, wasteV, inc, dAll, wk, net } = await plCalc(from, to);
   const lines = [[L('صافي المبيعات','Net sales'), salesV], [L('تكلفة البضاعة المباعة','Cost of goods sold'), -cogs], [L('مجمل الربح','Gross profit'), gross, 1],
-    [L('المصروفات','Expenses'), -exp], ...(tips ? [[L('إكراميات','Tips'), -tips]] : []), [L('المرتبات (من العمال)','Salaries (from Workers)'), -salaries], [L('مصاريف شهرية (إيجار…)','Monthly costs (rent…)'), -fixed],
+    [L('المصروفات','Expenses'), -exp], ...(tips ? [[L('إكراميات','Tips'), -tips]] : []), ...(fees ? [[L('رسوم إنستاباي','InstaPay fees'), -fees]] : []), [L('المرتبات (من العمال)','Salaries (from Workers)'), -salaries], [L('مصاريف شهرية (إيجار…)','Monthly costs (rent…)'), -fixed],
     [L('الهالك','Wastage'), -wasteV], [L('إيرادات أخرى','Other income'), inc], ...(wk ? [[L('حاجات العمال: اللي اتخصم ناقص التكلفة','Workers\' items: taken off salaries, minus cost'), wk]] : []), ...(dAll ? [[L('فرق الكاشير عن الحقيقي','Till vs actual difference'), dAll]] : []), [L('صافي الربح','Net profit'), net, 1]];
   box.innerHTML = kpiRow([[L('صافي الربح','Net profit'), M(net), 'main'], [L('مجمل الربح','Gross profit'), M(gross)], [L('نسبة مجمل الربح','Gross margin'), pct(gross, salesV)]])
     + `<div class="card pl">${lines.map(([k, v, b]) => `<div class="tot ${b ? 'big' : ''}"><span>${k}</span><span class="num ${v < 0 ? 'down' : ''}">${M(v)}</span></div>`).join('')}</div>
@@ -433,7 +436,7 @@ async function repExp(from, to, box){
   const [cash, tips, wk] = await Promise.all([cashRange(from, to), tipsRange(from, to), sb.from('workers').select('id,name,active').order('name').then(r => r.data || []).catch(() => [])]);
   workersCache = wk; const wName = id => (wk.find(w => w.id === id) || {}).name || '';
   const last = new Date(to - 1), defDay = localDate() <= localDate(last) && localDate() >= localDate(from) ? localDate() : localDate(last);
-  const part = kind => cash.filter(c => c.kind === kind).map(c => ({ id: c.id, time: timeFmt(c.created_at), reason: c.worker_id ? `${L('سلفة','Advance')}: ${wName(c.worker_id)}${c.reason && !/^سلفة/.test(c.reason) ? ' — ' + c.reason : ''}` : c.reason, amount: +c.amount, who: staffName(c.staff_id) }));
+  const part = kind => cash.filter(c => c.kind === kind).map(c => ({ id: c.cost_id ? '' : c.id, time: timeFmt(c.created_at), reason: c.cost_id ? `${L('مصروف شهري','Monthly cost')}: ${c.reason || ''}` : c.worker_id ? `${L('سلفة','Advance')}: ${wName(c.worker_id)}${c.reason && !/^سلفة/.test(c.reason) ? ' — ' + c.reason : ''}` : c.reason, amount: +c.amount, who: staffName(c.staff_id) }));
   const ex = part('expense').concat(tips.map(p => ({ id: '', time: timeFmt(p.created_at), reason: `${L('إكرامية','Tip')}: ${(S.suppliers.find(s => s.id === p.supplier_id) || {}).name || ''}`, amount: +p.tip, who: '' }))), inc = part('income');
   const byReason = rows => { const o = {}; rows.forEach(c => o[c.reason] = (o[c.reason] || 0) + c.amount); return Object.entries(o).map(([k, v]) => ({ k, v: r2(v) })).sort((a, b) => b.v - a.v); };
   const net = r2(sum(inc, c => c.amount) - sum(ex, c => c.amount));

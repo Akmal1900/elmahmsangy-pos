@@ -400,6 +400,8 @@ document.addEventListener('click', e => {
 });
 /* The list of what the server refused, with the reason, and a button to try again. */
 /* An InstaPay sale is saved at its exact price. The owner can then round it to whole pounds: down (75.63 → 75) or up (→ 76). Never down to zero. */
+/* What InstaPay takes from the sender: 0.1% of the amount, at least 0.50 and at most 20 EGP (same rule as insta_fee in the database). */
+const instaFee = a => +a > 0 ? Math.min(20, Math.max(0.5, r2(+a * 0.001))) : 0;
 const wholeTo = (v, dir) => { const a = Math.abs(r2(v)), n = dir === 'up' ? Math.ceil(a) : dir === 'down' ? Math.floor(a) || a : a; return v < 0 ? -n : n; };
 const roundItem = diff => ({ product_id: null, name: L(...ROUND_NAMES), qty: 1, unit_price: diff, unit_cost: 0, discount: 0, line_total: diff });
 /* Owner switches a saved sale between cash and InstaPay. The total stays as it is; it is returned. */
