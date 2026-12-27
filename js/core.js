@@ -410,13 +410,13 @@ async function switchPayment(id, pay){
   const u = await sb.from('sales').update({ payment: pay }).eq('id', id); if (u.error) throw u.error;
   return +s.total;
 }
-/* Round a saved sale up or down to whole pounds, or put its exact price back (dir empty). Returns the sale's new total. */
+/* Round a saved sale up or down to whole pounds, or put its exact price back (dir empty), or save the amount the customer really sent (dir is a number). Returns the sale's new total. */
 const ROUND_NAMES = ['تقريب إنستاباي', 'InstaPay rounding'], isRoundItem = i => !i.product_id && ROUND_NAMES.includes(i.name);
 async function setRounding(id, dir){
   const [s, it] = await Promise.all([sb.from('sales').select('id,total').eq('id', id).single(), sb.from('sale_items').select('id,product_id,name,line_total').eq('sale_id', id)]);
   if (s.error || it.error) throw s.error || it.error;
   const old = it.data.filter(isRoundItem), exact = r2(s.data.total - old.reduce((a, i) => a + +i.line_total, 0));
-  const total = wholeTo(exact, dir), diff = r2(total - exact);
+  const total = typeof dir === 'number' ? r2(exact < 0 ? -dir : dir) : wholeTo(exact, dir), diff = r2(total - exact);
   if (total === +s.data.total) return total;
   const u = await sb.from('sales').update({ total }).eq('id', id); if (u.error) throw u.error;
   if (old.length){ const d = await sb.from('sale_items').delete().in('id', old.map(i => i.id)); if (d.error) throw d.error; }
@@ -494,7 +494,7 @@ async function signOutNow(){
 
 // Esc closes the top window wherever the cursor is
 document.addEventListener('keydown', e => {
-  if (e.key !== 'Escape') return;
+  if (e.key !== 'Escape' || e.target.closest?.('[data-esc]')) return;   // a box with its own Esc
   const top = [...document.querySelectorAll('.modal-bg')].pop();
   if (top && top._close){ e.preventDefault(); e.stopPropagation(); top._close(); }
 }, true);

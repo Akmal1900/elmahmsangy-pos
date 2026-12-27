@@ -831,12 +831,13 @@ async function instaList(d, a, m, changed){
   data.forEach(x => { x.exact = r2(x.total - sum((x.sale_items || []).filter(isRoundItem), i => i.line_total)); });
   // total, with the exact amount beside it once it is rounded, and the choice: down, exact, up
   const totCell = x => `<b>${M2(x.total)}</b>${+x.total !== x.exact ? ` <small class="muted"><s>${r2(x.exact).toFixed(2)}</s></small>` : ''}`;
-  const rndBtn = x => { const lo = wholeTo(x.exact, 'down'), hi = wholeTo(x.exact, 'up'); if (lo === hi) return '';
+  const rndBtn = x => { const lo = wholeTo(x.exact, 'down'), hi = wholeTo(x.exact, 'up'), ed = `<button class="btn alt sm" data-own title="${L('اكتب المبلغ اللي الزبون حوّله','Enter the amount the customer sent')}">✎ ${L('تعديل','Edit')}</button>`;
+    if (lo === hi) return `<div class="row rnd-c">${ed}${+x.total !== x.exact ? `<button class="btn alt sm" data-rnd="" title="${L('رجّع السعر الأصلي','Back to the exact price')}">↺ ${M2(x.exact)}</button>` : ''}</div>`;
     const b = (dir, v, txt, tip) => `<button data-rnd="${dir}" class="${+x.total === v ? 'on' : ''}" title="${tip}">${txt}</button>`;
-    return `<div class="seg3 rnd" dir="ltr">${lo !== x.exact ? b('down', lo, `↓ ${lo}`, L('قرّب لتحت','Round down')) : ''}${b('', x.exact, r2(x.exact).toFixed(2), L('السعر الأصلي','Exact price'))}${b('up', hi, `↑ ${hi}`, L('قرّب لفوق','Round up'))}</div>`; };
+    return `<div class="row rnd-c"><div class="seg3 rnd" dir="ltr">${lo !== x.exact ? b('down', lo, `↓ ${lo}`, L('قرّب لتحت','Round down')) : ''}${b('', x.exact, r2(x.exact).toFixed(2), L('السعر الأصلي','Exact price'))}${b('up', hi, `↑ ${hi}`, L('قرّب لفوق','Round up'))}</div>${ed}</div>`; };
   const tot = sum(data, x => x.total), manual = (a?.manual || []).filter(x => x.method === 'instapay' && x.direction === 'in');
   body.innerHTML = !data.length && !manual.length ? `<p class="muted">${L('مفيش تحويلات إنستاباي من الكاشير اليوم ده.','No InstaPay sales from the till that day.')}</p>` : `
-    <div class="table-wrap" style="max-height:60vh"><table><thead><tr><th>#</th><th>${L('الوقت','Time')}</th><th>${L('الفاتورة','Bill')}</th><th>${L('الأصناف','Items')}</th><th>${L('الكاشير','Cashier')}</th><th>${t('total')}</th><th>${L('التقريب','Rounding')}</th><th></th></tr></thead><tbody>
+    <div class="table-wrap" style="max-height:60vh"><table><thead><tr><th>#</th><th>${L('الوقت','Time')}</th><th>${L('الفاتورة','Bill')}</th><th>${L('الأصناف','Items')}</th><th>${L('الكاشير','Cashier')}</th><th>${t('total')}</th><th>${L('التقريب والتعديل','Round or edit')}</th><th></th></tr></thead><tbody>
     ${data.map((x, i) => `<tr data-sale="${x.id}" data-amt="${+x.total}"><td class="muted">${i + 1}</td><td class="num">${fmt12(new Date(x.created_at).toTimeString().slice(0, 5))}</td><td class="num">${x.bill_no ?? ''} ${kindTxt[x.kind] ? `<small class="down">${kindTxt[x.kind]}</small>` : ''}</td>
       <td style="font-size:13px">${(x.sale_items || []).filter(it => it.name && !isRoundItem(it)).map(it => `${esc(it.name)}${+it.qty !== 1 ? ` ×${r2(+it.qty)}` : ''}`).join('، ')}</td><td>${esc(staffName(x.staff_id))}</td><td class="num" data-tot>${totCell(x)}</td><td data-rc>${rndBtn(x)}</td><td><button class="btn alt sm" data-tocash="${x.id}">${L('حوّلها كاش','Make it cash')}</button></td></tr>`).join('')}
     ${manual.map(x => `<tr><td></td><td></td><td class="muted">${L('يدوي','Manual')}</td><td>${esc(x.note || '')}</td><td></td><td class="num"><b>${M2(x.amount)}</b></td><td></td><td></td></tr>`).join('')}
@@ -850,11 +851,22 @@ async function instaList(d, a, m, changed){
     try { for (const x of list){ x.total = await setRounding(x.id, dir); n++; const tr = trOf(x); tr.dataset.amt = x.total; tr.querySelector('[data-tot]').innerHTML = totCell(x); tr.querySelector('[data-rc]').innerHTML = rndBtn(x); } }
     catch (e) { toast(e.message, true); }
     instaSums(); allOff();
-    if (n){ logAct('sale_round', { day: d, on: dir || 'exact', bills: list.slice(0, n).map(x => x.bill_no) }); toast(dir === 'up' ? L('اتقرّب لفوق','Rounded up') : dir === 'down' ? L('اتقرّب لتحت','Rounded down') : L('رجع السعر الأصلي','Exact price is back')); changed?.(); }
+    if (n){ logAct('sale_round', { day: d, on: dir === '' ? 'exact' : dir, bills: list.slice(0, n).map(x => x.bill_no) }); toast(typeof dir === 'number' ? L('اتسجل المبلغ اللي اتحوّل','Saved what the customer sent') : dir === 'up' ? L('اتقرّب لفوق','Rounded up') : dir === 'down' ? L('اتقرّب لتحت','Rounded down') : L('رجع السعر الأصلي','Exact price is back')); changed?.(); }
   };
   allOff();
   all.forEach(b => b.onclick = () => apply(canRound(), b.dataset.all));
-  body.addEventListener('click', e => { const b = e.target.closest('[data-rnd]'); if (!b || b.classList.contains('on')) return; const id = b.closest('tr').dataset.sale; b.parentElement.querySelectorAll('button').forEach(k => k.disabled = true); apply([data.find(x => x.id === id)], b.dataset.rnd); });
+  // the customer sent a different amount (60 for a bill of 59): type it, Enter saves, Esc leaves it
+  const editAmount = x => { const cell = trOf(x).querySelector('[data-rc]'), back = () => { cell.innerHTML = rndBtn(x); };
+    cell.innerHTML = `<div class="row rnd-c" data-esc><input type="number" step="any" min="0" value="${Math.abs(+x.total)}" style="width:95px;text-align:center"><button class="btn sm" data-sv>${t('save')}</button><button class="btn alt sm" data-no title="${t('cancel')}">✕</button></div>`;
+    const i = cell.querySelector('input'); i.focus(); i.select(); let busy = false;
+    const save = async () => { const v = r2(+i.value); if (busy) return; if (!(v > 0)) return toast(L('اكتب المبلغ','Enter the amount'), true); if (v === Math.abs(+x.total)) return back(); busy = true;
+      const off = r2(v - Math.abs(x.exact));
+      if (Math.abs(off) > 20 && !(await confirmBox(L(`الفاتورة بـ ${M2(Math.abs(x.exact))} وإنت كاتب ${M2(v)}. متأكد؟`, `The bill is ${M2(Math.abs(x.exact))} and you typed ${M2(v)}. Are you sure?`), t('save')))){ busy = false; return; }
+      cell.querySelectorAll('button').forEach(k => k.disabled = true); await apply([x], v); if (cell.querySelector('[data-sv]')) back(); };
+    cell.querySelector('[data-sv]').onclick = save; cell.querySelector('[data-no]').onclick = back;
+    i.onkeydown = e => { if (e.key === 'Enter'){ e.preventDefault(); save(); } else if (e.key === 'Escape'){ e.stopPropagation(); back(); } }; };
+  body.addEventListener('click', e => { const o = e.target.closest('[data-own]'); if (o) return editAmount(data.find(x => x.id === o.closest('tr').dataset.sale));
+    const b = e.target.closest('[data-rnd]'); if (!b || b.classList.contains('on')) return; const id = b.closest('tr').dataset.sale; b.parentElement.querySelectorAll('button').forEach(k => k.disabled = true); apply([data.find(x => x.id === id)], b.dataset.rnd); });
 }
 /* the count and the total under the list, without the sales that were moved to cash */
 function instaSums(){
