@@ -482,3 +482,8 @@ button.tg-d{cursor:pointer}button.tg-d:hover{border-color:var(--blue)}.tg-d.off{
 .tg-d.l1{background:color-mix(in srgb,var(--green) 12%,var(--card));border-color:color-mix(in srgb,var(--green) 40%,var(--card))}.tg-d.l2,.tg-d.l3{background:color-mix(in srgb,var(--green) 28%,var(--card));border-color:var(--green)}
 @media(max-width:700px){.tg-wd,.tg-grid{gap:4px}.tg-d{min-height:70px;padding:4px 5px}.tg-d b{font-size:12px}.tg-d small{display:none}.tg-d em{font-size:10px;padding:0 4px;inset-inline-end:3px}}
 .seg3.rnd{width:max-content;flex:none}.rnd-c{gap:6px;flex-wrap:nowrap;align-items:center}.rnd-c .btn{white-space:nowrap}
+.th-s{border:0;background:none;font:inherit;font-weight:700;color:inherit;padding:4px 0;cursor:pointer;white-space:nowrap}.th-s i{font-style:normal;opacity:.45;font-size:11px}.th-s.on{color:var(--blue)}.th-s.on i{opacity:1}
+.th-f{width:auto;max-width:190px;min-height:0;padding:4px 6px;font:inherit;font-weight:700;background:transparent;border:1px solid var(--line3);border-radius:4px;color:inherit}.th-f option{background:var(--card);color:var(--ink);font-weight:400}.th-f.on{border-color:var(--blue);color:var(--blue)}
+.sd-bar:not(:empty){display:flex;gap:6px;align-items:center;margin:10px 0}
+.modal:has(#ilBody){width:min(1150px,100%)}#ilBody td:last-child .btn{white-space:nowrap}
+.rnd-c .seg3.rnd{border:2px solid var(--blue);border-radius:8px}.rnd-c .seg3.rnd button{padding:9px 14px;font-size:15px;font-weight:700}.rnd-c .seg3.rnd button+button{border-left:1px solid var(--line3)}
