@@ -688,7 +688,7 @@ async function moneyData(month){
   // the cash column is the drawer: cash sales + other income − expenses (salary advances included)
   cashE.forEach(c => { const x = D(dayOf(c.created_at)); if (c.kind === 'income') x.cash += +c.amount; else if (c.kind === 'expense') x.cash -= +c.amount; });
   sp.data.filter(p => p.purchases?.status !== 'cancelled').forEach(p => D(p.paid_on || dayOf(p.created_at)).auto.push(p));
-  moves.data.forEach(m => D(m.day).manual.push(m));
+  moves.data.filter(m => m.method === 'instapay').forEach(m => D(m.day).manual.push(m));   // other cash moves are in the cash window
   const md = Object.fromEntries(mdays.data.map(r => [r.day, r]));
   // running balance from the opening day
   let bal = anc.amt, startBal = null; const rows = [];
@@ -704,11 +704,48 @@ async function moneyData(month){
   return { days, ym, ops, agg, md, rows, startBal, bal };
 }
 /* What we have right now: the InstaPay balance, and drawer cash of days not ticked as collected (this month and last). */
+/* All the cash we have: what the days brought (after their expenses), minus suppliers paid in cash and other cash out.
+   hand = only what was already collected from the store; all = with the days not collected yet. */
+async function cashNow(){
+  const { data: x, error } = await sb.rpc('cash_position'); if (error) throw error;
+  const open = +moneyCfg().cashOpen || 0, hand = r2(open + +x.collected - x.suppliers - x.tips - x.advances + +x.moves);
+  return { ...x, open, hand, waiting: r2(x.waiting), all: r2(hand + +x.waiting) };
+}
 async function moneyNow(){
-  const today = localDate(), ym = today.slice(0, 7), prev = localDate(new Date(+ym.slice(0, 4), +ym.slice(5) - 2, 1)).slice(0, 7), d0 = await firstSaleDay();
-  const now = await moneyData(ym), before = d0.slice(0, 7) <= prev ? (await moneyData(prev)).rows : [];
-  const open = before.concat(now.rows).filter(r => r.d >= d0 && r.d <= today && !r.m.collected && r.cashIn);
-  return { insta: r2(now.rows.filter(r => r.d <= today).at(-1)?.bal ?? now.bal), cash: r2(sum(open, r => r.cashIn)), days: open.length };
+  const today = localDate(), [now, cash] = await Promise.all([moneyData(today.slice(0, 7)), cashNow()]);
+  return { insta: r2(now.rows.filter(r => r.d <= today).at(-1)?.bal ?? now.bal), cash };
+}
+/* How the cash number is made up, other cash in or out, and "I counted it": type what is really in hand and the number starts from there. */
+async function cashWindow(done){
+  const m = modal(`<h3>${L('الكاش معانا دلوقتي','Cash we have now')}</h3><div id="cwB">…</div><div class="foot"><button class="btn alt" data-sheet>${L('افتح الشيت','Open the sheet')}</button><button class="btn" data-x>${t('close')}</button></div>`), box = m.el.querySelector('#cwB');
+  m.el.querySelector('[data-x]').onclick = () => m.close();
+  m.el.querySelector('[data-sheet]').onclick = () => { m.close(); MON.ym = localDate().slice(0, 7); go('money'); };
+  const draw = async () => {
+    let x, mv; try { x = await cashNow(); const r = await sb.from('money_moves').select('*').eq('method', 'cash').order('day', { ascending: false }).limit(300); if (r.error) throw r.error; mv = r.data.filter(k => k.method === 'cash' && !k.cost_id && k.day >= x.from); }
+    catch (e) { return box.innerHTML = `<p class="muted">${esc(e.message || t('offline'))}</p>`; }
+    if (!box.isConnected) return;
+    const line = (n, v, note = '') => `<div class="tot"><span>${n}${note ? ` <small class="muted">${note}</small>` : ''}</span><span class="num ${v < 0 ? 'down' : ''}">${M2(v)}</span></div>`;
+    box.innerHTML = `${x.open ? line(L('تعديل من عدّ الكاش','Correction from counting'), x.open) : ''}
+      ${line(L('إيراد الأيام اللي استلمتها','Days collected'), r2(x.collected), L(`من ${fmtDate(new Date(x.from + 'T12:00:00'))}، بعد مصاريف كل يوم`, `from ${fmtDate(new Date(x.from + 'T12:00:00'))}, after each day's expenses`))}
+      ${line(L('مدفوع كاش للموردين','Suppliers paid in cash'), -x.suppliers)}${+x.tips ? line(L('إكراميات','Tips'), -x.tips) : ''}${+x.advances ? line(L('سلف من صفحة الحضور','Advances from Attendance'), -x.advances) : ''}${+x.moves ? line(L('حركات كاش تانية','Other cash in and out'), +x.moves) : ''}
+      <div class="tot big"><span>${L('في إيدي','In hand')}</span><span class="num">${M2(x.hand)}</span></div>
+      ${line(L('أيام لسه ما استلمتهاش','Days not collected') + `: ${x.days.length}`, x.waiting, x.days.map(d => `${dayNum(d.d)}/${+d.d.slice(5, 7)}`).slice(0, 8).join('، '))}
+      <div class="tot big"><span>${L('الكل','Everything')}</span><span class="num">${M2(x.all)}</span></div>
+      <div class="cw-box"><b>${L('عدّيت الكاش اللي في إيدي','I counted the cash in hand')}</b><div class="muted" style="font-size:13px">${L('اكتب اللي معاك فعلًا، من غير كاش الأيام اللي لسه في المحل. الرقم هيبدأ من عنده ويكمّل.','Type what you really have, without the days still in the store. The number starts from there and carries on.')}</div>
+        <div class="row" style="gap:8px;margin-top:6px"><input id="cwR" type="number" step="any" placeholder="${x.hand}" style="width:150px;text-align:center"><button class="btn" id="cwOk">${t('save')}</button></div></div>
+      <div class="cw-box"><b>${L('حركة كاش تانية','Other cash in or out')}</b><div class="muted" style="font-size:13px">${L('زي مرتبات أو نصيب مالك أو سحب للبيت. مش بتتحسب في المصاريف ولا الأرباح.','Such as salaries, an owner\'s share or money taken home. It does not count in expenses or profit.')}</div>
+        <div class="row wrap" style="gap:8px;margin-top:6px"><select id="cwD" style="width:110px"><option value="out">${L('خرج','Out')}</option><option value="in">${L('دخل','In')}</option></select><input id="cwA" type="number" step="any" min="0" placeholder="${t('amount')}" style="width:110px"><input id="cwN" placeholder="${L('لمين / ليه','Who / why')}" style="flex:1;min-width:130px"><input id="cwY" type="date" value="${localDate()}" min="${x.from}" max="${localDate()}" style="width:150px"><button class="btn" id="cwAdd">${L('إضافة','Add')}</button></div>
+        ${mv.length ? `<table style="margin-top:8px"><tbody>${mv.map(k => `<tr><td class="muted">${k.day}</td><td>${esc(k.note || '')}</td><td class="num ${k.direction === 'in' ? 'up' : 'down'}">${M2(k.direction === 'in' ? k.amount : -k.amount)}</td><td><button class="btn alt sm" data-rm="${k.id}">✕</button></td></tr>`).join('')}</tbody></table>` : ''}</div>`;
+    const again = () => { done?.(); draw(); };
+    box.querySelector('#cwOk').onclick = async () => { const i = box.querySelector('#cwR'), v = +i.value; if (i.value === '' || isNaN(v)) return toast(L('اكتب المبلغ','Enter the amount'), true);
+      const now = await cashNow().catch(() => null); if (!now) return toast(t('offline'), true);
+      const cashOpen = r2(now.open + v - now.hand), value = { ...moneyCfg(), cashOpen }, { error } = await sb.from('settings').upsert({ key: 'money', value }); if (error) return toast(error.message, true);
+      S.settings.money = value; dropOldReloads(); logAct('cash_counted', { real: v, system: now.hand }); toast(L(`اتظبط: في إيدك ${M2(v)}`, `Set: ${M2(v)} in hand`)); again(); };
+    box.querySelector('#cwAdd').onclick = async () => { const amount = +box.querySelector('#cwA').value, note = box.querySelector('#cwN').value.trim(); if (!(amount > 0) || !note) return toast(L('اكتب المبلغ والسبب','Enter the amount and why'), true);
+      const row = { day: box.querySelector('#cwY').value || localDate(), method: 'cash', direction: box.querySelector('#cwD').value, amount, note }, { error } = await sb.from('money_moves').insert(row); if (error) return toast(error.message, true); logAct('cash_move', row); toast(t('saved')); again(); };
+    box.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => { if (!(await confirmBox(L('مسح الحركة دي؟','Delete this entry?'), t('delete')))) return; const { error } = await sb.from('money_moves').delete().eq('id', b.dataset.rm); if (error) return toast(error.message, true); again(); });
+  };
+  draw();
 }
 async function moneySheet(box, quiet){
   if (!quiet) box.innerHTML = '…';   // quiet = redraw in place after an edit (no flash, keep scroll and cursor)

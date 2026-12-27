@@ -112,13 +112,19 @@ function viewReports(el){
   todayStrip($('#todayStrip'));
 }
 
-// bottom right: how much cash and InstaPay we have right now
+// bottom right: how much cash and InstaPay we have right now; click the cash to see how it is made up
 async function nowBoxes(box){
   try {
-    const x = await moneyNow(); if (!box.isConnected) return;
-    box.innerHTML = `<button class="now-box"><span>${L('الكاش معانا دلوقتي','Cash we have now')}</span><b class="num">${money(x.cash)}</b><small>${x.days ? `${L('أيام لسه ما استلمتهاش','Days not collected')}: ${x.days}` : L('استلمت كله','All collected')}</small></button>
-      <button class="now-box"><span>${L('الإنستاباي معانا دلوقتي','InstaPay we have now')}</span><b class="num">${money(x.insta)}</b><small>${L('الرصيد','balance')}</small></button>`;
-    box.querySelectorAll('button').forEach(b => b.onclick = () => { MON.ym = localDate().slice(0, 7); go('money'); });
+    const x = await moneyNow(); if (!box.isConnected) return; const c = x.cash;
+    const draw = () => { const all = store.get('cashAll', true);
+      box.innerHTML = `<div class="now-box"><button class="now-main" data-cash><span>${L('الكاش معانا دلوقتي','Cash we have now')}</span><b class="num ${(all ? c.all : c.hand) < 0 ? 'down' : ''}">${money(all ? c.all : c.hand)}</b></button>
+        <div class="seg3">${[[1, L('مع اللي ما استلمتوش','With not collected')], [0, L('اللي استلمته بس','Collected only')]].map(([k, n]) => `<button data-ca="${k}" class="${!!k === all ? 'on' : ''}">${n}</button>`).join('')}</div>
+        <small>${L('أيام لسه ما استلمتهاش','Days not collected')}: ${c.days.length}${c.days.length ? ` · ${money(c.waiting)}` : ''}</small></div>
+      <button class="now-box" data-insta><span>${L('الإنستاباي معانا دلوقتي','InstaPay we have now')}</span><b class="num">${money(x.insta)}</b><small>${L('الرصيد','balance')}</small></button>`;
+      box.querySelectorAll('[data-ca]').forEach(b => b.onclick = () => { store.set('cashAll', b.dataset.ca === '1'); draw(); });
+      box.querySelector('[data-cash]').onclick = () => cashWindow(() => nowBoxes(box));
+      box.querySelector('[data-insta]').onclick = () => { MON.ym = localDate().slice(0, 7); go('money'); }; };
+    draw();
   } catch { box.innerHTML = ''; }
 }
 async function todayStrip(box){
