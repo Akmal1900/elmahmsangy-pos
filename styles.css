@@ -481,3 +481,4 @@ body:has(.now-boxes) #billBox{bottom:104px}
 button.tg-d{cursor:pointer}button.tg-d:hover{border-color:var(--blue)}.tg-d.off{opacity:.45}.tg-d.now{box-shadow:0 0 0 2px var(--blue)}.tg-d em{position:absolute;top:6px;inset-inline-end:8px;font-style:normal;font-weight:700;font-size:12px;color:#fff;background:var(--green);border-radius:10px;padding:1px 7px}
 .tg-d.l1{background:color-mix(in srgb,var(--green) 12%,var(--card));border-color:color-mix(in srgb,var(--green) 40%,var(--card))}.tg-d.l2,.tg-d.l3{background:color-mix(in srgb,var(--green) 28%,var(--card));border-color:var(--green)}
 @media(max-width:700px){.tg-wd,.tg-grid{gap:4px}.tg-d{min-height:70px;padding:4px 5px}.tg-d b{font-size:12px}.tg-d small{display:none}.tg-d em{font-size:10px;padding:0 4px;inset-inline-end:3px}}
+.seg3.rnd{width:max-content;flex:none}.rnd-c{gap:6px;flex-wrap:nowrap;align-items:center}.rnd-c .btn{white-space:nowrap}
