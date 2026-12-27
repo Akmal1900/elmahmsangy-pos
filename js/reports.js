@@ -516,7 +516,7 @@ async function repWaste(from, to, box){
 }
 
 /* ---------- Sales: every receipt, and every shift with its cash count (manager web) ---------- */
-const salesTab = { tab: 'receipts', day: localDate(), kind: 'all' };
+const salesTab = { tab: 'receipts', day: localDate(), kind: 'all', pay: 'all', who: 'all', sort: 'time', dir: -1 };
 function viewSales(el){
   el.className = 'view';
   const tabs = [['receipts', L('الفواتير','Receipts')], ['shifts', L('الورديات','Shifts')]];
@@ -527,31 +527,47 @@ function viewSales(el){
 const staffName = id => S.staff.find(s => s.id === id)?.name || '';
 const kindTag = k => k === 'sale' ? `<span class="tag green">${L('بيع','Sale')}</span>` : k === 'return' ? `<span class="tag red">${L('مرتجع','Return')}</span>` : `<span class="tag orange">${L('استبدال','Exchange')}</span>`;
 
+/* The day's receipts. Click #, time, discount or total to sort (again to turn it round); type, cashier and payment are lists to pick from, right in the header. */
 async function salesReceipts(box){
   box.innerHTML = `<div class="row" style="margin-bottom:12px"><label>${L('اليوم','Day')}<input type="date" id="sdDay" value="${salesTab.day}"></label>
-    <label>${L('النوع','Type')}<select id="sdKind"><option value="all">${t('all')}</option><option value="sale">${L('بيع','Sale')}</option><option value="return">${L('مرتجع','Return')}</option><option value="exchange">${L('استبدال','Exchange')}</option></select></label>
     <button class="btn alt" id="sdCsv" style="align-self:end">${L('مبيعات اليوم بالصنف (CSV)','Day by item (CSV)')}</button></div>
-    <div id="sdSum"></div><div id="sdList" class="scroll">…</div>`;
-  $('#sdKind').value = salesTab.kind;
-  const load = async () => {
-    salesTab.day = $('#sdDay').value; salesTab.kind = $('#sdKind').value;
-    const from = startOfDay(new Date(salesTab.day)), to = addDays(from, 1);
-    daySummary($('#sdSum'), salesTab.day);
-    const rows = await fetchAll('sales', 'id,bill_no,created_at,kind,payment,total,discount,staff_id,device,customer_id,waiter_name', q => {
-      q = q.gte('created_at', from.toISOString()).lt('created_at', to.toISOString()).order('created_at', { ascending: false });
-      return salesTab.kind === 'all' ? q : q.eq('kind', salesTab.kind);
-    });
-    $('#sdList').innerHTML = rows.length ? `<table><thead><tr><th>#</th><th>${L('الوقت','Time')}</th><th>${L('النوع','Type')}</th><th>${L('الكاشير','Cashier')}</th><th>${L('الجهاز','Till')}</th><th>${L('الدفع','Payment')}</th><th>${t('discount')}</th><th>${t('total')}</th><th></th></tr></thead><tbody>
-      ${rows.map(s => `<tr class="click" data-s="${s.id}"><td class="num">${s.bill_no}</td><td>${fmtTime(s.created_at)}</td>
+    <div id="sdSum"></div><div id="sdBar" class="sd-bar"></div><div id="sdList" class="scroll">…</div>`;
+  let rows = [];
+  const T = salesTab, val = { no: s => +s.bill_no, time: s => +new Date(s.created_at), disc: s => +s.discount || 0, total: s => +s.total };
+  // a sale a waiter made is under his name; the rest are under the cashier who was signed in
+  const whoOf = s => s.waiter_name ? 'w:' + s.waiter_name : 's:' + s.staff_id, whoTxt = k => k.slice(0, 2) === 'w:' ? k.slice(2) : staffName(k.slice(2)) || '—';
+  const draw = () => {
+    const list = rows.filter(s => (T.kind === 'all' || s.kind === T.kind) && (T.pay === 'all' || (s.payment === 'instapay') === (T.pay === 'instapay')) && (T.who === 'all' || whoOf(s) === T.who))
+      .sort((x, y) => (val[T.sort](x) - val[T.sort](y)) * T.dir || y.bill_no - x.bill_no);
+    const on = T.kind !== 'all' || T.pay !== 'all' || T.who !== 'all';
+    const whos = [...new Set(rows.map(whoOf).concat(T.who === 'all' ? [] : [T.who]))].sort((x, y) => (x[0] === y[0] ? whoTxt(x).localeCompare(whoTxt(y)) : x[0] === 's' ? -1 : 1));
+    const sort = (k, n) => `<th><button class="th-s ${T.sort === k ? 'on' : ''}" data-so="${k}">${n} <i>${T.sort === k ? (T.dir > 0 ? '▲' : '▼') : '↕'}</i></button></th>`;
+    const pick = (k, n, opts) => `<th><select class="th-f ${T[k] !== 'all' ? 'on' : ''}" data-fi="${k}" title="${n}"><option value="all">${n}: ${t('all')}</option>${opts.map(([v, x]) => `<option value="${esc(v)}" ${T[k] === v ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></th>`;
+    $('#sdBar', box).innerHTML = on ? `<b>${list.length}</b> ${L('فاتورة','receipts')} · <b class="num">${money(r2(sum(list, s => s.total)))}</b> <button class="btn alt sm" id="sdAll">✕ ${L('اعرض الكل','Show all')}</button>` : '';
+    $('#sdList', box).innerHTML = rows.length ? `<table class="sd"><thead><tr>${sort('no', '#')}${sort('time', L('الوقت','Time'))}
+        ${pick('kind', L('النوع','Type'), [['sale', L('بيع','Sale')], ['return', L('مرتجع','Return')], ['exchange', L('استبدال','Exchange')]])}
+        ${pick('who', L('الكاشير','Cashier'), whos.map(k => [k, whoTxt(k)]))}<th>${L('الجهاز','Till')}</th>
+        ${pick('pay', L('الدفع','Payment'), [['cash', t('cash')], ['instapay', t('instapay')]])}${sort('disc', t('discount'))}${sort('total', t('total'))}<th></th></tr></thead><tbody>
+      ${list.map(s => `<tr class="click" data-s="${s.id}"><td class="num">${s.bill_no}</td><td>${fmtTime(s.created_at)}</td>
         <td>${kindTag(s.kind)}</td><td>${esc(staffName(s.staff_id))}${s.waiter_name ? ` <span class="tag blue">${esc(s.waiter_name)}</span>` : ''}</td><td>${esc(s.device || '')}</td><td>${s.payment === 'instapay' ? t('instapay') : t('cash')}</td>
         <td class="num">${+s.discount ? money(s.discount) : ''}</td><td class="num ${+s.total < 0 ? 'down' : ''}"><b>${money(s.total)}</b></td>
-        <td>${isOwner() ? `<button class="btn alt sm" data-sdel="${s.id}" title="${L('مسح الفاتورة','Delete receipt')}">✕</button>` : ''}</td></tr>`).join('')}</tbody></table>`
+        <td>${isOwner() ? `<button class="btn alt sm" data-sdel="${s.id}" title="${L('مسح الفاتورة','Delete receipt')}">✕</button>` : ''}</td></tr>`).join('') || `<tr><td colspan="9" class="muted">${L('مفيش فواتير بالاختيار ده.','No receipts match this choice.')}</td></tr>`}</tbody></table>`
       : `<p class="muted">${L('مفيش فواتير في اليوم ده.','No receipts that day.')}</p>`;
+    $$('[data-so]', box).forEach(h => h.onclick = () => { const k = h.dataset.so; if (T.sort === k) T.dir = -T.dir; else { T.sort = k; T.dir = k === 'time' || k === 'no' ? 1 : -1; } draw(); });   // time: first to last; money: biggest first
+    $$('[data-fi]', box).forEach(f => f.onchange = () => { T[f.dataset.fi] = f.value; draw(); });
+    const all = $('#sdAll', box); if (all) all.onclick = () => { T.kind = T.pay = T.who = 'all'; draw(); };
     $$('[data-s]', box).forEach(r => r.onclick = e => { if (e.target.closest('[data-sdel]')) return; showReceipt(rows.find(s => s.id === r.dataset.s), load); });
     $$('[data-sdel]', box).forEach(b => b.onclick = () => deleteSale(rows.find(s => s.id === b.dataset.sdel), load));
   };
-  $('#sdDay').onchange = load; $('#sdKind').onchange = load;
-  $('#sdCsv').onclick = () => exportDaySales(salesTab.day).catch(e => toast(e.message, true));
+  const load = async () => {
+    T.day = $('#sdDay').value;
+    const from = startOfDay(new Date(T.day)), to = addDays(from, 1);
+    daySummary($('#sdSum'), T.day);
+    rows = await fetchAll('sales', 'id,bill_no,created_at,kind,payment,total,discount,staff_id,device,customer_id,waiter_name', q => q.gte('created_at', from.toISOString()).lt('created_at', to.toISOString()).order('created_at', { ascending: false }));
+    draw();
+  };
+  $('#sdDay').onchange = load;
+  $('#sdCsv').onclick = () => exportDaySales(T.day).catch(e => toast(e.message, true));
   await load();
 }
 
