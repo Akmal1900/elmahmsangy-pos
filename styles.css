@@ -487,3 +487,6 @@ button.tg-d{cursor:pointer}button.tg-d:hover{border-color:var(--blue)}.tg-d.off{
 .sd-bar:not(:empty){display:flex;gap:6px;align-items:center;margin:10px 0}
 .modal:has(#ilBody){width:min(1150px,100%)}#ilBody td:last-child .btn{white-space:nowrap}
 .rnd-c .seg3.rnd{border:2px solid var(--blue);border-radius:8px}.rnd-c .seg3.rnd button{padding:9px 14px;font-size:15px;font-weight:700}.rnd-c .seg3.rnd button+button{border-left:1px solid var(--line3)}
+div.now-box{cursor:default;gap:4px}.now-main{display:grid;gap:1px;text-align:start;border:0;background:none;color:inherit;font:inherit;padding:0;cursor:pointer}.now-main b{font-size:20px}.now-box .seg3 button{padding:4px 8px;font-size:12px}
+.cw-box{border:1px solid var(--line);border-radius:8px;padding:12px;margin-top:12px}
+body:has(.now-boxes) #billBox{bottom:140px}
