@@ -522,7 +522,7 @@ async function repWaste(from, to, box){
 }
 
 /* ---------- Sales: every receipt, and every shift with its cash count (manager web) ---------- */
-const salesTab = { tab: 'receipts', day: localDate(), kind: 'all', pay: 'all', who: 'all', sort: 'time', dir: -1 };
+const salesTab = { tab: 'receipts', day: localDate(), kind: 'all', pay: 'all', who: 'all', sort: null, dir: -1 };
 function viewSales(el){
   el.className = 'view';
   const tabs = [['receipts', L('الفواتير','Receipts')], ['shifts', L('الورديات','Shifts')]];
@@ -533,7 +533,7 @@ function viewSales(el){
 const staffName = id => S.staff.find(s => s.id === id)?.name || '';
 const kindTag = k => k === 'sale' ? `<span class="tag green">${L('بيع','Sale')}</span>` : k === 'return' ? `<span class="tag red">${L('مرتجع','Return')}</span>` : `<span class="tag orange">${L('استبدال','Exchange')}</span>`;
 
-/* The day's receipts. Click #, time, discount or total to sort (again to turn it round); type, cashier and payment are lists to pick from, right in the header. */
+/* The day's receipts. Click #, time, discount or total to sort (again to turn it round, a third time to clear it); type, cashier and payment are lists to pick from, right in the header. */
 async function salesReceipts(box){
   box.innerHTML = `<div class="row" style="margin-bottom:12px"><label>${L('اليوم','Day')}<input type="date" id="sdDay" value="${salesTab.day}"></label>
     <button class="btn alt" id="sdCsv" style="align-self:end">${L('مبيعات اليوم بالصنف (CSV)','Day by item (CSV)')}</button></div>
@@ -544,7 +544,7 @@ async function salesReceipts(box){
   const whoOf = s => s.waiter_name ? 'w:' + s.waiter_name : 's:' + s.staff_id, whoTxt = k => k.slice(0, 2) === 'w:' ? k.slice(2) : staffName(k.slice(2)) || '—';
   const draw = () => {
     const list = rows.filter(s => (T.kind === 'all' || s.kind === T.kind) && (T.pay === 'all' || (s.payment === 'instapay') === (T.pay === 'instapay')) && (T.who === 'all' || whoOf(s) === T.who))
-      .sort((x, y) => (val[T.sort](x) - val[T.sort](y)) * T.dir || y.bill_no - x.bill_no);
+      .sort((x, y) => T.sort ? (val[T.sort](x) - val[T.sort](y)) * T.dir || y.bill_no - x.bill_no : val.time(y) - val.time(x) || y.bill_no - x.bill_no);   // nothing chosen: the newest first
     const on = T.kind !== 'all' || T.pay !== 'all' || T.who !== 'all';
     const whos = [...new Set(rows.map(whoOf).concat(T.who === 'all' ? [] : [T.who]))].sort((x, y) => (x[0] === y[0] ? whoTxt(x).localeCompare(whoTxt(y)) : x[0] === 's' ? -1 : 1));
     const sort = (k, n) => `<th><button class="th-s ${T.sort === k ? 'on' : ''}" data-so="${k}">${n} <i>${T.sort === k ? (T.dir > 0 ? '▲' : '▼') : '↕'}</i></button></th>`;
@@ -559,7 +559,7 @@ async function salesReceipts(box){
         <td class="num">${+s.discount ? money(s.discount) : ''}</td><td class="num ${+s.total < 0 ? 'down' : ''}"><b>${money(s.total)}</b></td>
         <td>${isOwner() ? `<button class="btn alt sm" data-sdel="${s.id}" title="${L('مسح الفاتورة','Delete receipt')}">✕</button>` : ''}</td></tr>`).join('') || `<tr><td colspan="9" class="muted">${L('مفيش فواتير بالاختيار ده.','No receipts match this choice.')}</td></tr>`}</tbody></table>`
       : `<p class="muted">${L('مفيش فواتير في اليوم ده.','No receipts that day.')}</p>`;
-    $$('[data-so]', box).forEach(h => h.onclick = () => { const k = h.dataset.so; if (T.sort === k) T.dir = -T.dir; else { T.sort = k; T.dir = k === 'time' || k === 'no' ? 1 : -1; } draw(); });   // time: first to last; money: biggest first
+    $$('[data-so]', box).forEach(h => h.onclick = () => { const k = h.dataset.so, first = k === 'time' || k === 'no' ? 1 : -1; if (T.sort !== k){ T.sort = k; T.dir = first; } else if (T.dir === first) T.dir = -first; else T.sort = null; draw(); });   // time: first to last; money: biggest first
     $$('[data-fi]', box).forEach(f => f.onchange = () => { T[f.dataset.fi] = f.value; draw(); });
     const all = $('#sdAll', box); if (all) all.onclick = () => { T.kind = T.pay = T.who = 'all'; draw(); };
     $$('[data-s]', box).forEach(r => r.onclick = e => { if (e.target.closest('[data-sdel]')) return; showReceipt(rows.find(s => s.id === r.dataset.s), load); });
