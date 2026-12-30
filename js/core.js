@@ -515,30 +515,38 @@ function byName(a, b){
   return na.localeCompare(nb, la ? 'en' : 'ar', { sensitivity: 'base', numeric: true });
 }
 
-/* ---------- simple time picker: tap hour, minutes, AM/PM (starts at 12:00 PM) ---------- */
+/* ---------- simple time picker: type the exact hour and minute, or tap them (starts at 12:00 PM) ---------- */
 const fmt12 = v => { if (!v) return ''; const [h, m] = String(v).split(':').map(Number); return `${h % 12 || 12}:${String(m || 0).padStart(2, '0')} ${h >= 12 ? L('م','PM') : L('ص','AM')}`; };
 const timeInput = (attrs, v) => `<input type="text" readonly class="tpick" ${attrs} data-v="${esc(v || '')}" value="${esc(fmt12(v))}" placeholder="—">`;
 function pickTime(inp){
   const cur = inp.dataset.v || '12:00';
   let [h, m] = cur.split(':').map(Number); let pm = h >= 12; h = h % 12 || 12; m = m || 0;
   const md = modal(`<h3>${L('اختار الوقت','Pick the time')}</h3>
-    <div class="tp-show num" id="tpShow"></div>
+    <div class="tp-show num" dir="ltr"><input id="tpH" ${matchMedia('(pointer:fine)').matches ? 'autofocus' : ''} inputmode="numeric" maxlength="2" autocomplete="off" aria-label="${L('الساعة','Hour')}"><span>:</span><input id="tpM" inputmode="numeric" maxlength="2" autocomplete="off" aria-label="${L('الدقيقة','Minute')}"><span id="tpAp"></span></div>
+    <p class="muted" style="text-align:center;margin:0 0 8px">${L('اكتب الساعة والدقيقة، أو اختار من تحت','Type the hour and minute, or tap below')}</p>
     <div class="tp-grid">${[12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(x => `<button data-h="${x}">${x}</button>`).join('')}</div>
     <div class="tp-row">${[0, 15, 30, 45].map(x => `<button data-m="${x}" dir="ltr">:${String(x).padStart(2, "0")}</button>`).join('')}</div>
     <div class="tp-row tp-ap"><button data-ap="am">${L('صباحاً','AM')}</button><button data-ap="pm">${L('مساءً','PM')}</button></div>
     <div class="foot"><button class="btn alt" data-clear>${L('فاضي','Clear')}</button><button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${L('تمام','OK')}</button></div>`);
   const val = () => `${String((h % 12) + (pm ? 12 : 0)).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  const H = md.el.querySelector('#tpH'), N = md.el.querySelector('#tpM'), dig = x => x.value = x.value.replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/\D/g, '');
   const paint = () => {
-    md.el.querySelector('#tpShow').textContent = fmt12(val());
+    if (document.activeElement !== H) H.value = h; if (document.activeElement !== N) N.value = String(m).padStart(2, '0');
+    md.el.querySelector('#tpAp').textContent = pm ? L('م','PM') : L('ص','AM');
     md.el.querySelectorAll('[data-h]').forEach(b => b.classList.toggle('on', +b.dataset.h === h));
     md.el.querySelectorAll('[data-m]').forEach(b => b.classList.toggle('on', +b.dataset.m === m));
     md.el.querySelectorAll('[data-ap]').forEach(b => b.classList.toggle('on', (b.dataset.ap === 'pm') === pm));
   };
+  H.oninput = () => { const v = dig(H); if (v === '' || +v > 23) return; if (+v > 12 || (v.length === 2 && +v === 0)) pm = +v > 12; h = +v % 12 || 12; paint(); if (v.length === 2 || +v > 2){ N.focus(); } };
+  N.oninput = () => { const v = dig(N); if (v === '' || +v > 59) return; m = +v; paint(); };
+  const bad = () => { const x = !H.value || +H.value > 23 ? H : !N.value || +N.value > 59 ? N : null; if (x){ x.focus(); x.select(); toast(L('الوقت مش مظبوط','That time is not right'), true); } return x; };
+  [H, N].forEach(x => { x.onfocus = () => x.select(); x.onblur = () => { if (x === H ? x.value && +x.value <= 23 : x.value && +x.value <= 59) paint(); };
+    x.onkeydown = e => { if (e.key === 'Enter'){ e.preventDefault(); e.stopPropagation(); if (!bad()) set(val()); } }; });
   const set = v => { inp.dataset.v = v; inp.value = fmt12(v); md.close(); inp.dispatchEvent(new Event('change')); };
   md.el.querySelectorAll('[data-h]').forEach(b => b.onclick = () => { h = +b.dataset.h; paint(); });
   md.el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { m = +b.dataset.m; paint(); });
   md.el.querySelectorAll('[data-ap]').forEach(b => b.onclick = () => { pm = b.dataset.ap === 'pm'; paint(); });
-  md.el.querySelector('[data-ok]').onclick = () => set(val());
+  md.el.querySelector('[data-ok]').onclick = () => { if (!bad()) set(val()); };
   md.el.querySelector('[data-clear]').onclick = () => set('');
   md.el.querySelector('[data-x]').onclick = () => md.close();
   paint();
