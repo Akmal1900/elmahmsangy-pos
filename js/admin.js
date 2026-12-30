@@ -301,7 +301,11 @@ function editProduct(p, after){
     <div class="row"><label class="row" title="${L('شيلها لو الصنف ملوش كمية لوحده وبيتعمل من البضاعة (زي الإسبريسو)','Untick if the item has no quantity of its own and is made from supplies (like espresso)')}"><input type="checkbox" id="pT" ${p.track_stock ? 'checked' : ''} style="width:auto;min-height:0">${L('ليه كمية في المخزون','Has its own quantity')}</label>
       <label class="row"><input type="checkbox" id="pCf" ${p.is_cafe ? 'checked' : ''} style="width:auto;min-height:0">${L('مشروب كافيه','Café drink')}</label>
       <label class="row"><input type="checkbox" id="pIng" ${p.is_ingredient ? 'checked' : ''} style="width:auto;min-height:0">${L('بضاعة (مش بتتباع)','Supply (not sold)')}</label>
-      <label class="row"><input type="checkbox" id="pAc" ${p.active ? 'checked' : ''} style="width:auto;min-height:0">${L('شغال','Active')}</label></div>
+      <label class="row"><input type="checkbox" id="pAc" ${p.active ? 'checked' : ''} style="width:auto;min-height:0">${L('شغال','Active')}</label>
+      <label class="row" title="${L('صنف معمول من كذا صنف مع بعض، زي لب مشكل أو مكسرات مشكل: اللي بيتباع منه بيتاخد من كل صنف بالتساوي','An item made of several items mixed together, like mixed seeds or mixed nuts: what is sold is taken from each one equally')}"><input type="checkbox" id="pMx" ${p.mix?.length ? 'checked' : ''} style="width:auto;min-height:0">${L('مشكل','Mix')}</label></div>
+    <div class="card" style="padding:12px" id="pMxBox"><b>${L('الأصناف اللي في المشكل','What is in the mix')}</b>
+      <p class="muted" style="margin:4px 0">${L('ضيف الأصناف، واللي بيتباع بيتقسم عليهم بالتساوي وبينقص من مخزون كل واحد.','Add the items. What is sold is split equally between them and taken from the stock of each.')}</p>
+      <div id="pMxL"></div><div class="row"><input id="pMxAdd" placeholder="${L('أضف صنف','Add item')}" class="grow"></div><div id="pMxS"></div></div>
     <label>${L('ملاحظة','Note')}<textarea id="pNote" rows="2" placeholder="${L('أي حاجة تحب تفتكرها عن الصنف','Anything you want to remember about this item')}">${esc(p.note || '')}</textarea></label>
     <label>${L('صورة','Photo')}<input type="file" id="pImg" accept="image/*"></label><img id="pImgPrev" src="${esc(p.image_url || '')}" style="max-width:120px;border-radius:8px;${p.image_url ? '' : 'display:none'}">
     <div class="card" style="padding:12px" id="pRecBox"><b>${L('الوصفة','Recipe')}</b> <span class="muted">${L('الكوباية والخامات اللي بتنقص من البضاعة مع كل واحد بيتباع','The cup and supplies used up with each one sold')}</span><div id="pRec"></div>
@@ -392,6 +396,18 @@ function editProduct(p, after){
   };
   itemPicker(E('#pBagAdd'), { filter: x => x.id !== p.id && x.is_ingredient, onPick: ing => { bags.push({ ingredient_id: ing.id, qty: ing.unit === 'kg' || ing.unit === 'l' ? 0.001 : 1, price_to: null }); drawBags(); } });
   drawBags();
+  // a mix: its items share what is sold equally, and it has no quantity or cost of its own
+  const mix = (p.mix || []).filter(id => prodById(id)); let mixT = null;
+  const mixOn = () => E('#pMx').checked, uf = c => { const u = E('#pU').value; return u === 'kg' && c.unit === 'g' ? 1000 : u === 'g' && c.unit === 'kg' ? 0.001 : 1; };
+  const costEach = c => (S.recipes.some(r => r.product_id === c.id && !r.once && !r.option_id) ? recipeCost(c.id, []) + (c.track_stock ? +c.cost || 0 : 0) : +c.cost || 0) * uf(c);
+  const counted = c => c.track_stock || S.recipes.some(r => r.product_id === c.id && !r.once && !r.option_id);
+  const mixCost = () => mix.length ? sum(mix, id => costEach(prodById(id))) / mix.length : 0;
+  const drawMix = () => { const on = mixOn(), n = mix.length, u = E('#pU').value; E('#pMxBox').style.display = on ? '' : 'none'; if (!on) return;
+    const share = n ? (isLoose(u) ? qtyFmt(r3(1 / n), u) : r3(1 / n)) : '';
+    E('#pMxL').innerHTML = mix.map((id, i) => { const c = prodById(id), k = costEach(c); return `<div class="row" style="margin:4px 0;align-items:center"><span class="grow"><b>${esc(pName(c))}</b>${counted(c) ? '' : ` <span class="tag red">${L('ملوش مخزون ولا وصفة','no stock or recipe')}</span>`}</span><span class="num" style="min-width:90px;text-align:end">${share}</span><span class="num" style="min-width:90px;text-align:end">${k ? money(r2(k)) : `<span class="tag red">${t('noCostWarn')}</span>`}</span><button type="button" class="btn alt sm" data-mxd="${i}">✕</button></div>`; }).join('');
+    E('#pMxS').innerHTML = n ? `<div class="muted" style="margin-top:6px">${L(`${n} أصناف: كل 1 ${unitLbl(u)} بيتباع ياخد ${share} من كل واحد`, `${n} items: each 1 ${unitLbl(u)} sold takes ${share} from each`)}</div><div class="tot"><span>${L('متوسط التكلفة','Average cost')}</span><b class="num">${money(r2(mixCost()))}</b></div>` : '';
+    $$('[data-mxd]', E('#pMxL')).forEach(b => b.onclick = () => { mix.splice(+b.dataset.mxd, 1); drawMix(); costBox(); }); };
+  itemPicker(E('#pMxAdd'), { filter: x => x.id !== p.id && !x.mix?.length && !mix.includes(x.id) && (isLoose(E('#pU').value) ? isLoose(x.unit) && isLiquid(x.unit) === isLiquid(E('#pU').value) : x.unit === E('#pU').value), onPick: x => { mix.push(x.id); drawMix(); costBox(); } });
   let tTouched = !!p.id; E('#pT').addEventListener('change', () => tTouched = true);
   // liquids: one line for each bottle size. Numbers from before are offered to him, but nothing is written until the size is there
   const old = +p.pieces_per_box || 0, oldC = +p.pieces_per_carton || 0;
@@ -433,18 +449,23 @@ function editProduct(p, after){
   const firstRec = () => { if (!tTouched && !rec.length && !opts.some(o => o.rec.length)){ E('#pT').checked = false; if (!isLoose(E('#pU').value)) E('#pCf').checked = true; qtyFields(); } };
   // made only from supplies: the cost comes from the recipe, so the box shows it and can't be typed in
   let typedCost = null;
-  const costBox = () => { const pc = E('#pCo'), made = !E('#pT').checked && !opts.length && rec.length > 0;
-    if (made){ if (typedCost == null) typedCost = pc.value; pc.value = Math.round(recCost(rec) * 100) / 100; }
+  const costBox = () => { const pc = E('#pCo'), made = mixOn() || (!E('#pT').checked && !opts.length && rec.length > 0);
+    if (made){ if (typedCost == null) typedCost = pc.value; pc.value = Math.round((mixOn() ? mixCost() : recCost(rec)) * 100) / 100; }
     else if (typedCost != null){ pc.value = typedCost; typedCost = null; }
     pc.disabled = made || !!opts.length; pc.closest('label').style.opacity = pc.disabled ? '.45' : '';
-    E('#pCoN').textContent = made ? L('(من الوصفة)','(from the recipe)') : ''; };
+    E('#pCoN').textContent = mixOn() ? L('(متوسط المشكل)','(average of the mix)') : made ? L('(من الوصفة)','(from the recipe)') : ''; };
   E('#pT').addEventListener('change', costBox);
-  const showBoxes = () => { const ing = E('#pIng').checked; E('#pTapL').style.display = isLoose(E('#pU').value) && !ing ? '' : 'none'; E('#pVarBox').style.display = E('#pBagBox').style.display = ing ? 'none' : ''; E('#pRecBox').style.display = ing || opts.length ? 'none' : '';
+  const showBoxes = () => { const ing = E('#pIng').checked; E('#pTapL').style.display = isLoose(E('#pU').value) && !ing ? '' : 'none'; E('#pBagBox').style.display = ing ? 'none' : ''; E('#pVarBox').style.display = ing || mixOn() ? 'none' : ''; E('#pRecBox').style.display = ing || opts.length || mixOn() ? 'none' : '';
     // with sizes, each size has its own price: the main price box is not used
     const pp = E('#pP'); pp.disabled = !!opts.length; pp.closest('label').style.opacity = opts.length ? '.45' : '';
     costBox(); const pc = E('#pCo'); pc.title = opts.length ? L('كل حجم ليه تكلفته من وصفته','Each size has its own cost from its recipe') : '';
     pp.title = opts.length ? L('كل حجم ليه سعره تحت','Each size has its own price below') : ''; };
-  E('#pIng').onchange = showBoxes; showBoxes();
+  const mixBoxes = () => { const on = mixOn(), T = E('#pT');
+    if (on && opts.length){ E('#pMx').checked = false; toast(L('الصنف ده ليه أحجام. شيل الأحجام الأول','This item has sizes. Remove them first'), true); return mixBoxes(); }
+    if (on){ if (mixT == null) mixT = T.checked; T.checked = false; } else if (mixT != null){ T.checked = mixT; mixT = null; }
+    T.disabled = on; T.closest('label').style.opacity = on ? '.45' : ''; qtyFields(); drawMix(); showBoxes(); };
+  E('#pMx').onchange = mixBoxes; E('#pU').addEventListener('change', drawMix);
+  E('#pIng').onchange = showBoxes; mixBoxes();
   E('#pP').addEventListener('change', () => { if (opts.length){ // keep each size's own price when the main price changes
     const old = +E('#pP').dataset.last || 0, now = +E('#pP').value || 0; opts.forEach(o => o.price_delta = r2((+o.price_delta || 0) - (now - old))); drawOpts(); }
     E('#pP').dataset.last = E('#pP').value; });
@@ -465,6 +486,8 @@ function editProduct(p, after){
   };
   if (p.id) E('#pDel').onclick = async () => {
     const usedIn = [...new Set(S.recipes.filter(r => r.ingredient_id === p.id).map(r => r.product_id))].map(x => pName(prodById(x))).filter(Boolean);
+    const inMix = S.products.filter(x => x.mix?.includes(p.id)).map(pName);
+    if (inMix.length) return toast(L('الصنف ده داخل في: ','This item is in: ') + inMix.join('، ') + L(' — شيله من المشكل الأول.',' — remove it from the mix first.'), true);
     if (usedIn.length) return toast(L('البضاعة دي داخلة في وصفة: ','This supply is in the recipe of: ') + usedIn.join('، ') + L(' — شيلها من الوصفة الأول.',' — remove it from those recipes first.'), true);
     if (!await confirmBox(L(`مسح "${pName(p)}"؟ مش هيرجع تاني.`, `Delete "${pName(p)}"? This can't be undone.`), t('delete'))) return;
     const { error } = await sb.from('products').delete().eq('id', p.id);
@@ -499,7 +522,7 @@ function editProduct(p, after){
   };
   E('[data-x]').onclick = () => m.close();
   // what the sizes, recipe and bags looked like when the window opened: they are written again only if they really changed
-  const sig = () => JSON.stringify([opts.map(o => [o.group_name, o.name, +o.price_delta || 0, o.color || null, o.rec.map(r => [r.ingredient_id, +r.qty])]), rec.map(r => [r.ingredient_id, +r.qty]), bags.map(b => [b.ingredient_id, +b.qty, b.price_to == null ? null : +b.price_to])]);
+  const sig = () => JSON.stringify([opts.map(o => [o.group_name, o.name, +o.price_delta || 0, o.color || null, o.rec.map(r => [r.ingredient_id, +r.qty])]), mixOn() ? ['mix', ...mix] : rec.map(r => [r.ingredient_id, +r.qty]), bags.map(b => [b.ingredient_id, +b.qty, b.price_to == null ? null : +b.price_to])]);
   let sig0 = p.id ? sig() : null, savedId = p.id || null; const stk0 = E('#pStk').value;
   let saving = false;
   const showNow = () => m.el.querySelector('[name=pShow]:checked')?.value || shown0;
@@ -522,6 +545,9 @@ function editProduct(p, after){
       category_id: E('#pC').value || null, supplier_id: E('#pSu').value || null, unit: E('#pU').value, price: +E('#pP').value || 0, tap_price: isLoose(E('#pU').value) && +E('#pTap').value > 0 ? r2(+E('#pTap').value) : null, cost: +E('#pCo').value || 0,
       pieces_per_carton: cartonN(), pieces_per_box: boxN() || null, show_name: showNow(), min_stock: +E('#pMin').value || 0, track_stock: E('#pT').checked, is_cafe: E('#pCf').checked, is_ingredient: E('#pIng').checked, active: E('#pAc').checked, updated_at: new Date().toISOString() };
     if (!row.name_ar) return toast(L('اكتب الاسم','Enter a name'), true);
+    row.mix = mixOn() ? [...mix] : null;
+    if (row.mix && row.mix.length < 2) return toast(L('ضيف صنفين على الأقل في المشكل','Add at least two items to the mix'), true);
+    if (row.mix) Object.assign(row, { track_stock: false, cost: Math.round(mixCost() * 10000) / 10000 });
     if (row.show_name === 'en' && !row.name_en) return toast(L('اكتب الاسم الإنجليزي، أو اختار إن العربي هو اللي يظهر','Enter the English name, or choose to show the Arabic one'), true);
     const clash = codes.filter(c => !codesOf(p).includes(c)).map(c => [c, S.products.find(x => x.id !== savedId && hasCode(x, c))]).find(x => x[1]);
     if (clash) return toast(L(`الباركود ${clash[0]} متسجل على "${pName(clash[1])}"`, `Barcode ${clash[0]} is already on "${pName(clash[1])}"`), true);
@@ -536,7 +562,7 @@ function editProduct(p, after){
     const goodO = opts.filter(o => o.name.trim());
     if (opts.length && goodO.length < opts.length) return toast(L('اكتب اسم كل حجم','Give every size a name'), true);
     const anyRec = rec.length || goodO.some(o => o.rec.length);
-    if (anyRec && !row.track_stock){ // made only from supplies: cost = shared recipe + the first choice of each group (the default one)
+    if (anyRec && !row.track_stock && !row.mix){ // made only from supplies: cost = shared recipe + the first choice of each group (the default one)
       const firsts = [...new Set(goodO.map(o => o.group_name))].map(g => goodO.find(o => o.group_name === g));
       row.cost = Math.round((recCost(rec) + firsts.reduce((a, o) => a + recCost(o.rec), 0)) * 10000) / 10000;
     }
@@ -569,10 +595,12 @@ function editProduct(p, after){
     for (const tb of ['recipes', 'product_options']){ const r = await sb.from(tb).delete().eq('product_id', id); if (r.error) throw r.error; }
     const optRows = goodO.map((o, i) => ({ id: uuid(), product_id: id, group_name: o.group_name, name: o.name, price_delta: +o.price_delta || 0, color: o.color || null, sort: i }));
     if (optRows.length){ const r = await sb.from('product_options').insert(optRows); if (r.error) throw r.error; }
-    const recRowsOut = bags.filter(b => +b.qty > 0).map((b, k) => ({ product_id: id, ingredient_id: b.ingredient_id, qty: +b.qty, option_id: null, sort: 100 + k, once: true, price_to: b.price_to })).concat(rec.map((r, k) => ({ product_id: id, ingredient_id: r.ingredient_id, qty: +r.qty, option_id: null, sort: k, once: false, price_to: null })))
+    const recRowsOut = bags.filter(b => +b.qty > 0).map((b, k) => ({ product_id: id, ingredient_id: b.ingredient_id, qty: +b.qty, option_id: null, sort: 100 + k, once: true, price_to: b.price_to })).concat((row.mix ? [] : rec).map((r, k) => ({ product_id: id, ingredient_id: r.ingredient_id, qty: +r.qty, option_id: null, sort: k, once: false, price_to: null })))
       .concat(goodO.flatMap((o, i) => o.rec.map((r, k) => ({ product_id: id, ingredient_id: r.ingredient_id, qty: +r.qty, option_id: optRows[i].id, sort: k, once: false, price_to: null }))));
     if (recRowsOut.length){ const r = await sb.from('recipes').insert(recRowsOut); if (r.error) throw r.error; }
     sig0 = sig(); }
+    // the database writes the recipe of every mix again: this one, and any that has this item in it
+    if (row.mix || p.mix?.length || S.products.some(x => x.mix?.includes(id))){ const r = await sb.rpc('rebuild_mixes'); if (r.error) throw r.error; }
     logAct(p.id ? 'item_edit' : 'item_add', { name: row.name_ar, price: row.price, cost: row.cost });
     dropOldReloads(); await refreshData().catch(() => {}); m.close(); toast(t('saved')); after && after();
   };
@@ -870,7 +898,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '74';
+const APP_VERSION = '75';
 
 function viewSettings(el){
   el.className = 'view';

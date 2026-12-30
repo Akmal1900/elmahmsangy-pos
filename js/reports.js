@@ -168,14 +168,20 @@ function openReport(el, rep){
 
 /* table with click-to-sort headers and a search box; the last one drawn is what CSV downloads */
 let REP_LAST = null;
-function repTable(box, cols, rows, { search = true, sortBy, total, asc } = {}){
+// byDay: rows have `at` (when) and are shown under a heading for each day, with the day's total of the `byDay` column
+function repTable(box, cols, rows, { search = true, sortBy, total, asc, byDay } = {}){
   REP_LAST = { cols, rows };
-  let key = sortBy || null, dir = asc ? 1 : -1, q = '';
+  let key = sortBy || (byDay ? 'time' : null), dir = asc ? 1 : -1, q = '';
   const wrap = document.createElement('div'); wrap.className = 'section'; box.appendChild(wrap);
   const draw = () => {
     let list = rows.filter(r => !q || cols.some(c => norm(String(r[c.k] ?? '')).includes(norm(q))));
-    if (key){ const c = cols.find(c => c.k === key); list = [...list].sort((a, b) => (c.num ? (+a[key] || 0) - (+b[key] || 0) : String(a[key] ?? '').localeCompare(String(b[key] ?? ''), 'ar')) * dir); }
-    wrap.querySelector('tbody').innerHTML = list.map(r => `<tr>${cols.map(c => `<td class="${c.num ? 'num' : ''} ${c.cls ? c.cls(r) : ''}">${c.fmt ? c.fmt(r[c.k], r) : esc(r[c.k] ?? '')}</td>`).join('')}</tr>`).join('')
+    const grp = byDay && key === 'time';
+    if (grp) list = [...list].sort((a, b) => a.at.localeCompare(b.at) * dir);
+    else if (key){ const c = cols.find(c => c.k === key); list = [...list].sort((a, b) => (c.num ? (+a[key] || 0) - (+b[key] || 0) : String(a[key] ?? '').localeCompare(String(b[key] ?? ''), 'ar')) * dir); }
+    const dayOf = r => localDate(new Date(r.at)), tot = {}; if (grp) list.forEach(r => tot[dayOf(r)] = (tot[dayOf(r)] || 0) + (+r[byDay] || 0));
+    const head = (r, i) => { if (!grp || (i && dayOf(list[i - 1]) === dayOf(r))) return ''; const d = dayOf(r);
+      return `<tr class="day-h"><td colspan="${cols.length}"><div><b>${new Date(d + 'T12:00:00').toLocaleDateString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { weekday:'long', day:'numeric', month:'long' })}</b><span class="num">${M(r2(tot[d]))}</span></div></td></tr>`; };
+    wrap.querySelector('tbody').innerHTML = list.map((r, i) => head(r, i) + `<tr>${cols.map(c => `<td class="${c.num ? 'num' : ''} ${c.cls ? c.cls(r) : ''}">${grp && c.k === 'time' ? esc(r.clock) : c.fmt ? c.fmt(r[c.k], r) : esc(r[c.k] ?? '')}</td>`).join('')}</tr>`).join('')
       || `<tr><td colspan="${cols.length}" class="muted">${L('مفيش بيانات في الفترة دي','No data for this period')}</td></tr>`;
     wrap.querySelector('.cnt').textContent = `${list.length} ${L('سطر','rows')}`;
     $$('th', wrap).forEach(th => th.classList.toggle('sorted', th.dataset.k === key));
@@ -442,8 +448,9 @@ async function repExp(from, to, box){
   const [cash, tips, wk] = await Promise.all([cashRange(from, to), tipsRange(from, to), sb.from('workers').select('id,name,active').order('name').then(r => r.data || []).catch(() => [])]);
   workersCache = wk; const wName = id => (wk.find(w => w.id === id) || {}).name || '';
   const last = new Date(to - 1), defDay = localDate() <= localDate(last) && localDate() >= localDate(from) ? localDate() : localDate(last);
-  const part = kind => cash.filter(c => c.kind === kind).map(c => ({ id: c.cost_id ? '' : c.id, time: timeFmt(c.created_at), reason: c.cost_id ? `${L('مصروف شهري','Monthly cost')}: ${c.reason || ''}` : c.worker_id ? `${L('سلفة','Advance')}: ${wName(c.worker_id)}${c.reason && !/^سلفة/.test(c.reason) ? ' — ' + c.reason : ''}` : c.reason, amount: +c.amount, who: staffName(c.staff_id) }));
-  const ex = part('expense').concat(tips.map(p => ({ id: '', time: timeFmt(p.created_at), reason: `${L('إكرامية','Tip')}: ${(S.suppliers.find(s => s.id === p.supplier_id) || {}).name || ''}`, amount: +p.tip, who: '' }))), inc = part('income');
+  const when = iso => ({ at: new Date(iso).toISOString(), time: timeFmt(iso), clock: new Date(iso).toLocaleTimeString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { hour:'numeric', minute:'2-digit', hour12: !P.h24 }) });
+  const part = kind => cash.filter(c => c.kind === kind).map(c => ({ id: c.cost_id ? '' : c.id, ...when(c.created_at), reason: c.cost_id ? `${L('مصروف شهري','Monthly cost')}: ${c.reason || ''}` : c.worker_id ? `${L('سلفة','Advance')}: ${wName(c.worker_id)}${c.reason && !/^سلفة/.test(c.reason) ? ' — ' + c.reason : ''}` : c.reason, amount: +c.amount, who: staffName(c.staff_id) }));
+  const ex = part('expense').concat(tips.map(p => ({ id: '', ...when(p.created_at), reason: `${L('إكرامية','Tip')}: ${(S.suppliers.find(s => s.id === p.supplier_id) || {}).name || ''}`, amount: +p.tip, who: '' }))), inc = part('income');
   const byReason = rows => { const o = {}; rows.forEach(c => o[c.reason] = (o[c.reason] || 0) + c.amount); return Object.entries(o).map(([k, v]) => ({ k, v: r2(v) })).sort((a, b) => b.v - a.v); };
   const net = r2(sum(inc, c => c.amount) - sum(ex, c => c.amount));
   box.innerHTML = kpiRow([[t('expense'), M(sum(ex, c => c.amount)), 'main'], [t('income'), M(sum(inc, c => c.amount))], [L('الفرق','Net'), M(net)]])
@@ -466,7 +473,7 @@ async function repExp(from, to, box){
     const el = box.querySelector(id);
     if (!rows.length){ el.innerHTML = `<p class="muted">${L('مفيش في الفترة دي','Nothing in these dates')}</p>`; continue; }
     if (byReason(rows).length > 1) el.innerHTML = bars(byReason(rows));
-    repTable(el, cols, rows, { search: rows.length > 8, sortBy: null });
+    repTable(el, cols, rows, { search: rows.length > 8, byDay: 'amount' });
   }
   REP_LAST = { cols: [{ k:'kind', label:L('النوع','Type') }, ...cols.slice(0, 4)], rows: ex.map(r => ({ ...r, kind: t('expense') })).concat(inc.map(r => ({ ...r, kind: t('income') }))) };
   let xk = 'expense';

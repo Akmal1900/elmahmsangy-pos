@@ -18,6 +18,7 @@ function stockList(box){
     let list = items.filter(p => !nq || norm(p.name_ar).includes(nq) || norm(p.name_en).includes(nq) || norm(p.alt_name).includes(nq) || codeLike(p, nq));
     if (stockTab.filter === 'low') list = list.filter(p => +p.min_stock > 0 && +p.stock <= +p.min_stock);
     if (stockTab.filter === 'out') list = list.filter(p => +p.stock <= 0);
+    if (stockTab.filter === 'neg') list = list.filter(p => +p.stock < 0);
     const value = items.reduce((a, p) => a + Math.max(0, +p.stock) * +p.cost, 0);
     box.querySelector('#stTable').innerHTML = `<table><thead><tr><th>${t('name')}</th><th>${t('stockQty')}</th><th>${L('زوّد / نقّص','Add / minus')}</th><th>${L('كراتين / علب','Cartons / boxes')}</th><th>${t('minStock')}</th><th>${t('cost')}</th></tr></thead><tbody>
       ${list.map(p => `<tr><td>${esc(pName(p))}</td><td class="num"><span class="${+p.stock < 0 ? 'down' : ''}">${qtyFmt(+p.stock, p.unit)}</span> ${+p.stock <= 0 ? `<span class="tag red">${L('خلص','out')}</span>` : +p.min_stock > 0 && +p.stock <= +p.min_stock ? `<span class="tag orange">${L('قليل','low')}</span>` : ''}</td>
@@ -47,7 +48,7 @@ function stockList(box){
     <div class="kpi"><div class="k">${L('أصناف قليلة','Low items')}</div><div class="v">${all0.filter(p => +p.min_stock > 0 && +p.stock <= +p.min_stock).length}</div></div>
     <div class="kpi"><div class="k">${L('أصناف خلصانة','Out of stock')}</div><div class="v">${all0.filter(p => +p.stock <= 0).length}</div></div></div>
     <div class="row" style="margin-bottom:10px"><input id="stQ" placeholder="${t('search')}" value="${esc(stockTab.q)}" class="grow">
-    <select id="stF" style="width:auto"><option value="all">${t('all')}</option><option value="low">${L('قليل','Low')}</option><option value="out">${L('خلص','Out')}</option></select>
+    <select id="stF" style="width:auto"><option value="all">${t('all')}</option><option value="low">${L('قليل','Low')}</option><option value="out">${L('خلص','Out')}</option><option value="neg">${L('بالسالب','Negative')}</option></select>
     <button class="btn alt" id="stRef">${t('sync')}</button></div><div class="scroll" id="stTable"></div>`;
   box.querySelector('#stF').value = stockTab.filter;
   box.querySelector('#stQ').oninput = e => { stockTab.q = e.target.value; draw(); };
