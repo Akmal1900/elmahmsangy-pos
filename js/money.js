@@ -31,7 +31,12 @@ function dayRate(w, ym, rules = payRules()){
     : 30;
   return (+w.salary || 0) / Math.max(1, base);
 }
-function lateMinutes(w, a){ const s = toMin(w.start_time), i = toMin(a?.time_in); return s == null || i == null ? 0 : Math.max(0, i - s); }
+// the usual hours of a worker on a day: some weekdays can have their own (a missing leaving time = the usual one)
+const usualHours = (w, d) => { const x = (w.day_hours || {})[new Date(d + 'T12:00:00').getDay()] || []; return { in: hhmm(x[0] || w.start_time), out: hhmm(x[1] || w.end_time) }; };
+// weekdays with the same hours together: [{ days: [4, 5], in: '13:00', out: '' }]
+const hourGroups = w => Object.entries(w.day_hours || {}).reduce((g, [k, [a, b]]) => { const o = g.find(x => x.in === hhmm(a) && x.out === hhmm(b)); o ? o.days.push(+k) : g.push({ days: [+k], in: hhmm(a), out: hhmm(b) }); return g; }, []);
+const otherHours = w => { const wd = Object.fromEntries(WEEKDAYS()); return hourGroups(w).map(g => `${g.days.map(i => wd[i]).join(L(' و',' & '))}: <span dir="ltr">${hhmm(g.in || w.start_time)}–${hhmm(g.out || w.end_time)}</span>`); };
+function lateMinutes(w, a){ const s = toMin(a?.day ? usualHours(w, a.day).in : w.start_time), i = toMin(a?.time_in); return s == null || i == null ? 0 : Math.max(0, i - s); }
 function autoDeduction(w, a, rate, rules = payRules()){
   const late = lateMinutes(w, a); if (!late) return 0;
   const hit = [...(rules.late || [])].filter(r => +r.min > 0 && late >= +r.min).sort((x, y) => +y.min - +x.min)[0];
@@ -136,10 +141,11 @@ async function wkAttendance(box){
   const statusOpts = s => [['', '—'], ['worked', L('حضر','Worked')], ['off', L('أجازة','Day off')], ['absent', L('غياب','Absent')]]
     .map(([k, n]) => `<option value="${k}" ${s === k || (!s && !k) ? 'selected' : ''}>${n}</option>`).join('');
   const rowHtml = d => {
-    const a = byDay[d], p = dayPay(w, d, a, rules), fut = d > today;
+    const a = byDay[d], p = dayPay(w, d, a, rules), fut = d > today, u = usualHours(w, d);
     const st = a ? a.status : (p.status || '');
     return `<tr data-d="${d}" class="${fut ? 'fut' : ''} ${st === 'off' ? 'off' : ''} ${st === 'absent' ? 'abs' : ''}">
       <td class="dn"><b>${dayNum(d)}</b> <span class="muted">${dayName(d)}</span></td>
+      <td>${!a && !fut && u.in ? `<button class="btn alt sm" data-fill="${d}" title="${L('يملا اليوم ده بس','Fills this day only')} (${u.in}–${u.out})">${L('املا','Fill')}</button>` : ''}</td>
       <td><select data-f="status">${statusOpts(a ? a.status : '')}</select>${!a && p.status === 'off' ? `<small class="muted"> ${L('أجازته','his day off')}</small>` : ''}</td>
       <td>${timeInput(`data-f="time_in"`, hhmm(a?.time_in))}</td>
       <td>${timeInput(`data-f="time_out"`, hhmm(a?.time_out))}</td>
@@ -158,18 +164,19 @@ async function wkAttendance(box){
         <div class="chips">${workers.map(x => `<button class="chip ${x.id === w.id ? 'on' : ''}" data-w="${x.id}">${esc(x.name)}</button>`).join('')}</div>
         <div class="grow"></div>${nav.html}</div>
       <div class="muted" style="margin-bottom:8px">${L('المرتب','Salary')} <b>${M2(w.salary)}</b> · ${L('اليومية','Day rate')} <b>${M2(dayRate(w, MON.ym, rules))}</b>
-        ${w.start_time ? ` · ${L('الميعاد','Hours')} <b dir="ltr">${hhmm(w.start_time)}–${hhmm(w.end_time)}</b>` : ` · <span class="down">${L('مفيش ميعاد حضور — الخصم مش هيتحسب لوحده','No start time set — lateness is not worked out')}</span>`}
+        ${w.start_time ? ` · ${L('الميعاد','Hours')} <b dir="ltr">${hhmm(w.start_time)}–${hhmm(w.end_time)}</b>${otherHours(w).map(x => ` · <b>${x}</b>`).join('')}` : ` · <span class="down">${L('مفيش ميعاد حضور — الخصم مش هيتحسب لوحده','No start time set — lateness is not worked out')}</span>`}
         · <button class="btn alt sm" id="wkFill">${L('املا المواعيد العادية للأيام الفاضية','Fill usual times for empty days')}</button></div>
-      <div class="table-wrap"><table class="att"><thead><tr><th>${L('اليوم','Day')}</th><th>${L('الحالة','Status')}</th><th>${L('حضر','In')}</th><th>${L('مشي','Out')}</th><th>${L('ساعات','Hours')}</th><th>${L('تأخير','Late')}</th>
+      <div class="table-wrap"><table class="att"><thead><tr><th>${L('اليوم','Day')}</th><th></th><th>${L('الحالة','Status')}</th><th>${L('حضر','In')}</th><th>${L('مشي','Out')}</th><th>${L('ساعات','Hours')}</th><th>${L('تأخير','Late')}</th>
         <th>${L('خصم','Deduction')}</th><th>${L('مكافأة','Bonus')}</th><th>${L('سلفة','Advance')}</th><th>${L('يومية','Day pay')}</th><th>${L('ملاحظات','Notes')}</th></tr></thead>
         <tbody>${days.map(rowHtml).join('')}</tbody>
-        <tfoot><tr><td colspan="6">${L('أيام حضور','Days worked')}: ${tot.worked}</td><td class="num">${M2(tot.ded)}</td><td class="num">${M2(tot.bonus)}</td><td class="num">${M2(tot.adv)}</td><td class="num"><b>${M2(tot.total)}</b></td><td></td></tr></tfoot></table></div>
+        <tfoot><tr><td colspan="7">${L('أيام حضور','Days worked')}: ${tot.worked}</td><td class="num">${M2(tot.ded)}</td><td class="num">${M2(tot.bonus)}</td><td class="num">${M2(tot.adv)}</td><td class="num"><b>${M2(tot.total)}</b></td><td></td></tr></tfoot></table></div>
       <div class="pay-box"><div>${L('اتحسب له','Earned')} <b>${M2(tot.total)}</b></div>${target ? `<div>${L('زائد التارجت','Plus target')} <b class="up">${M2(target)}</b></div>` : ''}<div>${L('ناقص السلف','Minus advances')} <b>${M2(tot.adv)}</b></div>${took ? `<div>${L('ناقص حاجات من المحل','Minus taken from the store')} <b class="down">${M2(took)}</b></div>` : ''}
         <div class="big">${L('يقبض','To pay')} <b>${M2(tot.total + target - tot.adv - took)}</b></div></div>`;
     nav.wire(box);
     $$('[data-w]', box).forEach(b => b.onclick = () => { MON.worker = b.dataset.w; store.set('monWorker', MON.worker); wkAttendance(box); });
     $$('tr[data-d] [data-f]', box).forEach(inp => inp.onchange = () => saveCell(inp));
     $('#wkFill', box).onclick = fillUsual;
+    $$('[data-fill]', box).forEach(b => b.onclick = () => fillDay(b));
   };
   const saveCell = async inp => {
     const d = inp.closest('tr').dataset.d, f = inp.dataset.f, cur = byDay[d];
@@ -178,7 +185,7 @@ async function wkAttendance(box){
     if (f === 'status'){
       if (!v){ if (cur){ const { error } = await sb.from('attendance').delete().eq('id', cur.id); if (error) return toast(error.message, true); delete byDay[d]; } return draw(); }
       row.status = v;
-      if (v === 'worked' && !row.time_in && w.start_time){ row.time_in = w.start_time; row.time_out = w.end_time; }
+      if (v === 'worked' && !row.time_in){ const u = usualHours(w, d); row.time_in = u.in || null; row.time_out = u.out || null; }
     } else if (f === 'time_in' || f === 'time_out'){ row[f] = v || null; if (!cur) row.status = 'worked'; }
     else if (f === 'deduction') row.deduction = num(v);
     else if (f === 'bonus' || f === 'advance') row[f] = +v || 0;
@@ -188,14 +195,20 @@ async function wkAttendance(box){
     if (error) return toast(error.message, true);
     byDay[d] = data; draw();
   };
+  const fillDay = async b => {
+    const d = b.dataset.fill, u = usualHours(w, d); b.disabled = true;
+    const { data, error } = await sb.from('attendance').upsert({ worker_id: w.id, day: d, status: 'worked', time_in: u.in, time_out: u.out || null }, { onConflict: 'worker_id,day' }).select().single();
+    if (error){ b.disabled = false; return toast(error.message, true); }
+    byDay[d] = data; draw();
+  };
   const fillUsual = async () => {
     if (!w.start_time) return toast(L('حط ميعاد الحضور والانصراف للعامل الأول (تبويب العمال)','Set the worker\'s usual hours first (Workers tab)'), true);
     const empty = days.filter(d => d <= today && !byDay[d]);
     if (!empty.length) return toast(L('كل الأيام متسجلة','Every day is already filled'));
-    if (!(await confirmBox(L(`هيتسجل ${empty.length} يوم حضور بالميعاد العادي (${hhmm(w.start_time)}–${hhmm(w.end_time)})، ويوم أجازته أجازة. تقدر تعدّل أي يوم بعدها.`,
-      `${empty.length} days will be filled with the usual hours (${hhmm(w.start_time)}–${hhmm(w.end_time)}), and his weekly day off as off. You can change any day after.`), L('املا','Fill')))) return;
+    if (!(await confirmBox(L(`هيتسجل ${empty.length} يوم حضور، كل يوم بميعاده، ويوم أجازته أجازة. تقدر تعدّل أي يوم بعدها.`,
+      `${empty.length} days will be filled, each day with its own hours, and his weekly day off as off. You can change any day after.`), L('املا','Fill')))) return;
     const rows = empty.map(d => (w.day_off != null && new Date(d + 'T12:00:00').getDay() === +w.day_off)
-      ? { worker_id: w.id, day: d, status: 'off' } : { worker_id: w.id, day: d, status: 'worked', time_in: w.start_time, time_out: w.end_time });
+      ? { worker_id: w.id, day: d, status: 'off' } : { worker_id: w.id, day: d, status: 'worked', time_in: usualHours(w, d).in, time_out: usualHours(w, d).out || null });
     const { data, error } = await sb.from('attendance').upsert(rows, { onConflict: 'worker_id,day' }).select();
     if (error) return toast(error.message, true);
     data.forEach(a => byDay[a.day] = a); draw(); toast(t('saved'));
@@ -413,7 +426,7 @@ async function wkList(box){
   box.innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn" id="wkAdd">+ ${L('عامل جديد','New worker')}</button></div>
     <table><thead><tr><th>${t('name')}</th><th>${L('المرتب الشهري','Monthly salary')}</th><th>${L('الميعاد','Usual hours')}</th><th>${L('يوم الأجازة','Day off')}</th><th>${L('ملاحظات','Notes')}</th><th></th></tr></thead><tbody>
     ${data.map(w => `<tr class="clickable ${w.active ? '' : 'muted'}" data-wr="${w.id}" title="${L('دوس تشوف فواتيره','Click for his receipts')}"><td><b>${esc(w.name)}</b>${w.is_waiter ? ` <span class="tag blue">${L('ويتر','Waiter')}</span>` : ''}${w.active ? '' : ` <span class="tag">${L('متوقف','Inactive')}</span>`}</td><td class="num">${M2(w.salary)}</td>
-      <td dir="ltr">${w.start_time ? `${hhmm(w.start_time)}–${hhmm(w.end_time)}` : '—'}</td><td>${w.day_off != null ? wd[w.day_off] : '—'}</td><td>${esc(w.note || '')}</td>
+      <td dir="ltr">${w.start_time ? `${hhmm(w.start_time)}–${hhmm(w.end_time)}` : '—'}${otherHours(w).map(x => `<div class="muted" dir="auto" style="font-size:13px">${x}</div>`).join('')}</td><td>${w.day_off != null ? wd[w.day_off] : '—'}</td><td>${esc(w.note || '')}</td>
       <td><button class="btn alt sm" data-e="${w.id}">${t('edit')}</button></td></tr>`).join('') || `<tr><td colspan="6" class="muted">${L('لسه مفيش عمال','No workers yet')}</td></tr>`}</tbody></table>`;
   $('#wkAdd', box).onclick = () => editWorker(null, () => wkList(box));
   $$('[data-wr]', box).forEach(tr => tr.onclick = e => { if (e.target.closest('button')) return; TGT.who = tr.dataset.wr; TGT.day = null; MON.wTab = 'target'; viewWorkers($('#view')); });
@@ -432,15 +445,27 @@ function editWorker(w, done){
     <label>${t('name')}<input id="wN" value="${esc(w.name)}"></label>
     <label>${L('المرتب الشهري','Monthly salary')}<input id="wS" type="number" step="any" value="${w.salary ?? ''}"></label>
     <div class="row"><label class="grow">${L('بيحضر الساعة','Starts at')}${timeInput('id="wIn"', hhmm(w.start_time))}</label><label class="grow">${L('بيمشي الساعة','Leaves at')}${timeInput('id="wOut"', hhmm(w.end_time))}</label></div>
+    <div class="wh-box"><b>${L('أيام بمواعيد مختلفة','Days with other hours')}</b><div id="wDh"></div><button type="button" class="btn alt sm" id="wDhAdd">+ ${L('أيام تانية','Other days')}</button></div>
     <label>${L('يوم الأجازة الأسبوعي','Weekly day off')}<select id="wOff"><option value="">—</option>${WEEKDAYS().map(([i, n]) => `<option value="${i}" ${w.day_off != null && +w.day_off === i ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
     <label>${L('ملاحظات','Notes')}<input id="wNote" value="${esc(w.note || '')}"></label>
     <label class="chk"><input type="checkbox" id="wWt" ${w.is_waiter ? 'checked' : ''}>${L('ويتر — اسمه يظهر على الكاشير والفواتير تتسجل باسمه','Waiter: his name shows on the till and sales are saved in his name')}</label>
     ${w.id ? `<label class="chk"><input type="checkbox" id="wAct" ${w.active ? 'checked' : ''}>${L('شغال','Active')}</label>` : ''}
     <div class="foot">${w.id ? `<button class="btn danger" data-del>${t('delete')}</button>` : ''}<button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`);
+  const gr = hourGroups(w), short = i => new Date(2026, 1, 1 + i).toLocaleDateString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { weekday: LANG === 'ar' ? 'long' : 'short' });
+  const drawDh = () => { const q = m.el.querySelector('#wDh');
+    q.innerHTML = gr.map((g, i) => `<div class="wh-row"><div class="chips">${[6, 0, 1, 2, 3, 4, 5].map(k => `<button type="button" class="chip ${g.days.includes(k) ? 'on' : ''}" data-g="${i}" data-k="${k}">${short(k)}</button>`).join('')}</div>
+      <div class="row"><label class="grow">${L('بيحضر الساعة','Starts at')}${timeInput(`data-gt="${i}" data-w="in"`, g.in)}</label><label class="grow">${L('بيمشي الساعة','Leaves at')}${timeInput(`data-gt="${i}" data-w="out"`, g.out)}</label><button type="button" class="btn alt sm" data-gd="${i}" title="${t('delete')}">✕</button></div></div>`).join('')
+      + (gr.length ? `<div class="muted" style="font-size:13px">${L('الخانة الفاضية = ميعاده العادي','An empty box = his usual time')}</div>` : '');
+    $$('[data-k]', q).forEach(b => b.onclick = () => { const g = gr[+b.dataset.g], k = +b.dataset.k, had = g.days.includes(k); gr.forEach(x => x.days = x.days.filter(y => y !== k)); if (!had) g.days.push(k); drawDh(); });   // a day is in one group only
+    $$('[data-gt]', q).forEach(x => x.onchange = () => gr[+x.dataset.gt][x.dataset.w] = x.dataset.v);
+    $$('[data-gd]', q).forEach(b => b.onclick = () => { gr.splice(+b.dataset.gd, 1); drawDh(); }); };
+  m.el.querySelector('#wDhAdd').onclick = () => { gr.push({ days: [], in: '', out: '' }); drawDh(); }; drawDh();
   m.el.querySelector('[data-x]').onclick = () => m.close();
   m.el.querySelector('[data-ok]').onclick = async () => {
+    if (gr.some(g => (g.in || g.out) && !g.days.length)) return toast(L('اختار الأيام اللي ليها الميعاد ده','Pick the days for these hours'), true);
+    const dh = Object.fromEntries(gr.filter(g => g.in || g.out).flatMap(g => g.days.map(k => [k, [g.in || null, g.out || null]])));
     const row = { name: $('#wN').value.trim(), salary: +$('#wS').value || 0, start_time: $('#wIn').dataset.v || null, end_time: $('#wOut').dataset.v || null,
-      day_off: $('#wOff').value === '' ? null : +$('#wOff').value, note: $('#wNote').value.trim() || null, active: $('#wAct') ? $('#wAct').checked : true, is_waiter: $('#wWt').checked };
+      day_off: $('#wOff').value === '' ? null : +$('#wOff').value, note: $('#wNote').value.trim() || null, day_hours: Object.keys(dh).length ? dh : null, active: $('#wAct') ? $('#wAct').checked : true, is_waiter: $('#wWt').checked };
     if (!row.name) return toast(L('اكتب الاسم','Enter the name'), true);
     const r = w.id ? await sb.from('workers').update(row).eq('id', w.id) : await sb.from('workers').insert(row);
     if (r.error) return toast(r.error.message, true);
