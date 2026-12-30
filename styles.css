@@ -490,3 +490,8 @@ button.tg-d{cursor:pointer}button.tg-d:hover{border-color:var(--blue)}.tg-d.off{
 div.now-box{cursor:default;gap:4px}.now-main{display:grid;gap:1px;text-align:start;border:0;background:none;color:inherit;font:inherit;padding:0;cursor:pointer}.now-main b{font-size:20px}.now-box .seg3 button{padding:4px 8px;font-size:12px}
 .cw-box{border:1px solid var(--line);border-radius:8px;padding:12px;margin-top:12px}
 body:has(.now-boxes) #billBox{bottom:140px}
+.rep-table tr.day-h td{padding:22px 10px 7px;border-bottom:2px solid var(--line);background:none}
+.rep-table tbody tr.day-h:first-child td{padding-top:8px}
+.rep-table tr.day-h div{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.rep-table tr.day-h b{font-size:15px}
+.rep-table tr.day-h .num{font-weight:600;color:var(--muted)}
