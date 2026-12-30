@@ -15,3 +15,4 @@ self.addEventListener('fetch', e => {
     e.respondWith(caches.match(e.request).then(m => m || fetch(e.request).then(r => { const c = r.clone(); caches.open(CACHE).then(ca => ca.put(e.request, c)); return r; })));
   }
 });
+// v77 publish 2
