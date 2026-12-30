@@ -330,7 +330,6 @@ tr.click{cursor:pointer} tr.click:hover{background:var(--hover)}
 .table-wrap{overflow:auto;max-width:100%}
 table.att td,table.money td{padding:4px 6px;vertical-align:middle}
 table.att input,table.att select,table.money input{padding:5px 6px;font-size:13px;min-width:0}
-table.att input[type=time]{width:110px}table.att input[type=number]{width:80px}table.att input[data-f=note]{width:150px}
 table.att tr.fut,table.money tr.fut{opacity:.45}
 table.att tr.off td{background:var(--soft)}table.att tr.abs td{background:rgba(217,48,37,.08)}
 td.dn{white-space:nowrap}
@@ -390,13 +389,6 @@ tr.clickable{cursor:pointer}tr.clickable:hover td{background:var(--hover)}
   .quick button{min-height:28px}
   .change{font-size:15px}
 }
-input.tpick{cursor:pointer;direction:ltr;text-align:center;min-width:90px}
-.tp-show{font-size:28px;font-weight:700;text-align:center;margin:4px 0 8px}
-.tp-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
-.tp-row{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px}
-.tp-row.tp-ap{grid-template-columns:1fr 1fr}
-.tp-grid button,.tp-row button{min-height:44px;border:1px solid var(--line3);background:var(--card);border-radius:6px;font-weight:700;font-size:16px;color:inherit}
-.tp-grid button.on,.tp-row button.on{background:var(--blue);border-color:var(--blue);color:#fff}
 .month-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start}
 .note-ic{font-size:12px;opacity:.8}
 .fam-row td{background:var(--soft)}
@@ -495,10 +487,5 @@ body:has(.now-boxes) #billBox{bottom:140px}
 .rep-table tr.day-h div{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
 .rep-table tr.day-h b{font-size:15px}
 .rep-table tr.day-h .num{font-weight:600;color:var(--muted)}
-.tp-show{display:flex;justify-content:center;align-items:center;gap:8px}
-.tp-show input{width:76px;min-height:56px;font-size:28px;font-weight:700;text-align:center;padding:4px}
-#tpAp{font-size:20px;min-width:34px}
-.wh-box{border:1px solid var(--line);border-radius:8px;padding:10px 12px;display:grid;gap:8px;justify-items:start}
-#wDh{display:grid;gap:12px;width:100%}
-.wh-row{display:grid;gap:8px}
-.wh-row .row{align-items:flex-end}
+table.sal input{width:140px;font-size:17px;font-weight:700;text-align:center}
+table.sal .sal-net{font-size:18px}
