@@ -498,3 +498,7 @@ body:has(.now-boxes) #billBox{bottom:140px}
 .tp-show{display:flex;justify-content:center;align-items:center;gap:8px}
 .tp-show input{width:76px;min-height:56px;font-size:28px;font-weight:700;text-align:center;padding:4px}
 #tpAp{font-size:20px;min-width:34px}
+.wh-box{border:1px solid var(--line);border-radius:8px;padding:10px 12px;display:grid;gap:8px;justify-items:start}
+#wDh{display:grid;gap:12px;width:100%}
+.wh-row{display:grid;gap:8px}
+.wh-row .row{align-items:flex-end}
