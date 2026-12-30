@@ -433,7 +433,7 @@ function receiptHtml(sale, stOver){
   const kind = sale.kind === 'return' ? R('مرتجع', 'RETURN') : sale.kind === 'exchange' ? R('استبدال', 'EXCHANGE') : '';
   const d = new Date(sale.created_at);
   const date = d.toLocaleDateString('en-GB', { day:'2-digit', month:'2-digit', year:'numeric' });
-  const time = d.toLocaleTimeString(en ? 'en-GB' : 'ar-EG', { hour:'numeric', minute:'2-digit', hour12: !P.h24 });
+  const time = d.toLocaleTimeString(en ? 'en-GB' : 'ar-EG', { hour:'numeric', minute:'2-digit', hourCycle:'h12' });
   const ab = sale.kind === 'return' ? v => Math.abs(+v) : v => +v;
   const lines = txt => (txt || '').split('\n').map(x => x.trim()).filter(Boolean);
   const wide = P.paper != 58;

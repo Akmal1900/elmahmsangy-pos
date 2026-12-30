@@ -632,7 +632,7 @@ function editCategories(){
 /* Full backup: every table in the database in one compressed file. Restored with restore-backup.py (see the POS build notes). */
 const BACKUP_TABLES = { settings:'key', categories:'id', suppliers:'id', products:'id', product_options:'id', recipes:'id', price_history:'id', staff:'id', customers:'id', offers:'id', shifts:'id', workers:'id',
   sales:'id', sale_items:'id', stock_moves:'id', cost_layers:'id', purchases:'id', purchase_items:'id', supplier_payments:'id', supplier_returns:'id', supplier_return_items:'id', cash_entries:'id', activity_log:'id',
-  attendance:'id', monthly_costs:'id', owner_draws:'id', owners:'id', owner_items:'id', worker_items:'id', money_days:'day', money_moves:'id', nexchar_daily:'day', nexchar_item_sales:'day,name' };
+  attendance:'id', worker_pay:'id', monthly_costs:'id', owner_draws:'id', owners:'id', owner_items:'id', worker_items:'id', money_days:'day', money_moves:'id', nexchar_daily:'day', nexchar_item_sales:'day,name' };
 async function buildBackup(){
   const tables = {};
   for (const [tb, key] of Object.entries(BACKUP_TABLES)) tables[tb] = await fetchAll(tb, '*', q => key.split(',').reduce((a, k) => a.order(k), q));
@@ -768,12 +768,13 @@ function viewOffers(el){
         <div id="oTL" class="opt-group" style="margin-top:6px;max-height:180px;overflow:auto"></div>
         <input id="oTA" placeholder="${L('أضف صنف','Add item')}" style="margin-top:6px"></div>
       <div id="oBun"><b>${L('محتوى الكومبو','Bundle contents')}</b><div id="oBunL"></div><input id="oBunA" placeholder="${L('أضف صنف للكومبو','Add item to bundle')}"></div>
-      <div class="grid2"><label>${L('يبدأ','Starts')}<input id="oS" type="datetime-local" value="${dt(o.starts_at)}"></label><label>${L('ينتهي','Ends')}<input id="oE" type="datetime-local" value="${dt(o.ends_at)}"></label></div>
+      <div class="grid2"><label>${L('يبدأ','Starts')}<input id="oS" type="datetime-local" value="${dt(o.starts_at)}"><small class="muted" data-t12="oS"></small></label><label>${L('ينتهي','Ends')}<input id="oE" type="datetime-local" value="${dt(o.ends_at)}"><small class="muted" data-t12="oE"></small></label></div>
       <div><div class="muted">${L('أيام محددة (فاضي = كل يوم)','Only on these days (none = every day)')}</div><div class="opt-group" id="oD">${days.map((d, i) => `<button data-d="${i}">${d}</button>`).join('')}</div></div>
       <label class="row"><input type="checkbox" id="oA" ${o.active ? 'checked' : ''} style="width:auto;min-height:0">${L('مفعّل','Active')}</label>
       <div class="foot">${o.id ? `<button class="btn danger" id="oDel">${t('del')}</button>` : ''}<button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`, { wide: true });
     const E = s => m.el.querySelector(s);
     E('#oK').value = o.kind; E('#oT').value = o.target_type;
+    ['oS', 'oE'].forEach(k => { const i = E('#' + k), show = () => E(`[data-t12=${k}]`).textContent = i.value ? timeFmt(i.value) : ''; i.addEventListener('input', show); show(); });   // the box itself follows the computer's clock style
     const paint = () => {
       const k = E('#oK').value; o.kind = k; o.target_type = E('#oT').value;
       E('#oVL').style.display = k === 'buy_get' ? 'none' : ''; E('#oVL').firstChild.textContent = k === 'percent' ? '%' : k === 'bundle' ? L('سعر الكومبو','Bundle price') : L('جنيه خصم للقطعة','Pounds off each');
@@ -898,7 +899,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '77';
+const APP_VERSION = '78';
 
 function viewSettings(el){
   el.className = 'view';
@@ -915,7 +916,6 @@ function viewSettings(el){
   </div>`);
   cards.push(`<div class="card"><h3>${setIcon('clock')}${L('التاريخ والوقت','Date & time')}</h3>
     ${till ? '' : setRow(L('ساعة فوق','Clock on top'), '', swP('clock'))}
-    ${setRow(L('نظام الساعة','Clock style'), fmtTime(new Date()), segP('h24', [[false, L('12 ساعة','12-hour')], [true, L('24 ساعة','24-hour')]]))}
     ${setRow(L('شكل التاريخ','Date style'), fmtDate(new Date()), segP('dateStyle', [['long', L('طويل','Long')], ['short', L('أرقام','Numbers')]]))}
   </div>`);
   if (till){
@@ -993,7 +993,7 @@ function viewSettings(el){
   el.innerHTML = `<div class="settings">${cards.join('')}</div>`;
 
   // events
-  $$('[data-pk]', el).forEach(b => b.onclick = () => { const k = b.dataset.pk, v = b.dataset.pv; P[k] = typeof PREFS_DEF[k] === 'number' ? +v : typeof PREFS_DEF[k] === 'boolean' ? v === 'true' : v; savePrefs(); if (k === 'h24') tickClock(); viewSettings(el); });
+  $$('[data-pk]', el).forEach(b => b.onclick = () => { const k = b.dataset.pk, v = b.dataset.pv; P[k] = typeof PREFS_DEF[k] === 'number' ? +v : typeof PREFS_DEF[k] === 'boolean' ? v === 'true' : v; savePrefs(); viewSettings(el); });
   $$('[data-try]', el).forEach(b => b.onclick = () => { const k = b.dataset.try; const save = { ...P }; P.tapSound = P.saleSound = P.beep = true; k === 'beep' ? beep(true) : sound(k); Object.assign(P, save); });
   $$('[data-sw]', el).forEach(i => i.onchange = () => { P[i.dataset.sw] = i.checked; savePrefs(); if (i.dataset.sw === 'clock') renderShell('settings'); });
   $$('[data-lang]', el).forEach(b => b.onclick = () => { setLang(b.dataset.lang); renderShell('settings'); });
