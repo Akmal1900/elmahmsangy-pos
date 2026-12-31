@@ -123,12 +123,12 @@ async function salesQtyByProduct(days, info){
   const rows = await fetchAll('sale_items', 'product_id,qty,unit_price,options,sales!inner(created_at)', q => q.gte('sales.created_at', since.toISOString()).not('product_id','is',null));
   const nx = await fetchAll('nexchar_item_sales', 'product_id,qty,day', q => q.gte('day', localDate(since)).not('product_id','is',null)).catch(() => []);
   const byP = {};
-  const seen = (pid, qty, day) => { if (!info || !(qty > 0)) return; ((info.days ||= {})[pid] ||= new Set()).add(day); (info.all ||= new Set()).add(day); };
+  const seen = (pid, qty, day) => { if (!info) return; const k = ((info.qty ||= {})[pid] ||= {}); k[day] = (k[day] || 0) + qty; if (!(qty > 0)) return; ((info.days ||= {})[pid] ||= new Set()).add(day); (info.all ||= new Set()).add(day); };
   const use = (pid, qty, optIds, price, day) => {
     byP[pid] = (byP[pid] || 0) + qty; seen(pid, qty, day);
-    if (price != null) for (const r of bagTier(pid, Math.round(Math.abs(qty * price) * 100) / 100)) byP[r.ingredient_id] = (byP[r.ingredient_id] || 0) + Math.sign(qty) * +r.qty, seen(r.ingredient_id, qty, day);
+    if (price != null) for (const r of bagTier(pid, Math.round(Math.abs(qty * price) * 100) / 100)) byP[r.ingredient_id] = (byP[r.ingredient_id] || 0) + Math.sign(qty) * +r.qty, seen(r.ingredient_id, Math.sign(qty) * +r.qty, day);
     for (const r of S.recipes) if (r.product_id === pid && !r.once && (!r.option_id || optIds.includes(r.option_id)))
-      byP[r.ingredient_id] = (byP[r.ingredient_id] || 0) + qty * +r.qty, seen(r.ingredient_id, qty, day);
+      byP[r.ingredient_id] = (byP[r.ingredient_id] || 0) + qty * +r.qty, seen(r.ingredient_id, qty * +r.qty, day);
   };
   for (const r of rows){
     const optIds = r.options ? Object.entries(r.options).map(([g, n]) => S.options.find(o => o.product_id === r.product_id && o.group_name === g && o.name === n)?.id).filter(Boolean) : [];
@@ -145,49 +145,79 @@ async function salesQtyByProduct(days, info){
   return byP;
 }
 
+// How fast each item sells: only the days the store has sales for AND the item was there. An item that is finished stops counting at its last sale,
+// and a new one starts at its first. (Never fewer than 7 days, so two good days don't look like a whole month.)
+async function saleRates(look){
+  const info = { days: {}, all: new Set(), qty: {} };
+  const [byP, h] = await Promise.all([salesQtyByProduct(look, info), sb.rpc('item_history', { since: localDate(addDays(new Date(), -120)) }).then(r => r, () => ({}))]);
+  const hist = Object.fromEntries((Array.isArray(h.data) ? h.data : []).map(x => [x.product_id, { qty: +x.qty, first: x.first_day, last: x.last_day }]));
+  const all = [...info.all].sort(), week = localDate(addDays(new Date(), -7));
+  const of = p => {
+    const ds = [...(info.days[p.id] || [])].sort(), sold = byP[p.id] || 0, out = +p.stock <= 0, first = p.is_ingredient ? ds[0] : hist[p.id]?.first;
+    const from = first && first > all[0] ? first : all[0], to = out && ds.length ? ds.at(-1) : all.at(-1);
+    const there = Math.max(7, all.filter(d => d >= from && d <= to).length), rate = Math.max(0, sold / there);
+    const last7 = Object.entries(info.qty[p.id] || {}).reduce((a, [d, q]) => d >= week ? a + q : a, 0) / Math.min(8, Math.max(1, all.filter(d => d >= week).length));
+    return { sold, days: ds.length, lastDay: ds.at(-1) || '', there, rate, left: out ? 0 : Math.max(rate, last7) > 0 ? +p.stock / Math.max(rate, last7) : null };   // left: days until it finishes, at the faster of the two speeds
+  };
+  return { byP, info, hist, of, ok: Array.isArray(h.data) };
+}
+
 async function restockList(box){
   const cfg = S.settings.restock || { cover_days: 30, lookback_days: 30 };
   box.innerHTML = `<div class="row" style="margin-bottom:12px">
     <label style="width:170px">${L('يكفي كام يوم','Cover days')}<input id="rsCover" type="number" value="${cfg.cover_days}"></label>
     <label style="width:170px">${L('حسب مبيعات آخر (يوم)','Based on last (days)')}<input id="rsLook" type="number" value="${cfg.lookback_days}"></label>
     <button class="btn" id="rsGo" style="align-self:end">${L('احسب','Work it out')}</button>
-    <button class="btn alt" id="rsCsv" style="align-self:end">CSV</button></div><div id="rsOut" class="muted">…</div>`;
-  let last = [];
+    <button class="btn alt" id="rsCsv" style="align-self:end">CSV</button></div><div class="chips" id="rsV" style="margin-bottom:12px"></div><div id="rsOut" class="muted">…</div>`;
+  let last = [], gone = [], view = 'buy', draw = () => {};
+  const tabs = () => { const v = box.querySelector('#rsV'); v.innerHTML = [['buy', L('محتاج تشتريه','To buy'), last.length], ['gone', L('خلص من زمان','Finished long ago'), gone.length]].map(([k, n, c]) => `<button type="button" class="chip ${view === k ? 'on' : ''}" data-v="${k}">${n} (${c})</button>`).join('');
+    v.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { view = b.dataset.v; tabs(); draw(); }); };
   const run = async () => {
     const cover = +box.querySelector('#rsCover').value || 30, look = +box.querySelector('#rsLook').value || 30;
     box.querySelector('#rsOut').textContent = '…';
-    let byP; const info = { days: {}, all: new Set() }; try { byP = await salesQtyByProduct(look, info); } catch (e) { box.querySelector('#rsOut').textContent = t('offline'); return; }
+    let sr; try { sr = await saleRates(look); } catch (e) { box.querySelector('#rsOut').textContent = t('offline'); return; }
     const rows = [];
     for (const p of S.products){
       if (!p.active || !p.track_stock) continue;
-      const sold = byP[p.id] || 0; if (sold <= 0) continue;
-      const need = sold / look * cover - Math.max(0, +p.stock);
+      const x = sr.of(p), sold = x.sold; if (sold <= 0) continue;
+      const need = x.rate * cover - Math.max(0, +p.stock);
       if (need <= 0) continue;
       const unit = buyUnit(p, need), size = unitSize(p, unit);
       const n = unit === 'piece' && isLoose(p.unit) ? r2(need) : Math.ceil(r3(need / size));
-      const ds = [...(info.days[p.id] || [])].sort();
-      rows.push({ p, days: ds.length, lastDay: ds.at(-1) || '', sold, need: r2(need), unit, size, n, cost: n * size * +p.cost });
+      rows.push({ p, days: x.days, lastDay: x.lastDay, there: x.there, left: x.left, sold, need: r2(need), unit, size, n, cost: n * size * +p.cost });
     }
     last = rows;
+    // used to sell, and has been finished for the whole period, so the list above can't see it
+    gone = S.products.filter(p => p.active && p.track_stock && !p.is_ingredient && +p.stock <= 0 && !(sr.byP[p.id] > 0) && sr.hist[p.id]?.qty >= 10 && sr.hist[p.id].last)
+      .map(p => { const h = sr.hist[p.id], month = h.qty / Math.max(14, Math.round((new Date(h.last) - new Date(h.first)) / 864e5) + 1) * 30; return { p, last: h.last, month, profit: +p.cost ? month * (+p.price - +p.cost) : null }; })
+      .sort((a, b) => (b.profit ?? -1) - (a.profit ?? -1));
     const bySup = {}; rows.forEach(r => (bySup[r.p.supplier_id || 'none'] ||= []).push(r));
     const dm = d => d ? `${+d.slice(8)}/${+d.slice(5, 7)}` : '';
     // the grey line under each item: how many days its number is built on, so a thin one can be checked by eye
     const basis = r => `<div class="muted" style="font-size:12px;font-weight:400">${L(`على أساس مبيعات ${r.days} يوم من آخر ${look}`, `based on ${r.days} selling day${r.days === 1 ? '' : 's'} of the last ${look}`)}${r.lastDay ? ` · ${L('آخر بيعة','last sold')} ${dm(r.lastDay)}` : ''}${r.days < 7 ? ` · <span style="color:var(--red)">${L('أيام قليلة، راجعها','few days, check it')}</span>` : ''}</div>`;
-    const top = `<p class="muted">${L(`السيستم عنده مبيعات ${info.all.size} يوم من آخر ${look} يوم.`, `The system has sales for ${info.all.size} of the last ${look} days.`)}</p>`;
+    const top = `<p class="muted">${L(`السيستم عنده مبيعات ${sr.info.all.size} يوم من آخر ${look} يوم. الأيام اللي الصنف كان خلصان فيها مش محسوبة.`, `The system has sales for ${sr.info.all.size} of the last ${look} days. Days when an item was finished are not counted.`)}</p>`;
+    const left = r => r.left <= 0 ? `<span class="tag red">${L('خلص','Finished')}</span>` : r.left < 7 ? `<b style="color:var(--red)">${Math.max(1, Math.floor(r.left))} ${L('يوم','d')}</b>` : `${Math.floor(r.left)} ${L('يوم','d')}`;
+    draw = () => {
     box.querySelector('#rsOut').className = '';
+    if (view === 'gone') return box.querySelector('#rsOut').innerHTML = `<p class="muted">${L(`أصناف كانت بتتباع وخلصت، ومفيش منها بيع في آخر ${look} يوم. رجّع اللي كان ماشي كويس.`, `Items that used to sell, finished, and had no sales in the last ${look} days. Bring back the ones that did well.`)}</p>
+      ${gone.length ? `<table><thead><tr><th>${t('name')}</th><th>${L('المورد','Supplier')}</th><th>${L('آخر بيعة','Last sold')}</th><th>${L('كان بيتباع في الشهر','Sold per month')}</th><th>${L('ربحه في الشهر','Profit per month')}</th></tr></thead><tbody>
+      ${gone.map(r => `<tr><td>${esc(pName(r.p))}</td><td>${esc(S.suppliers.find(s => s.id === r.p.supplier_id)?.name || '')}</td><td class="num">${dm(r.last)}</td><td class="num">${Math.round(r.month)}</td><td class="num">${r.profit == null ? '—' : money(Math.round(r.profit))}</td></tr>`).join('')}</tbody></table>
+      <p class="muted">${L('الأرقام تقريبية، على سرعة بيعه وهو موجود.','Rough numbers, at the speed it sold while you had it.')}</p>` : `<p>${sr.ok ? L('مفيش.','None.') : t('offline')}</p>`}`;
     box.querySelector('#rsOut').innerHTML = Object.keys(bySup).length ? top + Object.entries(bySup).map(([sid, list]) => {
       const sup = S.suppliers.find(s => s.id === sid);
       return `<div class="section"><div class="row" style="align-items:center;gap:8px"><h3 class="grow" style="margin:0">${esc(sup ? sup.name : L('بدون مورد','No supplier'))} · ${money(list.reduce((a, r) => a + r.cost, 0))}</h3>
         <button class="btn sm" data-osheet="${esc(sid)}">${L('ورقة الطلب','Order sheet')}</button></div>
-      <table><thead><tr><th>${t('name')}</th><th>${L('اشتري','Buy')}</th><th>${L('اتباع','Sold')}</th><th>${t('stockQty')}</th><th>${L('تكلفة تقريبية','Approx. cost')}</th></tr></thead><tbody>
-      ${list.sort((a, b) => b.n - a.n).map(r => `<tr><td>${esc(pName(r.p))}${basis(r)}</td><td><b>${r.n} ${packFull(r.p, r.unit)}</b>${r.unit !== 'piece' ? ` <span class="muted">(${r3(r.n * r.size)} ${packName(r.p, 'piece')})</span>` : ''}</td>
-        <td class="num">${r2(r.sold)}</td><td class="num">${r2(r.p.stock)}</td><td class="num">${+r.p.cost ? money(r.cost) : '—'}</td></tr>`).join('')}</tbody></table></div>`;
+      <table><thead><tr><th>${t('name')}</th><th>${L('اشتري','Buy')}</th><th>${L('اتباع','Sold')}</th><th>${t('stockQty')}</th><th>${L('يخلص بعد','Finishes in')}</th><th>${L('تكلفة تقريبية','Approx. cost')}</th></tr></thead><tbody>
+      ${list.sort((a, b) => a.left - b.left || b.sold - a.sold).map(r => `<tr><td>${esc(pName(r.p))}${basis(r)}</td><td><b>${r.n} ${packFull(r.p, r.unit)}</b>${r.unit !== 'piece' ? ` <span class="muted">(${r3(r.n * r.size)} ${packName(r.p, 'piece')})</span>` : ''}</td>
+        <td class="num">${r2(r.sold)}</td><td class="num">${r2(r.p.stock)}</td><td class="num">${left(r)}</td><td class="num">${+r.p.cost ? money(r.cost) : '—'}</td></tr>`).join('')}</tbody></table></div>`;
     }).join('') : `<p>${L('مفيش حاجة محتاجة تتشتري دلوقتي.','Nothing needs buying right now.')}</p>`;
+    };
+    tabs(); draw();
   };
   box.querySelector('#rsGo').onclick = run;
   box.querySelector('#rsOut').onclick = e => { const b = e.target.closest('[data-osheet]'); if (b) orderSheet(b.dataset.osheet, last.filter(r => (r.p.supplier_id || 'none') === b.dataset.osheet)); };
-  box.querySelector('#rsCsv').onclick = () => downloadFile(`restock-${localDate()}.csv`, [csvRow(['supplier','item','buy','unit','pieces_in_unit','sold','stock','selling_days','last_sold'])]
-    .concat(last.map(r => csvRow([S.suppliers.find(s => s.id === r.p.supplier_id)?.name || '', r.p.name_ar, r.n, r.unit, r.size, r2(r.sold), r2(r.p.stock), r.days, r.lastDay]))).join('\n'));
+  box.querySelector('#rsCsv').onclick = () => downloadFile(`restock-${localDate()}.csv`, [csvRow(['supplier','item','buy','unit','pieces_in_unit','sold','stock','days_left','selling_days','last_sold'])]
+    .concat(last.map(r => csvRow([S.suppliers.find(s => s.id === r.p.supplier_id)?.name || '', r.p.name_ar, r.n, r.unit, r.size, r2(r.sold), r2(r.p.stock), Math.floor(r.left), r.days, r.lastDay]))).join('\n'));
   run();
 }
 
@@ -227,17 +257,22 @@ function orderSheet(sid, rows){
       ${E('#osN').value.trim() ? `<p>${esc(E('#osN').value.trim())}</p>` : ''}<script>print()<\/script></body></html>`); w.document.close(); };
 }
 
+// Money sitting still: nothing sold in the period, or so much stock that it lasts for months. What was delivered in the last 3 weeks is left out: too early to judge.
 async function deadStock(box){
-  box.innerHTML = `<div class="row" style="margin-bottom:12px"><label style="width:200px">${L('مباعش من (يوم)','Not sold for (days)')}<input id="dsD" type="number" value="30"></label>
+  box.innerHTML = `<div class="row wrap" style="margin-bottom:12px"><label style="width:200px">${L('حسب مبيعات آخر (يوم)','Based on last (days)')}<input id="dsD" type="number" value="30"></label>
+    <label style="width:200px">${L('يكفي أكتر من (شهر)','Lasts more than (months)')}<input id="dsM" type="number" step="any" value="4"></label>
     <button class="btn" id="dsGo" style="align-self:end">${L('اعرض','Show')}</button></div><div id="dsOut">…</div>`;
   const run = async () => {
-    const days = +box.querySelector('#dsD').value || 30;
-    let byP; try { byP = await salesQtyByProduct(days); } catch { box.querySelector('#dsOut').textContent = t('offline'); return; }
-    const list = S.products.filter(p => p.active && p.track_stock && +p.stock > 0 && !byP[p.id] && !p.is_ingredient)
-      .map(p => ({ p, val: +p.stock * +p.cost })).sort((a, b) => b.val - a.val);
-    box.querySelector('#dsOut').innerHTML = `<h3>${list.length} ${L('صنف','items')} · ${money(list.reduce((a, x) => a + x.val, 0))} ${L('فلوس واقفة','tied up')}</h3>
-      <table><thead><tr><th>${t('name')}</th><th>${t('stockQty')}</th><th>${L('القيمة','Value')}</th></tr></thead><tbody>
-      ${list.map(x => `<tr><td>${esc(pName(x.p))}</td><td class="num">${r2(x.p.stock)}</td><td class="num">${money(x.val)}</td></tr>`).join('')}</tbody></table>`;
+    const days = +box.querySelector('#dsD').value || 30, months = +box.querySelector('#dsM').value || 4;
+    let sr, fresh; try { sr = await saleRates(days);
+      fresh = new Set((await fetchAll('purchase_items', 'product_id,purchases!inner(created_at,status)', q => q.gte('purchases.created_at', addDays(startOfDay(new Date()), -21).toISOString()))).filter(r => r.purchases?.status !== 'cancelled').map(r => r.product_id));
+    } catch { box.querySelector('#dsOut').textContent = t('offline'); return; }
+    const all = S.products.filter(p => p.active && p.track_stock && +p.stock > 0 && !p.is_ingredient).map(p => { const x = sr.of(p); return { p, sold: x.sold, m: x.rate > 0 ? +p.stock / x.rate / 30 : null, val: +p.stock * +p.cost }; }).filter(x => x.m == null || x.m > months);
+    const list = all.filter(x => !fresh.has(x.p.id)).sort((a, b) => b.val - a.val), wait = all.length - list.length;
+    box.querySelector('#dsOut').innerHTML = `<h3>${list.length} ${L('صنف','items')} · ${money(r2(list.reduce((a, x) => a + x.val, 0)))} ${L('فلوس واقفة','tied up')}</h3>
+      <p class="muted">${L('متشتريش منهم دلوقتي.','Don\'t buy more of these for now.')}${wait ? ' ' + L(`${wait} صنف وصلوا في آخر 3 أسابيع مش هنا، لسه بدري عليهم.`, `${wait} items delivered in the last 3 weeks are left out: too early to judge.`) : ''}</p>
+      <table><thead><tr><th>${t('name')}</th><th>${t('stockQty')}</th><th>${L('اتباع','Sold')}</th><th>${L('يكفي','Lasts')}</th><th>${L('القيمة','Value')}</th></tr></thead><tbody>
+      ${list.map(x => `<tr><td>${esc(pName(x.p))}</td><td class="num">${r2(x.p.stock)}</td><td class="num">${r2(x.sold)}</td><td class="num">${x.m == null ? `<span class="tag red">${L('مباعش','No sales')}</span>` : x.m > 24 ? L('أكتر من سنتين','over 2 years') : `${Math.round(x.m)} ${L('شهر','months')}`}</td><td class="num">${+x.p.cost ? money(r2(x.val)) : '—'}</td></tr>`).join('')}</tbody></table>`;
   };
   box.querySelector('#dsGo').onclick = run; run();
 }
