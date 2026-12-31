@@ -3,10 +3,10 @@ const stockTab = { tab: 'list', q: '', filter: 'all' };
 
 function viewStock(el){
   el.className = 'view';
-  const tabs = [['list', L('المخزون','Stock')], ['count', L('جرد','Count')], ['waste', L('هالك','Wastage')], ['restock', L('قائمة الشراء الشهرية','Monthly restock')], ['dead', L('أصناف واقفة','Dead stock')]];
+  const tabs = [['list', L('المخزون','Stock')], ['count', L('جرد','Count')], ['waste', L('هالك','Wastage')], ['restock', L('قائمة الشراء الشهرية','Monthly restock')], ['dead', L('أصناف واقفة','Dead stock')], ['events', L('حفلات ومناسبات','Events')]];
   el.innerHTML = `<div class="tabs">${tabs.map(([k, n]) => `<button data-t="${k}" class="${stockTab.tab===k?'on':''}">${n}</button>`).join('')}</div><div id="stBody"></div>`;
   $$('.tabs button', el).forEach(b => b.onclick = () => { stockTab.tab = b.dataset.t; viewStock(el); });
-  ({ list: stockList, count: stockCount, waste: stockWaste, restock: restockList, dead: deadStock })[stockTab.tab]($('#stBody'));
+  ({ list: stockList, count: stockCount, waste: stockWaste, restock: restockList, dead: deadStock, events: eventsPage })[stockTab.tab]($('#stBody'));
 }
 
 function stockList(box){
@@ -145,21 +145,104 @@ async function salesQtyByProduct(days, info){
   return byP;
 }
 
+/* Events: parties and special days. Each day of a past event is compared with up to 4 normal days near it, on the same day of the week. */
+const pctTxt = f => { const n = Math.round((f - 1) * 100); return n ? `<span dir="ltr">${n > 0 ? '+' : '−'}${Math.abs(n)}%</span>` : L('زي العادي','as usual'); };
+const eventDays = e => { const out = []; for (let d = e.day_from; d <= e.day_to; d = localDate(addDays(new Date(d + 'T12:00:00'), 1))) out.push(d); return out; };
+const eventWhen = e => { const f = d => new Date(d + 'T12:00:00').toLocaleDateString(LANG === 'ar' ? 'ar-EG' : 'en-GB', { weekday:'long', day:'numeric', month:'long' }); return e.day_from === e.day_to ? f(e.day_from) : `${f(e.day_from)} ${L('لحد','to')} ${f(e.day_to)}`; };
+async function eventModel(){
+  const today = localDate(), [ev, tot] = await Promise.all([sb.from('events').select('*').order('day_from', { ascending: false }), sb.rpc('day_totals', { since: localDate(addDays(new Date(), -400)) })]);
+  if (ev.error || tot.error || !Array.isArray(tot.data)) throw ev.error || tot.error || new Error('offline');
+  const list = ev.data || [], day = Object.fromEntries(tot.data.filter(x => +x.total > 0 && x.day < today).map(x => [x.day, +x.total])), busy = new Set(list.flatMap(eventDays));
+  const dow = d => new Date(d + 'T12:00:00').getDay(), gap = (a, b) => Math.abs(new Date(a + 'T12:00:00') - new Date(b + 'T12:00:00')) / 864e5;
+  const mid = a => { const s = [...a].sort((x, y) => x - y), n = s.length; return n ? n % 2 ? s[n >> 1] : (s[n / 2 - 1] + s[n / 2]) / 2 : 0; };
+  const plain = Object.keys(day).filter(d => !busy.has(d));
+  const like = d => plain.filter(x => dow(x) === dow(d) && gap(x, d) <= 45).sort((a, b) => gap(a, d) - gap(b, d)).slice(0, 4);
+  const clamp = x => Math.min(5, Math.max(0.2, x));
+  // what a day took, what a normal one takes, and how many times bigger it was
+  const of = d => { const near = like(d), norm = mid(near.map(x => day[x])); return day[d] && near.length >= 2 ? { d, took: day[d], norm, f: clamp(day[d] / norm), near: near.filter(x => day[x] > norm * 0.3) } : null; };
+  for (const e of list){ e.days = eventDays(e); e.res = e.day_to < today ? e.days.map(of).filter(Boolean) : []; e.f = e.res.length ? clamp(sum(e.res, r => r.took) / sum(e.res, r => r.norm)) : null; e.next = e.day_to >= today; }
+  const past = list.filter(e => e.f), same = (a, b) => a.name.trim().toLowerCase() === b.name.trim().toLowerCase();
+  // an event that is coming: what was typed for it, or how the ones with the same name went, or all of them
+  for (const e of list.filter(e => e.next)){ const s = past.filter(x => same(x, e)), use = s.length ? s : past; e.basis = use; e.same = s.length > 0;
+    e.typed = e.expect_pct != null; e.exp = e.typed ? 1 + +e.expect_pct / 100 : use.length ? sum(use, x => x.f) / use.length : null; }
+  const recent = plain.filter(d => gap(d, today) <= 60), avg = l => l.length ? sum(l, d => day[d]) / l.length : 0, all = avg(recent);
+  const weekday = d => { const a = avg(recent.filter(x => dow(x) === dow(d))); return a && all ? a / all : 1; };
+  return { list, past, of, weekday, busy };
+}
+const itemDays = async res => { const days = [...new Set(res.flatMap(r => [r.d, ...r.near]))]; if (!days.length) return {}; const { data, error } = await sb.rpc('item_day_qty', { days }); if (error) throw error; return data || {}; };
+// how much more (or less) one item sold on event days; a few pieces prove little, so it leans on the whole store's number
+const itemEffect = (res, q, id, f) => { let e = 0, n = 0; for (const r of res){ e += +q[r.d]?.[id] || 0; n += r.near.length ? sum(r.near, x => +q[x]?.[id] || 0) / r.near.length : 0; } return e > 0 ? Math.min(5, Math.max(0.2, (e + 5 * f) / (n + 5))) : f; };
+
+async function eventsPage(box){
+  box.innerHTML = '…'; let m; try { m = await eventModel(); } catch { return box.innerHTML = `<p class="muted">${t('offline')}</p>`; }
+  const again = () => eventsPage(box), next = m.list.filter(e => e.next).reverse(), past = m.list.filter(e => !e.next);
+  const btns = e => `<td><div class="row" style="gap:6px;justify-content:flex-end"><button class="btn alt sm" data-ed="${e.id}">${t('edit')}</button></div></td>`;
+  box.innerHTML = `<div class="row wrap" style="align-items:center;margin-bottom:12px"><p class="muted grow" style="margin:0">${L('سجّل أي حفلة أو يوم مختلف. السيستم يقارنه بالأيام العادية اللي زيه، ويحسب حسابه في قائمة الشراء.','Add any party or unusual day. It is compared with normal days like it, and the buy list plans for the next one.')}</p><button class="btn" id="evAdd">+ ${L('مناسبة جديدة','New event')}</button></div>
+    <div class="section"><h3>${L('جاية','Coming')}</h3>${next.length ? `<table><thead><tr><th>${L('المناسبة','Event')}</th><th>${L('اليوم','Day')}</th><th>${L('متوقع','Expected')}</th><th></th></tr></thead><tbody>${next.map(e => `<tr><td><b>${esc(e.name)}</b></td><td>${eventWhen(e)}</td><td>${e.exp ? `<b>${pctTxt(e.exp)}</b> <span class="muted">${e.typed ? L('إنت كتبتها','you typed it') : e.same ? e.basis.length === 1 ? L('زي المرة اللي فاتت','like last time') : L(`متوسط ${e.basis.length} مرات قبل كده`, `average of ${e.basis.length} times before`) : e.basis.length === 1 ? L(`زي ${esc(e.basis[0].name)}`, `like ${esc(e.basis[0].name)}`) : L(`متوسط ${e.basis.length} مناسبات فاتت`, `average of ${e.basis.length} past events`)}</span>` : `<span class="muted">${L('لسه مفيش مناسبات قديمة يقيس عليها','no past events to go by yet')}</span>`}</td>${btns(e)}</tr>`).join('')}</tbody></table>` : `<p class="muted">${L('مفيش.','None.')}</p>`}</div>
+    <div class="section"><h3>${L('فاتت','Past')}</h3>${past.length ? `<table><thead><tr><th>${L('المناسبة','Event')}</th><th>${L('اليوم','Day')}</th><th>${L('مبيعات اليوم','Sales')}</th><th>${L('اليوم العادي','A normal day')}</th><th>${L('الفرق','Difference')}</th><th></th></tr></thead><tbody>${past.map(e => `<tr class="${e.f ? 'clickable' : ''}" data-ev="${e.id}"><td><b>${esc(e.name)}</b></td><td>${eventWhen(e)}</td>${e.f ? `<td class="num">${money(Math.round(sum(e.res, r => r.took)))}</td><td class="num">${money(Math.round(sum(e.res, r => r.norm)))}</td><td><span class="tag ${e.f >= 1 ? 'green' : 'red'}">${pctTxt(e.f)}</span></td>` : `<td colspan="3" class="muted">${L('مفيش مبيعات كفاية للمقارنة','not enough sales to compare')}</td>`}${btns(e)}</tr>`).join('')}</tbody></table><p class="muted">${L('دوس على المناسبة تشوف إيه اللي اتباع أكتر.','Click an event to see what sold more.')}</p>` : `<p class="muted">${L('مفيش.','None.')}</p>`}</div>`;
+  const by = id => m.list.find(e => e.id === id);
+  $('#evAdd', box).onclick = () => editEvent(null, m, again);
+  $$('[data-ed]', box).forEach(b => b.onclick = ev => { ev.stopPropagation(); editEvent(by(b.dataset.ed), m, again); });
+  $$('tr.clickable[data-ev]', box).forEach(r => r.onclick = () => eventItems(by(r.dataset.ev)));
+}
+
+function editEvent(e, m, done){
+  const today = localDate(), names = [...new Set(m.list.map(x => x.name))];
+  const w = modal(`<h3>${e ? L('تعديل المناسبة','Edit event') : L('مناسبة جديدة','New event')}</h3>
+    <label>${L('الاسم','Name')}<input id="evN" list="evNs" value="${esc(e?.name || '')}" placeholder="${L('مثلاً: حفلة، ماتش، أول يوم مدارس','e.g. party, match, first day of school')}"></label><datalist id="evNs">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+    <div class="row"><label class="grow">${L('اليوم','Day')}<input id="evF" type="date" value="${e?.day_from || today}"></label><label class="grow">${L('لحد (لو أكتر من يوم)','Until (if more than a day)')}<input id="evT" type="date" value="${e && e.day_to !== e.day_from ? e.day_to : ''}"></label></div>
+    <label id="evPL">${L('متوقع يزوّد كام %؟ (لو هيقلل اكتب بالسالب)','Expected change in % (minus if less)')}<input id="evP" type="number" step="any" value="${e?.expect_pct ?? ''}" placeholder="${L('سيبها فاضية والسيستم يحسبها من اللي فات','leave empty: worked out from past events')}"></label>
+    <div class="foot">${e ? `<button class="btn danger" id="evDel">${t('del')}</button>` : ''}<button class="btn alt" data-x>${t('cancel')}</button><button class="btn" data-ok>${t('save')}</button></div>`);
+  const E = s => w.el.querySelector(s), show = () => { E('#evPL').style.display = (E('#evT').value || E('#evF').value) >= today ? '' : 'none'; };
+  E('#evF').onchange = E('#evT').onchange = show; show();
+  E('[data-x]').onclick = () => w.close();
+  if (e) E('#evDel').onclick = async () => { if (!await confirmBox(L(`مسح ${e.name}؟`, `Delete ${e.name}?`))) return; const { error } = await sb.from('events').delete().eq('id', e.id); if (error) return toast(error.message, true); logAct('event_delete', { name: e.name, day: e.day_from }); w.close(); done(); };
+  E('[data-ok]').onclick = async () => {
+    const name = E('#evN').value.trim(), from = E('#evF').value, to = E('#evT').value || from, p = E('#evP').value;
+    if (!name) return toast(L('اكتب الاسم','Enter a name'), true);
+    if (!from || to < from) return toast(L('راجع التاريخ','Check the date'), true);
+    if (eventDays({ day_from: from, day_to: to }).length > 31) return toast(L('المناسبة أطول من شهر','The event is longer than a month'), true);
+    if (p !== '' && !(+p > -100 && +p <= 400)) return toast(L('راجع النسبة','Check the percentage'), true);
+    const row = { name, day_from: from, day_to: to, expect_pct: to >= today && p !== '' ? +p : null };
+    E('[data-ok]').disabled = true; const { error } = e ? await sb.from('events').update(row).eq('id', e.id) : await sb.from('events').insert(row);
+    if (error){ E('[data-ok]').disabled = false; return toast(error.message, true); }
+    logAct('event_save', row); toast(t('saved')); w.close(); done(); };
+}
+
+// what sold more, and less, than on a normal day
+async function eventItems(e){
+  let q; try { q = await itemDays(e.res); } catch (err) { return toast(err.message, true); }
+  const ids = new Set(Object.values(q).flatMap(Object.keys));
+  const rows = [...ids].map(id => { const p = prodById(id); let got = 0, n = 0; for (const r of e.res){ got += +q[r.d]?.[id] || 0; n += r.near.length ? sum(r.near, x => +q[x]?.[id] || 0) / r.near.length : 0; } return { p, got, n, d: (got - n) * (+p?.price || 0) }; }).filter(r => r.p);
+  const tb = l => `<table><thead><tr><th>${t('name')}</th><th>${L('اتباع','Sold')}</th><th>${L('العادي','Normal')}</th></tr></thead><tbody>${l.map(r => `<tr><td>${esc(pName(r.p))}</td><td class="num">${r2(r.got)}</td><td class="num">${Math.round(r.n * 10) / 10}</td></tr>`).join('')}</tbody></table>`;
+  const up = rows.filter(r => r.d > 0).sort((a, b) => b.d - a.d).slice(0, 12), down = rows.filter(r => r.d < 0).sort((a, b) => a.d - b.d).slice(0, 6);
+  const w = modal(`<h3>${esc(e.name)} <span class="muted" style="font-weight:400">${eventWhen(e)} · ${pctTxt(e.f)}</span></h3>${up.length ? `<b>${L('اتباع أكتر من العادي','Sold more than usual')}</b>${tb(up)}` : ''}${down.length ? `<b>${L('اتباع أقل','Sold less')}</b>${tb(down)}` : ''}<div class="foot"><button class="btn alt" data-x>${L('قفل','Close')}</button></div>`);
+  w.el.querySelector('[data-x]').onclick = () => w.close();
+}
+
 // How fast each item sells: only the days the store has sales for AND the item was there. An item that is finished stops counting at its last sale,
 // and a new one starts at its first. (Never fewer than 7 days, so two good days don't look like a whole month.)
-async function saleRates(look){
+async function saleRates(look, cover = 0){
   const info = { days: {}, all: new Set(), qty: {} };
-  const [byP, h] = await Promise.all([salesQtyByProduct(look, info), sb.rpc('item_history', { since: localDate(addDays(new Date(), -120)) }).then(r => r, () => ({}))]);
+  const [byP, h, em] = await Promise.all([salesQtyByProduct(look, info), sb.rpc('item_history', { since: localDate(addDays(new Date(), -120)) }).then(r => r, () => ({})), eventModel().catch(() => null)]);
+  // events: a past one inside the period is brought back to a normal day, so it doesn't swell the usual speed; one that is coming adds (or takes off) its own share
+  const today = localDate(), until = localDate(addDays(new Date(), cover)), pastF = {}, coming = [];
+  let q = {};
+  if (em){ const old = em.past.flatMap(e => e.res).filter(r => info.all.has(r.d)); for (const r of old) pastF[r.d] = r;
+    const nx = cover ? em.list.filter(e => e.next && e.exp && e.day_from <= until) : [];
+    const need = [...old, ...nx.filter(e => !e.typed).flatMap(e => e.basis.flatMap(x => x.res))]; if (need.length) try { q = await itemDays(need); } catch {}
+    for (const e of nx) coming.push({ e, days: e.days.filter(d => d >= today && d <= until), f: p => e.typed || p.is_ingredient ? e.exp : itemEffect(e.basis.flatMap(x => x.res), q, p.id, e.exp) }); }
   const hist = Object.fromEntries((Array.isArray(h.data) ? h.data : []).map(x => [x.product_id, { qty: +x.qty, first: x.first_day, last: x.last_day }]));
   const all = [...info.all].sort(), week = localDate(addDays(new Date(), -7));
   const of = p => {
     const ds = [...(info.days[p.id] || [])].sort(), sold = byP[p.id] || 0, out = +p.stock <= 0, first = p.is_ingredient ? ds[0] : hist[p.id]?.first;
     const from = first && first > all[0] ? first : all[0], to = out && ds.length ? ds.at(-1) : all.at(-1);
-    const there = Math.max(7, all.filter(d => d >= from && d <= to).length), rate = Math.max(0, sold / there);
+    const there = Math.max(7, all.filter(d => d >= from && d <= to).length), rate = Math.max(0, (sold - Object.entries(pastF).reduce((a, [d, r]) => a + (info.qty[p.id]?.[d] || 0) * (1 - 1 / (p.is_ingredient ? r.f : itemEffect([r], q, p.id, r.f))), 0)) / there);
+    const extra = coming.map(c => ({ e: c.e, n: rate * sum(c.days, d => em.weekday(d)) * (c.f(p) - 1) })).filter(x => x.n);
     const last7 = Object.entries(info.qty[p.id] || {}).reduce((a, [d, q]) => d >= week ? a + q : a, 0) / Math.min(8, Math.max(1, all.filter(d => d >= week).length));
-    return { sold, days: ds.length, lastDay: ds.at(-1) || '', there, rate, left: out ? 0 : Math.max(rate, last7) > 0 ? +p.stock / Math.max(rate, last7) : null };   // left: days until it finishes, at the faster of the two speeds
+    return { sold, days: ds.length, lastDay: ds.at(-1) || '', there, rate, extra, left: out ? 0 : Math.max(rate, last7) > 0 ? +p.stock / Math.max(rate, last7) : null };   // left: days until it finishes, at the faster of the two speeds
   };
-  return { byP, info, hist, of, ok: Array.isArray(h.data) };
+  return { byP, info, hist, of, coming, ok: Array.isArray(h.data) };
 }
 
 async function restockList(box){
@@ -175,16 +258,16 @@ async function restockList(box){
   const run = async () => {
     const cover = +box.querySelector('#rsCover').value || 30, look = +box.querySelector('#rsLook').value || 30;
     box.querySelector('#rsOut').textContent = '…';
-    let sr; try { sr = await saleRates(look); } catch (e) { box.querySelector('#rsOut').textContent = t('offline'); return; }
+    let sr; try { sr = await saleRates(look, cover); } catch (e) { box.querySelector('#rsOut').textContent = t('offline'); return; }
     const rows = [];
     for (const p of S.products){
       if (!p.active || !p.track_stock) continue;
       const x = sr.of(p), sold = x.sold; if (sold <= 0) continue;
-      const need = x.rate * cover - Math.max(0, +p.stock);
+      const need = x.rate * cover + sum(x.extra, y => y.n) - Math.max(0, +p.stock);
       if (need <= 0) continue;
       const unit = buyUnit(p, need), size = unitSize(p, unit);
       const n = unit === 'piece' && isLoose(p.unit) ? r2(need) : Math.ceil(r3(need / size));
-      rows.push({ p, days: x.days, lastDay: x.lastDay, there: x.there, left: x.left, sold, need: r2(need), unit, size, n, cost: n * size * +p.cost });
+      rows.push({ p, days: x.days, lastDay: x.lastDay, there: x.there, left: x.left, extra: x.extra, sold, need: r2(need), unit, size, n, cost: n * size * +p.cost });
     }
     last = rows;
     // used to sell, and has been finished for the whole period, so the list above can't see it
@@ -194,8 +277,8 @@ async function restockList(box){
     const bySup = {}; rows.forEach(r => (bySup[r.p.supplier_id || 'none'] ||= []).push(r));
     const dm = d => d ? `${+d.slice(8)}/${+d.slice(5, 7)}` : '';
     // the grey line under each item: how many days its number is built on, so a thin one can be checked by eye
-    const basis = r => `<div class="muted" style="font-size:12px;font-weight:400">${L(`على أساس مبيعات ${r.days} يوم من آخر ${look}`, `based on ${r.days} selling day${r.days === 1 ? '' : 's'} of the last ${look}`)}${r.lastDay ? ` · ${L('آخر بيعة','last sold')} ${dm(r.lastDay)}` : ''}${r.days < 7 ? ` · <span style="color:var(--red)">${L('أيام قليلة، راجعها','few days, check it')}</span>` : ''}</div>`;
-    const top = `<p class="muted">${L(`السيستم عنده مبيعات ${sr.info.all.size} يوم من آخر ${look} يوم. الأيام اللي الصنف كان خلصان فيها مش محسوبة.`, `The system has sales for ${sr.info.all.size} of the last ${look} days. Days when an item was finished are not counted.`)}</p>`;
+    const basis = r => `<div class="muted" style="font-size:12px;font-weight:400">${L(`على أساس مبيعات ${r.days} يوم من آخر ${look}`, `based on ${r.days} selling day${r.days === 1 ? '' : 's'} of the last ${look}`)}${r.lastDay ? ` · ${L('آخر بيعة','last sold')} ${dm(r.lastDay)}` : ''}${r.days < 7 ? ` · <span style="color:var(--red)">${L('أيام قليلة، راجعها','few days, check it')}</span>` : ''}${r.extra.filter(y => Math.abs(y.n) >= (isLoose(r.p.unit) ? 0.05 : 0.5)).map(y => ` · <b style="color:var(--blue)"><span dir="ltr">${y.n > 0 ? '+' : '−'}${isLoose(r.p.unit) ? r2(Math.abs(y.n)) : Math.round(Math.abs(y.n))}</span> ${L('عشان','for')} ${esc(y.e.name)}</b>`).join('')}</div>`;
+    const top = `<p class="muted">${L(`السيستم عنده مبيعات ${sr.info.all.size} يوم من آخر ${look} يوم. الأيام اللي الصنف كان خلصان فيها مش محسوبة.`, `The system has sales for ${sr.info.all.size} of the last ${look} days. Days when an item was finished are not counted.`)}</p>${sr.coming.map(c => `<p><span class="tag">${L('محسوب','Planned')}</span> <b>${esc(c.e.name)}</b> · ${eventWhen(c.e)} · ${pctTxt(c.e.exp)}</p>`).join('')}`;
     const left = r => r.left <= 0 ? `<span class="tag red">${L('خلص','Finished')}</span>` : r.left < 7 ? `<b style="color:var(--red)">${Math.max(1, Math.floor(r.left))} ${L('يوم','d')}</b>` : `${Math.floor(r.left)} ${L('يوم','d')}`;
     draw = () => {
     box.querySelector('#rsOut').className = '';
