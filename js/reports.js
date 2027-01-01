@@ -409,7 +409,7 @@ async function plCalc(from, to){
   const [items, cash, waste, pay, fixed] = await Promise.all([itemsRange(from, to), cashRange(from, to), movesRange(from, to, 'waste'),
     typeof payrollRange === 'function' ? payrollRange(d1, d2).catch(() => []) : [], typeof monthlyCostsRange === 'function' ? monthlyCostsRange(d1, d2).catch(() => 0) : 0]);
   const tips = sum(await tipsRange(from, to), p => p.tip), fees = r2(await feesRange(from, to));
-  const salaries = sum(pay, p => p.earned);
+  const salaries = sum(pay, p => p.cost);
   // what workers took: its price comes off the salary that is counted in full above, and the goods cost what they cost
   const wk = r2(sum(pay, p => p.took - p.tookCost));
   const diffs = await realDiffs(from, to).catch(() => []), dAll = sum(diffs, x => x.dAll);

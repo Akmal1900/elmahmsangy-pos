@@ -42,17 +42,20 @@ async function payrollRange(fromDay, toDay){
   if (ws.error || pays.error) throw ws.error || pays.error;
   const out = [], tc = targetCfg();
   for (const w of ws.data || []){
-    const target = sum(targetDays(wSales.filter(s => s.waiter_id === w.id), tc), d => d.pay), advs = adv.filter(a => a.worker_id === w.id), took = wItems.filter(r => r.worker_id === w.id);
+    const mine = pays.data.filter(x => x.worker_id === w.id), off = (k, day) => !!mine.find(x => x.month.slice(0, 7) === day.slice(0, 7))?.skip?.includes(k);   // crossed out on that month's salary: not counted
+    const tds = targetDays(wSales.filter(s => s.waiter_id === w.id), tc), advs = adv.filter(a => a.worker_id === w.id), took = wItems.filter(r => r.worker_id === w.id), on = took.filter(r => !off('took', localDate(new Date(r.taken_at))));
+    const target = sum(tds.filter(d => !off('target', d.day)), d => d.pay), full = { target: sum(tds, d => d.pay), adv: sum(advs, a => a.amount), took: sum(took, witTotal) };
     let salary = 0, typed = null;
     for (let m = m1; m <= m2; m = ymShift(m, 1)){
-      const row = pays.data.find(x => x.worker_id === w.id && x.month.slice(0, 7) === m), days = ymDays(m);
+      const row = mine.find(x => x.month.slice(0, 7) === m && x.salary != null), days = ymDays(m);
       if (row) typed = +row.salary;
-      const full = row ? +row.salary : w.active && m >= localDate(new Date(w.created_at)).slice(0, 7) ? +w.salary || 0 : 0;
-      salary += full * days.filter(d => d >= fromDay && d <= toDay).length / days.length;
+      const month = row ? +row.salary : w.active && m >= localDate(new Date(w.created_at)).slice(0, 7) ? +w.salary || 0 : 0;
+      salary += month * days.filter(d => d >= fromDay && d <= toDay).length / days.length;
     }
-    if (!w.active && typed == null && !target && !took.length && !advs.length) continue;
-    const t = { w, typed, salary, target, advs, advance: sum(advs, a => a.amount), took: sum(took, witTotal), tookCost: sum(took, r => r.qty * r.unit_cost) };
+    if (!w.active && typed == null && !full.target && !took.length && !advs.length) continue;
+    const t = { w, typed, salary, target, advs, full, skip: mine.find(x => x.month.slice(0, 7) === m2)?.skip || [], advance: sum(advs.filter(a => !off('adv', a.day)), a => a.amount), took: sum(on, witTotal), tookCost: sum(took, r => r.qty * r.unit_cost) };
     t.earned = salary + target;   // the target is paid with the month's salary
+    t.cost = t.earned + t.full.adv - t.advance;   // an advance that is not taken off the salary is money paid on top of it
     t.net = t.earned - t.advance - t.took; out.push(t);
   }
   return out;
@@ -85,32 +88,37 @@ async function wkSummary(box){
   box.innerHTML = '…';
   const days = ymDays(MON.ym), again = () => wkSummary(box), nav = monthNav(again); let rows;
   try { rows = await payrollRange(days[0], days.at(-1)); } catch { return box.innerHTML = `<p class="muted">${t('offline')}</p>`; }
-  const target = rows.some(r => r.target);
+  const target = rows.some(r => r.full.target);
+  // a number with its ×: crossed out = not counted in what he gets
+  const cell = (r, k, attr) => { const v = r.full[k], x = r.skip.includes(k), txt = x ? `<s class="muted">${M2(v)}</s>` : M2(v); if (!v) return '<td></td>';
+    return `<td class="num"><span class="xo">${attr ? `<button class="btn alt sm" data-${attr}="${r.w.id}" title="${L('شوفها بالتفصيل','See the details')}">${txt}</button>` : txt}<button class="xo-b ${x ? 'on' : ''}" data-xo="${k}" data-xw="${r.w.id}" title="${x ? L('رجّعها تتحسب','Count it again') : L('اشطبها، متتحسبش','Cross it out, don\'t count it')}">${x ? '↺' : '×'}</button></span></td>`; };
   box.innerHTML = `<div class="row" style="justify-content:flex-end;margin-bottom:10px">${nav.html}</div>
     ${kpiRowM([[L('مرتبات الشهر','Salaries this month'), M2(sum(rows, r => r.earned))], [L('السلف','Advances'), M2(sum(rows, r => r.advance))], [L('حاجات من المحل','Taken from the store'), M2(sum(rows, r => r.took))], [L('يتقبض','Still to pay'), M2(sum(rows, r => r.net)), 'main']])}
     ${rows.length ? `<div class="table-wrap"><table class="sal"><thead><tr><th>${L('العامل','Worker')}</th><th>${L('راتب الشهر','Salary for the month')}</th>${target ? `<th>+ ${L('التارجت','Target')}</th>` : ''}<th>− ${L('سلف','Advances')}</th><th>− ${L('حاجات من المحل','From the store')}</th><th>${L('يقبض','To pay')}</th></tr></thead><tbody>
       ${rows.map(r => `<tr data-w="${r.w.id}"><td><b>${esc(r.w.name)}</b>${r.w.active ? '' : ` <span class="tag">${L('متوقف','Inactive')}</span>`}</td>
-        <td><input type="number" step="any" min="0" inputmode="decimal" data-sal="${r.w.id}" value="${r.typed ?? ''}" placeholder="${r2(r.salary)}"></td>${target ? `<td class="num">${r.target ? M2(r.target) : ''}</td>` : ''}
-        <td class="num">${r.advance ? `<button class="btn alt sm" data-adv="${r.w.id}" title="${L('شوفها بالتفصيل','See the details')}">${M2(r.advance)}</button>` : ''}</td>
-        <td class="num">${r.took ? `<button class="btn alt sm" data-took="${r.w.id}" title="${L('شوفها بالتفصيل','See the details')}">${M2(r.took)}</button>` : ''}</td><td class="num sal-net ${r.net < 0 ? 'down' : ''}"><b>${M2(r.net)}</b></td></tr>`).join('')}
+        <td><input type="number" step="any" min="0" inputmode="decimal" data-sal="${r.w.id}" value="${r.typed ?? ''}" placeholder="${r2(r.salary)}"></td>${target ? cell(r, 'target') : ''}${cell(r, 'adv', 'adv')}${cell(r, 'took', 'took')}<td class="num sal-net ${r.net < 0 ? 'down' : ''}"><b>${M2(r.net)}</b></td></tr>`).join('')}
       </tbody></table></div>
-    <p class="muted">${L('اكتب راتب الشهر النهائي لكل عامل. لو سبت الخانة فاضية بيتحسب مرتبه الشهري العادي (الرقم الباهت).','Type each worker\'s final salary for the month. If the box is empty, his usual monthly salary is used (the faint number).')}${target ? ' ' + L('التارجت بيتزود لوحده، فمتحسبوش في الراتب.','The target is added by itself, so leave it out of the salary.') : ''}</p>
+    <p class="muted">${L('اكتب راتب الشهر النهائي لكل عامل. لو سبت الخانة فاضية بيتحسب مرتبه الشهري العادي (الرقم الباهت).','Type each worker\'s final salary for the month. If the box is empty, his usual monthly salary is used (the faint number).')}${target ? ' ' + L('التارجت بيتزود لوحده، فمتحسبوش في الراتب.','The target is added by itself, so leave it out of the salary.') : ''} ${L('علامة × بتشطب الرقم وميتحسبش.','× crosses a number out, so it is not counted.')}</p>
     <button class="btn alt" id="wkCsv">${L('تنزيل CSV','Download CSV')}</button>` : `<div class="empty muted">${L('ضيف العمال الأول من تبويب "العمال".','Add your workers first in the "Workers" tab.')}</div>`}`;
   nav.wire(box);
   $$('[data-sal]', box).forEach(i => { i.onkeydown = e => { if (e.key === 'Enter') i.blur(); };
     i.onchange = async () => {
       const id = i.dataset.sal, month = MON.ym + '-01', v = num(i.value), r = rows.find(x => x.w.id === id);
       if (v != null && !(v >= 0)) { i.value = r.typed ?? ''; return toast(L('اكتب رقم صح','Enter a valid number'), true); }
-      const { error } = v == null ? await sb.from('worker_pay').delete().eq('worker_id', id).eq('month', month)
-        : await sb.from('worker_pay').upsert({ worker_id: id, month, salary: r2(v), updated_at: new Date().toISOString() }, { onConflict: 'worker_id,month' });
+      const { error } = await sb.from('worker_pay').upsert({ worker_id: id, month, salary: v == null ? null : r2(v), updated_at: new Date().toISOString() }, { onConflict: 'worker_id,month' });
       if (error){ i.value = r.typed ?? ''; return toast(error.message, true); }
       logAct('worker_salary', { name: r.w.name, month: MON.ym, salary: v }); toast(t('saved')); if (box.isConnected && $('[data-sal]', box)) again();
     }; });
+  $$('[data-xo]', box).forEach(b => b.onclick = async () => {
+    const r = rows.find(x => x.w.id === b.dataset.xw), k = b.dataset.xo, skip = r.skip.includes(k) ? r.skip.filter(x => x !== k) : [...r.skip, k]; b.disabled = true;
+    const { error } = await sb.from('worker_pay').upsert({ worker_id: r.w.id, month: MON.ym + '-01', skip, updated_at: new Date().toISOString() }, { onConflict: 'worker_id,month' });
+    if (error){ b.disabled = false; return toast(error.message, true); }
+    logAct('worker_skip', { name: r.w.name, month: MON.ym, skip }); if (box.isConnected && $('[data-sal]', box)) again(); });
   $$('[data-took]', box).forEach(b => b.onclick = () => { WIT.who = b.dataset.took; MON.wTab = 'items'; viewWorkers($('#view')); });
   $$('[data-adv]', box).forEach(b => b.onclick = () => { const r = rows.find(x => x.w.id === b.dataset.adv), why = x => x.replace(/^سلفة\s*—\s*/, '').replace(r.w.name, '').replace(/^\s*—\s*/, '').trim();
     const m = modal(`<h3>${L('سلف','Advances')}: ${esc(r.w.name)} <span class="muted" style="font-weight:400">${ymName(MON.ym)}</span></h3>
       <table><tbody>${r.advs.map(a => `<tr><td><b>${dayNum(a.day)}/${+a.day.slice(5, 7)}</b> <span class="muted">${dayName(a.day)}</span></td><td class="muted">${esc(why(a.reason))}</td><td class="num">${M2(a.amount)}</td></tr>`).join('')}</tbody></table>
-      <div class="tot big"><span>${L('المجموع','Total')}</span><span class="num">${M2(r.advance)}</span></div><div class="foot"><button class="btn alt" data-x>${L('قفل','Close')}</button></div>`);
+      <div class="tot big"><span>${L('المجموع','Total')}</span><span class="num">${M2(r.full.adv)}</span></div><div class="foot"><button class="btn alt" data-x>${L('قفل','Close')}</button></div>`);
     m.el.querySelector('[data-x]').onclick = () => m.close(); });
   if (rows.length) $('#wkCsv', box).onclick = () => downloadFile(`salaries-${MON.ym}.csv`, [csvRow(['worker','salary','target','advances','from_store','to_pay'])]
     .concat(rows.map(r => csvRow([r.w.name, r2(r.salary), r2(r.target), r2(r.advance), r2(r.took), r2(r.net)]))).join('\n'));
