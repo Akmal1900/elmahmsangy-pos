@@ -493,3 +493,5 @@ table.sal .sal-net{font-size:18px}
 .xo-b{width:26px;height:26px;border:1px solid var(--line3);border-radius:50%;background:var(--card);color:var(--muted);font-size:16px;line-height:1;cursor:pointer;padding:0}
 .xo-b:hover{color:var(--red);border-color:var(--red)}
 .xo-b.on,.xo-b.on:hover{color:var(--blue);border-color:var(--blue)}
+table.mc tr.day-h td{padding:12px 8px 5px;background:none}
+.xo-b:disabled{opacity:.35;cursor:default}
