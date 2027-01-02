@@ -155,8 +155,9 @@ function openReport(el, rep){
   const run = async () => {
     const [from, to] = dayOnly && repState.preset === 'custom' ? [startOfDay(new Date(repState.from)), addDays(startOfDay(new Date(repState.from)), 1)] : presetRange(repState.preset);
     if (ranged) $('#repLabel').textContent = `${localDate(from)}${(to - from) > 864e5 + 1 ? ' → ' + localDate(addDays(to, -1)) : ''}`;
-    $('#repOut').innerHTML = `<p class="muted">${L('جاري التحميل…','Loading…')}</p>`;
-    try { await rep.run(from, to, $('#repOut')); } catch (e) { $('#repOut').innerHTML = `<p class="down">${t('offline')} — ${esc(e.message)}</p>`; }
+    const out = $('#repOut');
+    await steady(out, rep.id, async () => { out.innerHTML = `<p class="muted">${L('جاري التحميل…','Loading…')}</p>`;
+      try { await rep.run(from, to, out); } catch (e) { out.innerHTML = `<p class="down">${t('offline')} — ${esc(e.message)}</p>`; } });
   };
   $$('[data-pr]', el).forEach(b => b.onclick = () => { repState.preset = b.dataset.pr; $$('[data-pr]', el).forEach(x => x.classList.toggle('on', x === b)); $('#repCustom').style.display = repState.preset === 'custom' ? 'contents' : 'none'; run(); });
   const rf = $('#repFrom'), rt = $('#repTo');

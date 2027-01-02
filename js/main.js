@@ -1,5 +1,12 @@
 /* Shell, navigation, start-up.
    Two apps share this code: till.html (desktop till: selling only) and index.html (manager web: everything else). */
+// every page of the manager is redrawn in place: no blank moment, no jump to the top
+if (MODE === 'manager'){
+  const where = () => [stockTab.tab, purTab.tab, MON.wTab, repState.open, salesTab.tab, itemsTab.kind, TGT.who, TGT.day].join('|');
+  for (const n of ['viewReports', 'viewSales', 'viewProducts', 'viewOffers', 'viewStock', 'viewPurchases', 'viewMoney', 'viewWorkers', 'viewOwners', 'viewMonth', 'viewCustomers', 'viewStaff', 'viewSettings',
+    'wkSummary', 'wkItems', 'wkTarget', 'wkList', 'wkCosts', 'salaryBills', 'monthSummary', 'ownerDraws', 'moneySheet', 'eventsPage', 'purNew', 'purList', 'purDebt', 'supReturn', 'supList', 'stockList', 'stockCount', 'stockWaste', 'repExp']){
+    const draw = window[n]; window[n] = (box, ...a) => steady(box, n + '|' + where(), () => draw(box, ...a)); }
+}
 const VIEWS = MODE === 'till' ? {
   sell:      { fn: el => viewSell(el, 'sale') },
   returns:   { fn: el => viewSell(el, 'return') },

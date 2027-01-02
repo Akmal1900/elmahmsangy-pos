@@ -899,7 +899,7 @@ const setIcon = k => `<svg viewBox="0 0 24 24">${SET_ICON[k]}</svg>`;
 const setRow = (label, hint, control) => `<div class="set-row"><div><div class="lbl">${label}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div><div>${control}</div></div>`;
 const segP = (key, opts) => `<div class="seg3">${opts.map(([v, n]) => `<button data-pk="${key}" data-pv="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</div>`;
 const swP = key => `<label class="switch"><input type="checkbox" data-sw="${key}" ${P[key] ? 'checked' : ''}><span></span></label>`;
-const APP_VERSION = '83';
+const APP_VERSION = '84';
 
 function viewSettings(el){
   el.className = 'view';
@@ -995,8 +995,9 @@ function viewSettings(el){
   // events
   $$('[data-pk]', el).forEach(b => b.onclick = () => { const k = b.dataset.pk, v = b.dataset.pv; P[k] = typeof PREFS_DEF[k] === 'number' ? +v : typeof PREFS_DEF[k] === 'boolean' ? v === 'true' : v; savePrefs(); viewSettings(el); });
   $$('[data-try]', el).forEach(b => b.onclick = () => { const k = b.dataset.try; const save = { ...P }; P.tapSound = P.saleSound = P.beep = true; k === 'beep' ? beep(true) : sound(k); Object.assign(P, save); });
-  $$('[data-sw]', el).forEach(i => i.onchange = () => { P[i.dataset.sw] = i.checked; savePrefs(); if (i.dataset.sw === 'clock') renderShell('settings'); });
-  $$('[data-lang]', el).forEach(b => b.onclick = () => { setLang(b.dataset.lang); renderShell('settings'); });
+  const again = () => { const y = el.scrollTop; renderShell('settings'); $('#view').scrollTop = y; };   // the top bar changes too
+  $$('[data-sw]', el).forEach(i => i.onchange = () => { P[i.dataset.sw] = i.checked; savePrefs(); if (i.dataset.sw === 'clock') again(); });
+  $$('[data-lang]', el).forEach(b => b.onclick = () => { setLang(b.dataset.lang); again(); });
   $('#seSync').onclick = async () => { await syncNow($('#syncBtn')); viewSettings(el); };
   $('#seOut').onclick = signOutNow;
   if (till){

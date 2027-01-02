@@ -297,7 +297,7 @@ async function restockList(box){
     };
     tabs(); draw();
   };
-  box.querySelector('#rsGo').onclick = run;
+  box.querySelector('#rsGo').onclick = () => steady(box.querySelector('#rsOut'), 'rs', run);
   box.querySelector('#rsOut').onclick = e => { const b = e.target.closest('[data-osheet]'); if (b) orderSheet(b.dataset.osheet, last.filter(r => (r.p.supplier_id || 'none') === b.dataset.osheet)); };
   box.querySelector('#rsCsv').onclick = () => downloadFile(`restock-${localDate()}.csv`, [csvRow(['supplier','item','buy','unit','pieces_in_unit','sold','stock','days_left','selling_days','last_sold'])]
     .concat(last.map(r => csvRow([S.suppliers.find(s => s.id === r.p.supplier_id)?.name || '', r.p.name_ar, r.n, r.unit, r.size, r2(r.sold), r2(r.p.stock), Math.floor(r.left), r.days, r.lastDay]))).join('\n'));
@@ -519,10 +519,10 @@ function purNew(box){
 // one bought line in words: "5 boxes 1.5 Litre"
 const boughtTxt = i => { const p = prodById(i.product_id); return [[i.cartons, 'carton'], [i.boxes, 'box'], [i.pieces, +i.pack_size ? 'pack' : 'piece']].filter(x => +x[0]).map(x => `${+x[0]} ${+i.pack_size ? packFull(p, x[1], i.pack_size) : packName(p, x[1])}`).join(' + '); };
 const puPic = p => p?.image_url ? `<img class="pu-pic" loading="lazy" alt="" src="${esc(p.image_url)}" onerror="this.style.visibility='hidden'">` : `<span class="pu-pic">${esc((pName(p) || '?').trim().slice(0, 1))}</span>`;
-async function purList(box, openId){
+async function purList(box, openId, old){   // old = the delivery window on screen; it is swapped for the new one when that is ready
   box.innerHTML = '…';
   const { data, error } = await sb.from('purchases').select('*, purchase_items(id,product_id,cartons,boxes,pieces,pack_size,total_pieces,line_total,expires_on,removed), supplier_payments(amount,method)').order('created_at', { ascending:false }).limit(200);
-  if (error) return box.textContent = t('offline');
+  if (error){ old?.close(); return box.textContent = t('offline'); }
   const sup = p => S.suppliers.find(s => s.id === p.supplier_id)?.name || L('من غير مورد','No supplier'), dead = p => p.status === 'cancelled';
   const day = p => localDate(new Date(p.created_at)), hhmm = p => { const x = new Date(p.created_at).toTimeString().slice(0, 5); return x === '12:00' ? '' : fmt12(x); };   // a delivery typed in for a past day has no real time
   const paid = p => r2(sum(p.supplier_payments || [], x => +x.amount)), left = p => dead(p) || !p.supplier_payments ? 0 : r2(+p.total - paid(p));
@@ -539,9 +539,9 @@ async function purList(box, openId){
           <span class="pl-main"><b>${esc(sup(p))}</b><small class="muted">${it.length} ${L('صنف','items')} · ${names}${it.length > 3 ? ` +${it.length - 3}` : ''}</small></span>
           <span class="muted pl-time">${hhmm(p)}</span><span class="pl-tags">${tags(p)}</span><b class="num pl-tot">${money(p.total)}</b></button>`; }).join('')}`; }).join('') || `<div class="empty muted">${L('لسه مفيش استلامات.','No deliveries yet.')}</div>`);
   const wipe = async ids => { const { error } = await sb.rpc('delete_cancelled_purchases', { ids }); if (error){ toast(error.message, true); return false; } logAct('purchase_delete', { n: ids.length }); toast(t('saved')); purList(box); return true; };
-  const redo = async id => { await refreshData().catch(() => {}); purList(box, id); };
+  const redo = async (id, old) => { await refreshData().catch(() => {}); purList(box, id, old); };
   const open = p => {
-    const act = async (btn, fn, args, log) => { btn.disabled = true; const { error } = await sb.rpc(fn, args); if (error){ btn.disabled = false; return toast(error.message, true); } logAct(log, { supplier: sup(p), ...args }); toast(t('saved')); m.close(); redo(p.id); };
+    const act = async (btn, fn, args, log) => { btn.disabled = true; const { error } = await sb.rpc(fn, args); if (error){ btn.disabled = false; return toast(error.message, true); } logAct(log, { supplier: sup(p), ...args }); toast(t('saved')); redo(p.id, m); };
     const items = p.purchase_items.filter(i => !i.removed), sumIt = r2(sum(items, i => +i.line_total));
     const m = modal(`<h3>${esc(sup(p))}</h3><div class="row" style="gap:8px;margin-bottom:10px"><span class="muted">${dayTxt(day(p))}${hhmm(p) ? ` · ${hhmm(p)}` : ''} · ${items.length} ${L('صنف','items')}</span>${tags(p)}</div>
       <div class="scroll pl-det"><table><thead><tr><th></th><th>${t('name')}</th><th>${L('اشتريت','Bought')}</th><th>${L('سعر الواحدة','Price of one')}</th><th>${L('دخل المخزون','Into stock')}</th><th>${t('total')}</th>${dead(p) ? '' : '<th></th>'}</tr></thead><tbody>
@@ -561,7 +561,7 @@ async function purList(box, openId){
       if (n < 0 || n > sumIt) return toast(L('الخصم أكبر من الفاتورة','The discount is more than the invoice'), true); act(dc, 'set_purchase_discount', { pid: p.id, amount: r2(n) }, 'purchase_discount'); };
     const tp = m.el.querySelector('[data-tip]');
     if (tp) tp.onclick = async () => { const n = await askNumber(L('الإكرامية كام؟','How much was the tip?'), { value: +p.tip || '' }); if (n == null || n < 0) return;
-      const { error } = await sb.from('purchases').update({ tip: r2(n) }).eq('id', p.id); if (error) return toast(error.message, true); logAct('purchase_tip', { supplier: sup(p), amount: r2(n) }); toast(t('saved')); m.close(); redo(p.id); };
+      const { error } = await sb.from('purchases').update({ tip: r2(n) }).eq('id', p.id); if (error) return toast(error.message, true); logAct('purchase_tip', { supplier: sup(p), amount: r2(n) }); toast(t('saved')); redo(p.id, m); };
     const cx = m.el.querySelector('[data-cx]'), wp = m.el.querySelector('[data-wipe]');
     if (cx) cx.onclick = async () => {
       if (!(await confirmBox(L('إلغاء الاستلام ده؟ البضاعة هتطلع من المخزون ومش هتتحسب دين. تقدر ترجّعه بعدين.','Cancel this delivery? Its stock comes out and it no longer counts as debt. You can bring it back later.'), L('إلغاء الاستلام','Cancel delivery')))) return;
@@ -570,7 +570,7 @@ async function purList(box, openId){
     };
     if (wp) wp.onclick = async () => { if (await confirmBox(L('تمسح الاستلام الملغي ده خالص؟ مش هيرجع تاني. المخزون مش هيتغير.','Delete this cancelled delivery for good? It can\'t be undone. Stock does not change.'), t('delete')) && await wipe([p.id])) m.close(); };
   };
-  if (openId){ const p = data.find(x => x.id === openId); if (p) open(p); }
+  old?.close(); if (openId){ const p = data.find(x => x.id === openId); if (p) open(p); }
   $$('[data-open]', box).forEach(b => b.onclick = () => open(data.find(p => p.id === b.dataset.open)));
   $$('[data-join]', box).forEach(b => b.onclick = async () => { const ids = b.dataset.join.split(','), l = data.filter(p => ids.includes(p.id));
     if (!(await confirmBox(L(`تدمج ${many(ids.length)} من ${sup(l[0])} في استلام واحد بـ ${money(r2(sum(l, p => +p.total)))}؟ المخزون والحساب مش هيتغيروا.`, `Join ${ids.length} deliveries from ${sup(l[0])} into one of ${money(r2(sum(l, p => +p.total)))}? Stock and what you owe don't change.`), L('ادمجهم','Join')))) return;

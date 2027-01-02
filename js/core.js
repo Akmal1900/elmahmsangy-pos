@@ -4,7 +4,14 @@ const CFG = {
   url: 'https://fvwoveujcwpnzmikysnw.supabase.co',
   key: 'sb_publishable_-0A2NK4P93avft3s6RmP4Q_eSDDUAa_',
 };
-const sb = supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: true, autoRefreshToken: true } });
+// The manager counts the questions still waiting for an answer, so a page that is redrawn is shown only when it is complete (see steady below).
+const NET = { seq: 0, open: new Set() };
+const netFetch = async (...a) => {
+  const id = ++NET.seq, done = () => NET.open.delete(id); NET.open.add(id);
+  try { const r = await fetch(...a), text = r.text.bind(r); let read = false; r.text = () => { read = true; return text().finally(done); }; setTimeout(() => read || done(), 50); return r; }
+  catch (e) { done(); throw e; }
+};
+const sb = supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: true, autoRefreshToken: true }, ...(MODE === 'manager' ? { global: { fetch: netFetch } } : {}) });
 
 /* ---------- language ---------- */
 const T = {
@@ -82,14 +89,67 @@ function modal(html, { wide = false, onClose } = {}){
   const bg = document.createElement('div'); bg.className = 'modal-bg';
   bg.innerHTML = `<div class="modal ${wide ? 'wide' : ''}" role="dialog"><button class="modal-x" type="button" title="${L('قفل','Close')}">✕</button>${html}</div>`;
   root.appendChild(bg);
-  const close = () => { bg.remove(); onClose && onClose(); };
+  // the same window opened again right after it closed (it does that to show a change): keep it scrolled where it was
+  const title = bg.querySelector('h3')?.textContent || '', was = modal.last, again = !!title && was?.title === title && Date.now() - was.at < 400;
+  if (again){ bg.firstElementChild.scrollTop = was.y; bg.querySelectorAll(SCROLLS).forEach((n, i) => { if (was.in[i]) n.scrollTop = was.in[i]; }); }
+  const close = () => { if (bg.isConnected) modal.last = { title, at: Date.now(), y: bg.firstElementChild.scrollTop, in: [...bg.querySelectorAll(SCROLLS)].map(n => n.scrollTop) }; bg.remove(); onClose && onClose(); };
   bg._close = close;
   // clicking outside does nothing: windows close only with ✕, Cancel/Close or Esc
   bg.querySelector('.modal-x').onclick = close;
   bg.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
   const first = bg.querySelector('[autofocus]') || bg.querySelector('input,select,button');
-  setTimeout(() => first && first.focus(), 30);
+  setTimeout(() => first && first.focus({ preventScroll: again }), 30);
   return { el: bg.firstElementChild, close };
+}
+const SCROLLS = '.scroll,.table-wrap,.gf-list,.view';
+/* Redraw in place. Every page here is redrawn after a change; without this it goes blank for a moment and jumps to the top.
+   The old picture stays where it is until the new one is complete, then they are swapped in one go, with the same scroll and the same box active.
+   key = which page this is: a different page (another tab inside it) is not held, it just opens. */
+const STEADY = new WeakMap();
+const LOADING = /^(…|جاري التحميل…|Loading…)$/;
+function steady(box, key, draw){
+  if (!box?.isConnected || box.closest('[data-steady]:not(:scope)')) return draw();
+  const st = STEADY.get(box) || {}, same = st.key === key, kids = [...box.childNodes]; STEADY.set(box, st); st.key = key;
+  if (st.end && !same) st.end(true);
+  if (st.end){ st.from = NET.seq + 1; const out = draw(); st.wait(out); return out; }
+  if (!same || !kids.length) return draw();
+  const sig = e => { const own = x => x._id || x.id ? `#${CSS.escape(x._id || x.id)}` : [...x.attributes].filter(a => a.name.startsWith('data-') && a.name !== 'data-steady' && a.value.length < 90).map(a => `[${a.name}=${JSON.stringify(a.value)}]`).join('');
+    const me = own(e); if (!me) return ''; if (me[0] === '#') return me; for (let p = e.parentElement; p && p !== box && p !== ghost; p = p.parentElement){ const o = own(p); if (o) return `${o} ${e.tagName}${me}`; } return e.tagName + me; };
+  let ghost = null;
+  const act0 = document.activeElement, act = act0 && act0 !== box && box.contains(act0) ? act0 : null, actSig = act && sig(act), sel = act && 'selectionStart' in act ? [act.selectionStart, act.selectionEnd] : null;
+  const places = [box, ...box.querySelectorAll(SCROLLS)].filter(n => n.scrollTop || n.scrollLeft).map(n => [n, n.scrollTop, n.scrollLeft]), width = box.getBoundingClientRect().width;
+  const back = (from) => { const a = document.activeElement, mine = a && ghost?.contains(a) ? a : null; if (a && a !== document.body && !mine) return null;
+    const s = mine ? sig(mine) : actSig; if (!s) return null; const typed = mine && 'value' in mine && mine._v0 !== undefined && mine.value !== mine._v0 ? mine.value : null; return () => {
+      let n = null; try { n = box.querySelector(s); } catch {} if (!n || n.disabled) return; n.focus({ preventScroll: true });
+      // he went on typing while the page was being redrawn: keep what he typed, and save it when he leaves the box
+      if (typed != null && n.value !== typed){ n.value = typed; let ch = false; n.addEventListener('change', () => ch = true, { once: true }); n.addEventListener('blur', () => { if (!ch && n.isConnected) n.dispatchEvent(new Event('change', { bubbles: true })); }, { once: true }); } }; };
+  st.from = NET.seq + 1;
+  const out = draw();
+  if (kids.some(k => k.parentNode === box)){   // it loads first and is replaced in one go later: only the active box has to be put back
+    Promise.resolve(out).then(() => { if (box.isConnected && act && !act.isConnected) back()?.(); }, () => {}); return out; }
+  ghost = box.cloneNode(false); ghost.removeAttribute('id'); ghost.classList.add('steady-old'); ghost.append(...kids);
+  ghost.querySelectorAll('[id]').forEach(n => { n._id = n.id; n.removeAttribute('id'); });
+  box.dataset.steady = ''; box.style.width = width + 'px'; box.after(ghost);
+  places.forEach(([n, y, x]) => { n = n === box ? ghost : n; n.scrollTop = y; n.scrollLeft = x; });
+  ghost.addEventListener('focusin', e => { if ('value' in e.target && e.target._v0 === undefined) e.target._v0 = e.target.value; });
+  if (act && /^(INPUT|TEXTAREA|SELECT)$/.test(act.tagName) && ghost.contains(act) && (!document.activeElement || document.activeElement === document.body)){ act.focus({ preventScroll: true }); try { if (sel && sel[0] != null) act.setSelectionRange(...sel); } catch {} }
+  const t0 = Date.now(); let last = t0, running = 0; const mo = new MutationObserver(() => last = Date.now()); mo.observe(box, { childList: true, subtree: true });
+  st.wait = p => { if (p?.then){ running++; p.then(() => 0, () => 0).then(() => running--); } }; st.wait(out);
+  st.end = quick => {
+    clearTimeout(st.timer); mo.disconnect(); st.end = st.wait = null;
+    const up = []; for (let n = box.parentElement; n; n = n.parentElement) if (n.scrollTop) up.push([n, n.scrollTop]);
+    const inner = [...ghost.querySelectorAll(SCROLLS)].map(n => [n.scrollTop, n.scrollLeft]), y = ghost.scrollTop, focus = quick ? null : back();
+    ghost.remove(); delete box.dataset.steady; box.style.width = '';
+    if (quick || !box.isConnected) return;
+    box.scrollTop = y; [...box.querySelectorAll(SCROLLS)].forEach((n, i) => { if (inner[i]?.[0]) n.scrollTop = inner[i][0]; if (inner[i]?.[1]) n.scrollLeft = inner[i][1]; });
+    up.forEach(([n, v]) => n.scrollTop = v); focus?.();
+  };
+  const look = () => { const now = Date.now();
+    if (!box.isConnected) return st.end?.(true);
+    const busy = running || now - last < 50 || [...NET.open].some(i => i >= st.from) || [...box.querySelectorAll('*')].some(n => !n.childElementCount && LOADING.test(n.textContent.trim())) || LOADING.test(box.textContent.trim());
+    if (busy && now - t0 < 8000) st.timer = setTimeout(look, 25); else st.end?.(); };
+  st.timer = setTimeout(look, 25);
+  return out;
 }
 function confirmBox(msg, okText){
   return new Promise(res => {
