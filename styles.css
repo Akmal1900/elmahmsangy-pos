@@ -500,3 +500,8 @@ table.mo-m td.num,table.mo-m th:not(:first-child){text-align:end;white-space:now
 table.mo-m tr.mt td{background:var(--soft2)}
 table.mo-m tr.end td{font-size:17px;border-top:2px solid var(--line3)}
 table.mo-m tr.day-h td{padding:12px 10px 4px;background:none}
+
+/* a page being redrawn (see steady in core.js): the new one is built out of sight while the old one stays on screen */
+[data-steady]{position:absolute!important;height:0!important;min-height:0!important;padding:0!important;margin:0!important;border:0!important;overflow:hidden!important;opacity:0;pointer-events:none}
+.steady-old{animation:steady .3s .9s forwards}.steady-old button,.steady-old a{pointer-events:none}
+@keyframes steady{to{opacity:.7}}
