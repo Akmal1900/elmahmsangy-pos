@@ -495,3 +495,8 @@ table.sal .sal-net{font-size:18px}
 .xo-b.on,.xo-b.on:hover{color:var(--blue);border-color:var(--blue)}
 table.mc tr.day-h td{padding:12px 8px 5px;background:none}
 .xo-b:disabled{opacity:.35;cursor:default}
+.mo-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,430px),1fr));gap:12px;align-items:start}
+table.mo-m td.num,table.mo-m th:not(:first-child){text-align:end;white-space:nowrap}
+table.mo-m tr.mt td{background:var(--soft2)}
+table.mo-m tr.end td{font-size:17px;border-top:2px solid var(--line3)}
+table.mo-m tr.day-h td{padding:12px 10px 4px;background:none}
