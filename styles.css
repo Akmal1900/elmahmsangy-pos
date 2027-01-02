@@ -505,3 +505,4 @@ table.mo-m tr.day-h td{padding:12px 10px 4px;background:none}
 [data-steady]{position:absolute!important;height:0!important;min-height:0!important;padding:0!important;margin:0!important;border:0!important;overflow:hidden!important;opacity:0;pointer-events:none}
 .steady-old{animation:steady .3s .9s forwards}.steady-old button,.steady-old a{pointer-events:none}
 @keyframes steady{to{opacity:.7}}
+.cell.ms{justify-content:flex-end}.cell.ms input{width:130px;text-align:end;font-weight:700;padding:5px 8px;font-variant-numeric:tabular-nums}.cell.ms input.edited{color:var(--blue)}.cell.ms input::-webkit-inner-spin-button{display:none}
