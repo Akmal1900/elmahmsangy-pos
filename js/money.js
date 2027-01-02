@@ -459,21 +459,35 @@ function viewMonth(el){
     <div id="moSum" style="margin-bottom:16px">…</div>
     <div class="month-grid"><div id="moCosts"></div><div id="moSal"></div><div id="moDraws"></div></div>`;
   nav.wire(el); drawBills();
-  wkCosts($('#moCosts', el), redraw).then(() => $('#moSum', el) && monthSummary($('#moSum', el)));
+  wkCosts($('#moCosts', el), redraw).then(() => $('#moSum', el) && monthSummary($('#moSum', el), redraw));
   salaryBills($('#moSal', el), redraw); ownerDraws($('#moDraws', el), redraw);
 }
 /* The money of one month, cash and InstaPay: started with, came in, paid out, and what is left. A month starts from what the one before it ended with.
    Cash adds up to the same number as "Cash we have now" in Reports. */
+// The cash a month started with, before any correction: what the system adds up to. `before` comes from cash_month.
+const cashBase = (before, ym) => { const c = moneyCfg(), l = c.counts || []; return r2((+c.cashOpen || 0) - sum(l, q => q.a) + +before + sum(l.filter(q => q.d < ym + '-01'), q => q.a)); };
+/* He can type what a month really started with (settings.money.cashStarts). Everything from that month on counts from it, and the months before stay as they were.
+   Gives the amount to add because of the last one typed up to this month. */
+async function cashFix(ym){
+  const typed = moneyCfg().cashStarts || {}, k = Object.keys(typed).filter(q => q <= ym && typed[q] != null).sort().at(-1); if (!k) return 0;
+  const { data, error } = await sb.rpc('cash_month', { m: k + '-01' }); if (error) throw error;
+  return r2(+typed[k] - cashBase(data.before, k));
+}
+async function saveStart(kind, ym, v){   // kind = openings (InstaPay) or cashStarts (cash); nothing = back to what last month ended with
+  const o = { ...(moneyCfg()[kind] || {}) }; if (v == null) delete o[ym]; else o[ym] = r2(v);
+  const value = { ...moneyCfg(), [kind]: o }, { error } = await sb.from('settings').upsert({ key: 'money', value }); if (error){ toast(error.message, true); return false; }
+  S.settings.money = value; dropOldReloads(); logAct('money_start', { kind, month: ym, amount: v }); toast(t('saved')); return true;
+}
 async function monthMoney(ym){
-  const today = localDate(), [c, im] = await Promise.all([sb.rpc('cash_month', { m: ym + '-01' }), moneyData(ym)]); if (c.error) throw c.error;
-  const cfg = moneyCfg(), x = c.data, l = x.lines || {}, n = k => r2(+l[k] || 0), cnt = cfg.counts || [], first = (+cfg.cashOpen || 0) - sum(cnt, q => q.a);
+  const today = localDate(), [c, im, fix] = await Promise.all([sb.rpc('cash_month', { m: ym + '-01' }), moneyData(ym), cashFix(ym)]); if (c.error) throw c.error;
+  const cfg = moneyCfg(), x = c.data, l = x.lines || {}, n = k => r2(+l[k] || 0), cnt = cfg.counts || [];
   const has = !!x.from && ym >= x.from.slice(0, 7), begins = has && ym === x.from.slice(0, 7);
   const rows = im.rows.filter(r => r.d <= today), man = rows.flatMap(r => r.a.manual), auto = rows.flatMap(r => r.a.auto), out = man.filter(q => q.direction === 'out'), pick = f => -sum(out.filter(f), q => +q.amount);
   const insta = { start: im.startBal, sales: sum(rows, r => r.instaIn), income: sum(rows, r => r.manIn), goods: -sum(auto, p => +p.amount), pay: pick(q => q.pay_id), monthly: pick(q => q.cost_id), expense: 0, owners: pick(q => q.draw_id), tips: -sum([...auto, ...out], q => +q.fee || 0), other: pick(q => !q.pay_id && !q.cost_id && !q.draw_id), count: 0 };
-  const cash = has ? { start: r2(first + +x.before + sum(cnt.filter(q => q.d < ym + '-01'), q => q.a)), sales: n('sales'), income: r2(n('income') + n('movein')), goods: n('goods'), pay: r2(n('salary') + n('advance')), monthly: n('monthly'), expense: n('expense'), owners: n('owners'), tips: n('tips'), other: n('moveout'),
+  const cash = has ? { start: r2(cashBase(x.before, ym) + fix), sales: n('sales'), income: r2(n('income') + n('movein')), goods: n('goods'), pay: r2(n('salary') + n('advance')), monthly: n('monthly'), expense: n('expense'), owners: n('owners'), tips: n('tips'), other: n('moveout'),
     count: r2(n('drawer') + sum(cnt.filter(q => q.d.slice(0, 7) === ym), q => q.a)) } : null;
   const KEYS = ['goods', 'pay', 'monthly', 'expense', 'owners', 'tips', 'other'], close = o => o && o.start != null ? r2(o.start + o.sales + o.income + sum(KEYS, k => o[k]) + o.count) : null;
-  return { cash, insta, begins, from: x.from, KEYS, paid: -r2(sum(KEYS, k => (cash?.[k] || 0) + insta[k])), cashEnd: close(cash), instaEnd: close(insta) };
+  return { cash, insta, typed: { cashStarts: cfg.cashStarts?.[ym] != null, openings: cfg.openings?.[ym] != null }, begins, from: x.from, KEYS, paid: -r2(sum(KEYS, k => (cash?.[k] || 0) + insta[k])), cashEnd: close(cash), instaEnd: close(insta) };
 }
 // The workers' salaries on the Month page: what each one still gets ("To pay"), paid with one click. Last month's stay on top until they are paid.
 async function salaryBills(box, redraw){
@@ -508,7 +522,7 @@ async function salaryBills(box, redraw){
   $$('[data-su]', box).forEach(b => b.onclick = async () => { const r = of(b); b.disabled = true; const { error } = await sb.rpc('unpay_worker_salary', { w: r.w.id, m: r.ym + '-01' }).then(x => x, x => ({ error: x }));
     if (error){ b.disabled = false; return toast(error.message, true); } logAct('salary_unpaid', { name: r.w.name, month: r.ym, amount: +r.pay.paid_amount }); toast(L('رجع مش مدفوع، والمبلغ رجع مكانه','Not paid any more; the money is back')); redraw(); });
 }
-async function monthSummary(box){
+async function monthSummary(box, redraw){
   const [y, m] = MON.ym.split('-').map(Number), from = new Date(y, m - 1, 1), end = new Date(y, m, 1), now = new Date(), thisYm = localDate().slice(0, 7);
   if (MON.ym > thisYm) return box.innerHTML = `<div class="card muted">${L('الشهر ده لسه ما بدأش.','This month hasn\'t started yet.')}</div>`;
   const to = end > now ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1) : end, cur = MON.ym === thisYm;
@@ -520,6 +534,8 @@ async function monthSummary(box){
   const cell = v => `<td class="num ${v < 0 ? 'down' : ''}">${v == null ? '—' : v ? M2(v) : '<span class="muted">0</span>'}</td>`;
   const row = (k, n, always) => { const a = cash ? cash[k] : null, b = insta[k]; return !always && !a && !b ? '' : `<tr><td>${n}</td>${cell(a)}${cell(b)}<td class="num ${(a || 0) + (b || 0) < 0 ? 'down' : ''}"><b>${M2(r2((a || 0) + (b || 0)))}</b></td></tr>`; };
   const tot = (n, a, b, cls = '') => `<tr class="mt ${cls}"><td><b>${n}</b></td>${[a, b, r2((a || 0) + (b || 0))].map(v => `<td class="num ${v < 0 ? 'down' : ''}"><b>${v == null ? '—' : M2(v)}</b></td>`).join('')}</tr>`;
+  // the start of the month can be typed; blue = he typed it, ↺ = back to what last month ended with
+  const start = (k, v) => v == null && k === 'cashStarts' ? '<td class="num">—</td>' : `<td class="num"><div class="cell ms">${mo.typed[k] ? `<button class="x" data-msx="${k}" title="${L('رجّعه لآخر الشهر اللي فات','Back to what last month ended with')}">↺</button>` : ''}<input type="number" step="any" inputmode="decimal" data-ms="${k}" class="${mo.typed[k] ? 'edited' : ''}" value="${v ?? ''}"></div></td>`;
   const endName = cur ? L('معانا دلوقتي','We have now') : L('معانا آخر الشهر','We had at the end');
   box.innerHTML = `${kpiRowM([[L('المبيعات','Sales'), M2(pl.salesV)], [L('صافي الربح','Net profit'), M2(pl.net)], [L('دفعنا الشهر ده','Paid out this month'), M2(mo.paid)],
       [cur ? L('الكاش معانا دلوقتي','Cash we have now') : L('الكاش آخر الشهر','Cash at the end of the month'), mo.cashEnd == null ? '—' : M2(mo.cashEnd), 'main'], [cur ? L('الإنستاباي دلوقتي','InstaPay now') : L('الإنستاباي آخر الشهر','InstaPay at the end'), mo.instaEnd == null ? '—' : M2(mo.instaEnd)]])}
@@ -531,13 +547,17 @@ async function monthSummary(box){
       ${pl.dAll ? line(L('فرق الكاشير عن الحقيقي','Till vs actual difference'), pl.dAll) : ''}${line(L('صافي الربح','Net profit'), pl.net, 1)}</div>
       <p class="muted" style="margin-bottom:0">${L('المرتبات والمصاريف الشهرية متوزعة على أيام الشهر، حتى لو لسه ما اتدفعتش.','Salaries and monthly costs are spread over the days of the month, even if not paid yet.')}</p></div>
     <div class="card"><h3 style="margin-top:0">${L('الفلوس راحت فين','Where the money went')}</h3><div class="table-wrap"><table class="mo-m"><thead><tr><th></th><th>${L('كاش','Cash')}</th><th>${L('إنستاباي','InstaPay')}</th><th>${L('الكل','Total')}</th></tr></thead><tbody>
-      ${tot(mo.begins ? L('كان معانا لما بدأنا','We had when we started') : L('معانا من الشهر اللي فات','Left from last month'), cash?.start ?? null, insta.start)}
+      <tr class="mt"><td><b>${mo.begins ? L('كان معانا لما بدأنا','We had when we started') : L('معانا من الشهر اللي فات','Left from last month')}</b><div class="muted" style="font-size:12px">${L('مش مظبوط؟ اكتب الرقم الصح','Not right? Type the real amount')}</div></td>
+        ${start('cashStarts', cash?.start ?? null)}${start('openings', insta.start)}<td class="num"><b>${M2(r2((cash?.start || 0) + (insta.start || 0)))}</b></td></tr>
       ${row('sales', `+ ${L('المبيعات','Sales')}`, 1)}${row('income', `+ ${L('دخل تاني','Other money in')}`)}
       <tr class="day-h"><td colspan="4"><b>${L('دفعنا','We paid')}</b></td></tr>
       ${row('goods', L('البضاعة (الموردين)','Goods (suppliers)'), 1)}${row('pay', L('المرتبات والسلف','Salaries and advances'), 1)}${row('monthly', L('مصاريف شهرية (إيجار، نت…)','Monthly costs (rent, internet…)'), 1)}${row('expense', L('المصروفات','Expenses'), 1)}${row('owners', L('نصيب الملاك','Owners\' share'), 1)}${row('tips', L('إكراميات ورسوم إنستاباي','Tips and InstaPay fees'))}${row('other', L('حركات تانية','Other'))}
       ${tot(L('دفعنا كله','Paid in total'), cash ? r2(sum(mo.KEYS, k => cash[k])) : null, r2(sum(mo.KEYS, k => insta[k])))}
       ${row('count', L('فرق عدّ الكاش','Difference from counting'))}${tot(endName, mo.cashEnd, mo.instaEnd, 'end')}</tbody></table></div>
       <p class="muted" style="margin-bottom:0">${L('اللي اتدفع فعلًا في الشهر، بيوم الدفع. فمش لازم يساوي الربح: البضاعة اللي لسه على الرف مدفوعة، بس لسه ما اتباعتش.','What was really paid in the month, by the day it was paid. It need not match the profit: goods still on the shelf are paid for but not sold yet.')}</p></div></div>`;
+  $$('[data-ms]', box).forEach(i => { const was = i.value; i.onkeydown = e => { if (e.key === 'Enter') i.blur(); };
+    i.onchange = async () => { const v = i.value === '' ? null : +i.value; if (v != null && isNaN(v)) return i.value = was; if (await saveStart(i.dataset.ms, MON.ym, v)) redraw?.(); else i.value = was; }; });
+  $$('[data-msx]', box).forEach(b => b.onclick = async () => { b.disabled = true; if (await saveStart(b.dataset.msx, MON.ym, null)) redraw?.(); else b.disabled = false; });
 }
 // Owners' shares: split what we have, then pay each one with one click.
 async function ownerDraws(box, redraw){
@@ -639,7 +659,7 @@ async function moneyData(month){
    hand = only what was already collected from the store; all = with the days not collected yet. */
 async function cashNow(){
   const { data: x, error } = await sb.rpc('cash_position'); if (error) throw error;
-  const open = +moneyCfg().cashOpen || 0, hand = r2(open + +x.collected - x.suppliers - x.tips - x.advances + +x.moves);
+  const open = r2((+moneyCfg().cashOpen || 0) + await cashFix(localDate().slice(0, 7))), hand = r2(open + +x.collected - x.suppliers - x.tips - x.advances + +x.moves);
   return { ...x, open, hand, waiting: r2(x.waiting), all: r2(hand + +x.waiting) };
 }
 async function moneyNow(){
@@ -656,7 +676,7 @@ async function cashWindow(done){
     catch (e) { return box.innerHTML = `<p class="muted">${esc(e.message || t('offline'))}</p>`; }
     if (!box.isConnected) return;
     const line = (n, v, note = '') => `<div class="tot"><span>${n}${note ? ` <small class="muted">${note}</small>` : ''}</span><span class="num ${v < 0 ? 'down' : ''}">${M2(v)}</span></div>`;
-    box.innerHTML = `${x.open ? line(L('تعديل من عدّ الكاش','Correction from counting'), x.open) : ''}
+    box.innerHTML = `${x.open ? line(L('تعديل (عدّ الكاش أو بداية الشهر)','Correction (counting, or the month\'s start)'), x.open) : ''}
       ${line(L('إيراد الأيام اللي استلمتها','Days collected'), r2(x.collected), L(`من ${fmtDate(new Date(x.from + 'T12:00:00'))}، بعد مصاريف كل يوم`, `from ${fmtDate(new Date(x.from + 'T12:00:00'))}, after each day's expenses`))}
       ${line(L('مدفوع كاش للموردين','Suppliers paid in cash'), -x.suppliers)}${+x.tips ? line(L('إكراميات','Tips'), -x.tips) : ''}${+x.advances ? line(L('سلف من صفحة الحضور','Advances from Attendance'), -x.advances) : ''}${+x.moves ? line(L('مرتبات وحركات كاش تانية','Salaries and other cash in and out'), +x.moves) : ''}
       <div class="tot big"><span>${L('في إيدي','In hand')}</span><span class="num">${M2(x.hand)}</span></div>
@@ -670,7 +690,7 @@ async function cashWindow(done){
     const again = () => { done?.(); draw(); };
     box.querySelector('#cwOk').onclick = async () => { const i = box.querySelector('#cwR'), v = +i.value; if (i.value === '' || isNaN(v)) return toast(L('اكتب المبلغ','Enter the amount'), true);
       const now = await cashNow().catch(() => null); if (!now) return toast(t('offline'), true);
-      const cashOpen = r2(now.open + v - now.hand), value = { ...moneyCfg(), cashOpen, counts: [...(moneyCfg().counts || []), { d: localDate(), a: r2(v - now.hand) }] }, { error } = await sb.from('settings').upsert({ key: 'money', value }); if (error) return toast(error.message, true);
+      const cashOpen = r2((+moneyCfg().cashOpen || 0) + v - now.hand), value = { ...moneyCfg(), cashOpen, counts: [...(moneyCfg().counts || []), { d: localDate(), a: r2(v - now.hand) }] }, { error } = await sb.from('settings').upsert({ key: 'money', value }); if (error) return toast(error.message, true);
       S.settings.money = value; dropOldReloads(); logAct('cash_counted', { real: v, system: now.hand }); toast(L(`اتظبط: في إيدك ${M2(v)}`, `Set: ${M2(v)} in hand`)); again(); };
     box.querySelector('#cwAdd').onclick = async () => { const amount = +box.querySelector('#cwA').value, note = box.querySelector('#cwN').value.trim(); if (!(amount > 0) || !note) return toast(L('اكتب المبلغ والسبب','Enter the amount and why'), true);
       const row = { day: box.querySelector('#cwY').value || localDate(), method: 'cash', direction: box.querySelector('#cwD').value, amount, note }, { error } = await sb.from('money_moves').insert(row); if (error) return toast(error.message, true); logAct('cash_move', row); toast(t('saved')); again(); };
@@ -726,13 +746,9 @@ async function moneySheet(box, quiet){
   $$('[data-ilist]', box).forEach(b => b.onclick = () => instaList(b.dataset.ilist, agg[b.dataset.ilist], md[b.dataset.ilist], () => moneySheet(box, true)));
   $('#mnImp', box).onclick = () => importMoneyExcel(() => moneySheet(box));
   $$('[data-pay]', box).forEach(b => b.onclick = () => dayPayments(b.dataset.pay, agg[b.dataset.pay] || { auto: [], manual: [] }, () => moneySheet(box, true)));
-  const saveStart = async v => {
-    const o = { ...(moneyCfg().openings || {}) }; if (v == null) delete o[ym]; else o[ym] = v;
-    const { error } = await sb.from('settings').upsert({ key: 'money', value: { ...moneyCfg(), openings: o } }); if (error) return toast(error.message, true);
-    S.settings.money = { ...(S.settings.money || {}), openings: o }; logAct('money_start', { month: ym, amount: v }); moneySheet(box, true);
-  };
-  $('#mnStart', box).onchange = e => saveStart(e.target.value === '' ? null : num(e.target.value));
-  if ($('#mnStartReset', box)) $('#mnStartReset', box).onclick = () => saveStart(null);
+  const setStart = async v => { if (await saveStart('openings', ym, v)) moneySheet(box, true); };
+  $('#mnStart', box).onchange = e => setStart(e.target.value === '' ? null : num(e.target.value));
+  if ($('#mnStartReset', box)) $('#mnStartReset', box).onclick = () => setStart(null);
 }
 
 const diffTag = v => { v = r2(v); return v ? `<small class="${v > 0 ? 'up' : 'down'}" title="${L('الفرق عن السيستم','Difference from the system')}">${v > 0 ? '+' : ''}${money(v)}</small>` : ''; };
